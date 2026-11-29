@@ -7,9 +7,10 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for project setup and review commands.
    before changing it and repeat the same check afterward.
 2. **Delete first.** Challenge every proposed option, helper and dependency.
    Check EEGDash and the standard library for an existing implementation.
-   Use public MNE and MNE-BIDS APIs for their formats, NumPy for array operations,
-   and the supported Hub and AWS clients for transfers. When existing APIs fall
-   short, keep the workaround at its caller and document the exact limitation.
+   Use public MNE and MNE-BIDS APIs for their formats, Braindecode for model
+   preprocessing and position banks where its contract matches, NumPy for array
+   operations, and the supported Hub and AWS clients for transfers. When existing
+   APIs fall short, keep the workaround at its caller and document the limitation.
 3. **Keep one path per operation.** Share implementations across CLI and Python.
    A new function must own an invariant, express a distinct domain operation,
    or remove meaningful duplication. Reject pass-through wrappers, one-caller

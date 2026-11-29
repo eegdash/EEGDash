@@ -2,7 +2,7 @@
 
 Every source tree is a handful of hand-written EDF files (``_edf.py``) read by a test
 adapter defined here; no network, no MNE-BIDS writer. The chain test (``bids`` then
-``files``, ``verify``, ``shards``, ``convert``) needs ``zarr``.
+``files`` and ``verify``) exercises the raw corpus workflow.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ import socket
 from pathlib import Path
 
 import mne
-import numpy as np
 import pytest
 from tests_support.edf import write_edf
 
@@ -579,33 +578,14 @@ def test_cli_bids(src, tmp_path, capsys):
 # ------------------------------------------------------------------ chain
 
 
-def test_bids_then_files_verify_shards_convert(src, tmp_path, capsys):
-    pytest.importorskip("zarr")
+def test_bids_then_files_and_verify(src, tmp_path):
     cache = tmp_path / "cache"
-    pos = mne.channels.make_standard_montage("standard_1020").get_positions()["ch_pos"]
-    bank = tmp_path / "bank.json"
-    bank.write_text(json.dumps({k: list(map(float, v)) for k, v in pos.items()}))
     base = [DSID, "--cache-dir", str(cache)]
     adapter = ["--adapter", f"{__name__}:Fake"]
     assert corpus_mod.main(["bids", *base, "--src", str(src), *adapter]) == 0
     listing = cache / f"{DSID}.files.csv"
     assert corpus_mod.main(["files", *base, "--out", str(listing)]) == 0
     assert corpus_mod.main(["verify", *base, "--level", "hash"]) == 0
-    assert corpus_mod.main(["shards", *base]) == 0
-    assert "shards: 1" in capsys.readouterr().out
-    out = tmp_path / "out"
-    assert (
-        corpus_mod.main(["convert", *base, "--out", str(out), "--positions", str(bank)])
-        == 0
-    )
-    part = out / "parts" / f"{DSID}_000"
-    summary = json.loads((part / "summary.json").read_text())
-    assert summary["skipped_by_reason"] == {} and summary["n_sessions"] == 2
-    zarr = pytest.importorskip("zarr")
-    group = zarr.open_group(part / "samples.zarr", mode="r")["0"]
-    assert group.attrs["channels"] == ["C3", "C4", "Cz", "Fp1", "Fp2"]
-    assert group["data"].shape == (2, 2000, 5)
-    assert np.isfinite(group["data"][:]).all()
 
 
 # ------------------------------------------------------------ review fixes

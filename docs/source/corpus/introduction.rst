@@ -108,6 +108,20 @@ dataset's own ``electrodes.tsv``, aligned to the bank, places them. The conversi
 training code is published in `eegdash/eegdash-corpus
 <https://github.com/eegdash/eegdash-corpus>`__ (BSD-3-Clause).
 
+**Assemble a custom release.** Give
+:func:`~eegdash.corpus_merge.merge_parts` the ordered paths to the finished parts:
+
+.. code-block:: python
+
+   from eegdash.corpus_merge import merge_parts
+
+   release = merge_parts(["build/parts/demo-1.0_000"], "releases", "demo-build")
+   print(release.store)  # releases/demo-build/demo-build.zarr
+
+The release directory also contains the bucket and session CSVs. Use a new
+release name for each build. To extend an existing store, pass its Zarr path
+as ``base``. Supply dataset licences as a mapping through ``licences``.
+
 **Verify.** |check_loader_datasets| datasets compared against the authors' own loader
 sample by sample; REVE-Base, retrained from scratch on data converted by this pipeline,
 scores within |check_bench_gap| of the released weights on |check_bench_tasks| public

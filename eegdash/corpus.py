@@ -12,10 +12,10 @@ expected files and verification per dataset::
     corpus.download(n_jobs=16, n_datasets=4, time_budget=6 * 3600)
     corpus.verify(level="hash")
     corpus.convert("/data/out", shard=3, n_shards=64)
-    corpus.merge("/data/out", "my-corpus")
 
 Run ``python -m eegdash.corpus --help`` for CLI commands. Exit status 1
-reports problems, including missing required files or a refused merge.
+reports problems, including missing required files. Use
+:func:`eegdash.corpus_merge.merge_parts` to assemble finished parts.
 
 Local ids such as ``tdbrain-3.1`` refer to BIDS trees or symlinks under the
 cache. They stay offline and are checked against ``corpora/files/<id>.csv``,
@@ -66,7 +66,6 @@ from .corpus_convert import (
     shard_report,
     write_csv,
 )
-from .corpus_merge import MergeReport, merge_parts
 from .dataset._source_inference import nemar_twin_of
 from .logging import logger
 from .paths import get_default_cache_dir
@@ -899,43 +898,6 @@ class EEGDashCorpus:
             reps.append(shard_report(part, "converted", summary))
         return ConvertReport(reps, time.monotonic() - t0)
 
-    # -- merge ------------------------------------------------------------
-
-    def merge(
-        self,
-        out: str | Path,
-        name: str,
-        *,
-        base: str | Path | None = None,
-        link: str = "hard",
-        max_bytes: int = DEFAULT_SHARD_BYTES,
-        overwrite: bool = False,
-        dest: str | Path | None = None,
-    ) -> MergeReport:
-        """Merge ``<out>/parts/`` into ``<dest>/<name>.zarr`` and its two CSVs.
-
-        *dest* defaults to *out*. Use the *max_bytes* selected during conversion.
-        Extend an optional read-only *base*. *link* selects hard links, symlinks,
-        or copies. Replacing an existing store requires *overwrite*.
-        """
-        parts = [Path(out) / "parts" / s.name for s in self.shards(max_bytes=max_bytes)]
-        licences = {}
-        if "licence" in self.table.columns:
-            licences = {
-                d: str(v).strip()
-                for d, v in self.table["licence"].items()
-                if str(v).strip()
-            }
-        return merge_parts(
-            parts,
-            out if dest is None else dest,
-            name,
-            base=base,
-            link=link,
-            licences=licences,
-            overwrite=overwrite,
-        )
-
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
@@ -951,7 +913,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             "status",
             "shards",
             "convert",
-            "merge",
             "files",
             "bids",
         ),
@@ -973,12 +934,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--json", help="write the report here as JSON")
     parser.add_argument(
         "--out",
-        help="convert: the parts go to <out>/parts/; merge: the parts are read "
-        "from there and the store goes to <out>/<name>.zarr unless --dest; "
-        "files: the CSV to write",
-    )
-    parser.add_argument(
-        "--dest", help="merge: the folder the store goes to (default --out)"
+        help="convert: the parts go to <out>/parts/; files: the CSV to write",
     )
     parser.add_argument(
         "--shard", type=int, help="convert, bids: this process's number"
@@ -995,15 +951,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--positions", help="convert: a {name: [x, y, z]} JSON position bank, metres"
     )
-    parser.add_argument("--name", help="merge: the store's name")
-    parser.add_argument("--base", help="merge: a finished store to extend")
     parser.add_argument(
         "--link",
         choices=("hard", "symlink", "copy"),
-        help="merge (default hard), bids (default symlink)",
-    )
-    parser.add_argument(
-        "--overwrite", action="store_true", help="merge: replace a store of that name"
+        default="symlink",
+        help="bids: how to place data files (default symlink)",
     )
     parser.add_argument(
         "--unverified",
@@ -1041,7 +993,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 dataset_id,
                 args.src,
                 cache_dir=args.cache_dir,
-                link=args.link or "symlink",
+                link=args.link,
                 exclude=args.exclude,
                 keep_held_out=args.keep_held_out,
                 dry_run=args.dry_run,
@@ -1076,23 +1028,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"{k}\t{s.name}\t{len(s.subjects)}\t{s.n_bytes / 1e9:.2f} GB")
         print(f"shards: {len(shards)}")
         return 0 if shards else 1
-    if command == "merge":
-        if not args.out or not args.name:
-            parser.error("merge needs --out and --name")
-        try:
-            report = corpus.merge(
-                args.out,
-                args.name,
-                base=args.base,
-                link=args.link or "hard",
-                max_bytes=max_bytes,
-                overwrite=args.overwrite,
-                dest=args.dest,
-            )
-        except ValueError as exc:
-            print(f"MERGE REFUSED: {exc}")
-            return 1
-    elif command == "convert":
+    if command == "convert":
         if not args.out:
             parser.error("convert needs --out")
         report = corpus.convert(
@@ -1118,7 +1054,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(report)
     if args.json:
         Path(args.json).write_text(json.dumps(report.to_dict(), indent=1) + "\n")
-    return 0 if command == "merge" or report.ok else 1
+    return 0 if report.ok else 1
 
 
 __all__ = [
@@ -1126,7 +1062,6 @@ __all__ = [
     "CorpusReport",
     "ConvertReport",
     "DatasetReport",
-    "MergeReport",
     "Recipe",
     "Shard",
     "main",

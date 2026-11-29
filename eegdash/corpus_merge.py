@@ -356,18 +356,17 @@ def merge_parts(
     base: str | Path | None = None,
     link: str = "hard",
     licences: Mapping[str, str] | None = None,
-    overwrite: bool = False,
 ) -> MergeReport:
-    """Merge ordered parts into ``<out>/<name>.zarr`` and its index and manifest CSVs.
+    """Publish ordered parts in ``<out>/<name>/`` with the Zarr store and both CSVs.
 
-    Parts need ``_DONE``, ``recipe.json``, and ``samples.zarr``. A read-only
+    The store is ``<name>.zarr`` inside the release directory. Parts need
+    ``_DONE``, ``recipe.json``, ``manifest_part.csv``, and ``samples.zarr``. A read-only
     *base* keeps its bucket numbers, manifest rows and licences. Refuse
     incompatible recipes, benchmark sources, duplicate datasets and
-    overlapping base and output paths.
+    overlapping input and output paths.
 
     *link* is ``hard``, ``symlink`` or ``copy``. Apply *licences* by dataset
-    to new buckets and the root index. With *overwrite*, replace the old
-    store after the staged store passes validation.
+    to new buckets and the root index. Choose a new name for each release.
     """
     import zarr  # noqa: PLC0415 (optional dependency)
 
@@ -379,6 +378,9 @@ def merge_parts(
     parts = [Path(p) for p in parts]
     if not parts:
         raise ValueError("a merge needs at least one part")
+    roots = {p.resolve(): p for p in parts}
+    if len(roots) != len(parts):
+        raise ValueError("a merge needs distinct part directories")
     missing = [p.name for p in parts if not (p / "_DONE").exists()]
     if missing:
         raise ValueError(
@@ -386,24 +388,28 @@ def merge_parts(
             f"{', '.join(missing[:5])}"
         )
     for part in parts:
-        lacking = [f for f in ("recipe.json", PART_STORE) if not (part / f).exists()]
+        lacking = [
+            f
+            for f in ("recipe.json", "manifest_part.csv", PART_STORE)
+            if not (part / f).exists()
+        ]
         if lacking:
             raise ValueError(
                 f"part {part}: no {', '.join(lacking)} (not a finished part)"
             )
     out = Path(out)
-    target, partial = out / f"{name}.zarr", out / f"{name}.zarr.partial"
+    target = out / name
     base = None if base is None else Path(base)
     if base is not None:
-        held = base.resolve()
-        for path in (target, partial):
-            mine = path.resolve()
-            if mine.is_relative_to(held) or held.is_relative_to(mine):
-                raise ValueError(
-                    f"the new store {target} and the base {base} must lie outside each other"
-                )
-    if target.exists() and not overwrite:
-        raise ValueError(f"{target} exists: pass overwrite=True to replace it")
+        roots[base.resolve()] = base
+    mine = target.resolve()
+    for held, source in roots.items():
+        if mine.is_relative_to(held) or held.is_relative_to(mine):
+            raise ValueError(
+                f"the release {target} and input {source} must lie outside each other"
+            )
+    if target.exists() or target.is_symlink():
+        raise ValueError(f"{target} exists: choose a new release name")
 
     sources = [zarr.open_group(p / PART_STORE, mode="r") for p in parts]
     recipe, store_attrs = _part_config(parts, sources)
@@ -426,9 +432,10 @@ def merge_parts(
 
     licences = dict(licences or {})
     out.mkdir(parents=True, exist_ok=True)
-    if partial.exists():  # left by an interrupted merge
-        shutil.rmtree(partial)
-    try:
+    with TemporaryDirectory(dir=out, prefix=".merge-") as staging:
+        release = Path(staging) / name
+        release.mkdir()
+        partial = release / f"{name}.zarr"
         store = zarr.open_group(partial, mode="w")
         placer = _Placer(link)
         for row in base_rows:
@@ -508,21 +515,19 @@ def merge_parts(
             attrs["licences"] = {**attrs.get("licences", {}), **known}
         store.attrs.update(attrs)
         _final_check(zarr, partial, rows, len(base_rows), window)
-        with TemporaryDirectory(dir=out) as staging:
-            buckets = Path(staging) / f"{name}-buckets.csv"
-            sessions = Path(staging) / f"{name}-manifest.csv"
-            write_csv(buckets, rows, _union(BUCKET_FIELDS, *(r.keys() for r in rows)))
-            write_csv(sessions, manifest, manifest_cols or ["dataset_id", "file"])
-            if target.exists():
-                shutil.rmtree(target)
-            partial.rename(target)
-            buckets.replace(out / buckets.name)
-            sessions.replace(out / sessions.name)
-    except BaseException:
-        shutil.rmtree(partial, ignore_errors=True)
-        raise
+        write_csv(
+            release / f"{name}-buckets.csv",
+            rows,
+            _union(BUCKET_FIELDS, *(r.keys() for r in rows)),
+        )
+        write_csv(
+            release / f"{name}-manifest.csv",
+            manifest,
+            manifest_cols or ["dataset_id", "file"],
+        )
+        release.rename(target)
     return MergeReport(
-        store=target,
+        store=target / partial.name,
         name=name,
         n_buckets=len(rows),
         n_samples=attrs["n_samples"],

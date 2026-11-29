@@ -765,26 +765,3 @@ def test_channels_tsv_in_another_order_than_the_reader_is_refused(src, tmp_path)
     }
     assert "row 1 describes 'ODD 7'" in report.problems[0]
     assert not list((tmp_path / "cache" / DSID).glob("sub-*"))
-
-
-def test_the_default_link_is_hard_for_merge_and_symbolic_for_bids(
-    tmp_path, monkeypatch
-):
-    import eegdash.to_bids  # noqa: PLC0415
-
-    seen = {}
-
-    def merge(self, out, name, **kwargs):
-        seen["merge"] = kwargs["link"]
-        raise ValueError("stop here")
-
-    def bids(dataset_id, src, **kwargs):
-        seen["bids"] = kwargs["link"]
-        raise ValueError("stop here")
-
-    monkeypatch.setattr(corpus_mod.EEGDashCorpus, "merge", merge)
-    monkeypatch.setattr(eegdash.to_bids, "to_bids", bids)
-    base = [DSID, "--cache-dir", str(tmp_path)]
-    assert corpus_mod.main(["merge", *base, "--out", str(tmp_path), "--name", "x"]) == 1
-    assert corpus_mod.main(["bids", *base, "--src", str(tmp_path)]) == 1
-    assert seen == {"merge": "hard", "bids": "symlink"}

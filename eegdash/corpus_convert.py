@@ -799,6 +799,25 @@ def plan_shards(
     return shards
 
 
+def finished_part(
+    out: Path, dataset: str, subjects: Sequence[str] | None, recipe: Recipe
+) -> dict | None:
+    """Return a completed part only when it matches the requested conversion."""
+    if not (out / "_DONE").exists():
+        return None
+    summary = json.loads((out / "summary.json").read_text())
+    if (
+        summary.get("recipe") != recipe.to_dict()
+        or summary.get("dataset") != dataset
+        or summary.get("subjects") != (list(subjects) if subjects else None)
+    ):
+        raise ValueError(
+            f"{out}: finished part has a different recipe or dataset selection; "
+            "use a fresh output directory"
+        )
+    return summary
+
+
 def convert_shard(
     dataset: str,
     subjects: Sequence[str] | None,
@@ -833,8 +852,8 @@ def convert_shard(
             "and must not be pretrained on"
         )
     root, out = Path(root), Path(out)
-    if (out / "_DONE").exists():
-        return json.loads((out / "summary.json").read_text())
+    if (summary := finished_part(out, dataset, subjects, recipe)) is not None:
+        return summary
     if out.exists():  # no _DONE: an interrupted run
         shutil.rmtree(out)
     t0 = time.time()

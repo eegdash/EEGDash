@@ -23,8 +23,12 @@ import os
 import shutil
 import time
 from dataclasses import asdict, dataclass, field
+from operator import index
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Mapping, Sequence
+
+import numpy as np
 
 from .corpus_convert import PART_STORE, is_local_id, write_csv
 from .corpus_recipes import dataset_aliases
@@ -40,8 +44,11 @@ META = "zarr.json"
 
 
 def _differ(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:
-    """The keys whose values differ between *a* and *b*."""
-    return sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+    """Report changed or missing keys, including keys set to JSON null."""
+    missing = object()
+    return sorted(
+        k for k in a.keys() | b.keys() if a.get(k, missing) != b.get(k, missing)
+    )
 
 
 def _groups(store: Any) -> list[tuple[str, Any]]:
@@ -59,11 +66,11 @@ def bucket_problems(name: str, group: Any, window: int) -> list[str]:
     try:
         sessions, channels = group.attrs["sessions"], group.attrs["channels"]
         data, positions, stats = group["data"], group["positions"], group["stats"]
-        session = group["session"][:]
+        session = group["session"]
         if len(data.shape) != 3:
             return [f"bucket {name}: data of shape {data.shape}"]
         n, w, c = data.shape
-        expected = [s for s, x in enumerate(sessions) for _ in range(x["n_samples"])]
+        counts = [index(x["n_samples"]) for x in sessions]
         short = any(x["duration"] <= window for x in sessions)
     except (KeyError, TypeError) as exc:
         return [f"bucket {name}: unreadable ({exc!r})"]
@@ -73,10 +80,23 @@ def bucket_problems(name: str, group: Any, window: int) -> list[str]:
             f"bucket {name}: data {data.shape} for {len(channels)} channels, "
             f"positions {positions.shape}"
         )
-    if n != len(session) or session.tolist() != expected:
+    total = sum(counts)
+    valid_sessions = (
+        session.shape == (n,) and total == n and all(c >= 0 for c in counts)
+    )
+    if valid_sessions:
+        ends = np.cumsum(counts, dtype=np.int64)
+        step = min(session.chunks[0], 1_000_000)
+        for start in range(0, n, step):
+            stop = min(n, start + step)
+            expected = np.searchsorted(ends, np.arange(start, stop), side="right")
+            if not np.array_equal(session[start:stop], expected):
+                valid_sessions = False
+                break
+    if not valid_sessions:
         out.append(
-            f"bucket {name}: {n} samples, {len(session)} session ids, "
-            f"{len(expected)} per the record of sessions"
+            f"bucket {name}: {n} samples, {session.size} session ids, "
+            f"{total} per the record of sessions or incorrect session order"
         )
     if stats.shape != (len(sessions), 2, c):
         out.append(f"bucket {name}: stats {stats.shape} for {len(sessions)} sessions")
@@ -95,18 +115,35 @@ def _part_config(
     lacking = [k for k, v in attrs.items() if v is None]
     if lacking:
         raise ValueError(f"part {first.name}: no {', '.join(lacking)} attribute")
-    for part, src in zip(parts[1:], sources[1:]):
-        other = json.loads((part / "recipe.json").read_text())
-        if other != recipe:
+    for part, src in zip(parts, sources, strict=True):
+        other = (
+            recipe if part == first else json.loads((part / "recipe.json").read_text())
+        )
+        if not isinstance(other, dict):
+            raise ValueError(f"part {part.name}: recipe.json must contain an object")
+        if diff := _differ(recipe, other):
             raise ValueError(
                 f"part {part.name} was converted with another recipe than "
-                f"{first.name}: {', '.join(_differ(recipe, other))} differ"
+                f"{first.name}: {', '.join(diff)} differ"
+            )
+        recorded = src.attrs.get("recipe", other)
+        if not isinstance(recorded, dict):
+            raise ValueError(f"part {part.name}: Zarr recipe must be an object")
+        if diff := _differ(other, recorded):
+            raise ValueError(
+                f"part {part.name}: Zarr recipe and recipe.json disagree: {', '.join(diff)} differ"
             )
         diff = _differ(attrs, {k: src.attrs.get(k) for k in STORE_KEYS})
         if diff:
             raise ValueError(
                 f"part {part.name} differs from {first.name}: {', '.join(diff)}"
             )
+    signal = {k: recipe.get(k) for k in ("sfreq", "window", "units")}
+    signal["band_pass_hz"] = [recipe.get("l_freq"), recipe.get("h_freq")]
+    if diff := _differ(signal, {k: attrs[k] for k in signal}):
+        raise ValueError(
+            f"part {first.name}: Zarr settings and recipe.json disagree: {', '.join(diff)} differ"
+        )
     return recipe, attrs
 
 
@@ -123,13 +160,15 @@ def _check_base(
     if not meta.is_file():
         raise ValueError(f"{base}: not a Zarr v3 store (no {META})")
     attrs = json.loads(meta.read_text()).get("attributes", {})
-    if "recipe" in attrs:
-        diff = _differ(attrs["recipe"], recipe)
-        diff += ["format"] if attrs.get("format") != store_attrs["format"] else []
-    else:
-        recorded = {k: store_attrs[k] for k in ("format", "sfreq", "window", "units")}
-        recorded["band_pass_hz"] = [recipe.get("l_freq"), recipe.get("h_freq")]
-        diff = [k for k, v in recorded.items() if attrs.get(k) != v]
+    recorded = store_attrs
+    if "recipe" not in attrs:
+        recorded = {k: v for k, v in store_attrs.items() if k != "version"}
+    base_recipe = attrs.get("recipe", recipe)
+    if not isinstance(base_recipe, dict):
+        raise ValueError(f"base {base.name}: Zarr recipe must be an object")
+    diff = _differ(base_recipe, recipe) + _differ(
+        recorded, {k: attrs[k] for k in recorded if k in attrs}
+    )
     if diff:
         raise ValueError(
             f"base {base.name} was not converted as the parts were: "
@@ -469,22 +508,19 @@ def merge_parts(
             attrs["licences"] = {**attrs.get("licences", {}), **known}
         store.attrs.update(attrs)
         _final_check(zarr, partial, rows, len(base_rows), window)
-        if (
-            target.exists()
-        ):  # overwrite: the old store goes only once the new one is sound
-            shutil.rmtree(target)
-        partial.rename(target)
+        with TemporaryDirectory(dir=out) as staging:
+            buckets = Path(staging) / f"{name}-buckets.csv"
+            sessions = Path(staging) / f"{name}-manifest.csv"
+            write_csv(buckets, rows, _union(BUCKET_FIELDS, *(r.keys() for r in rows)))
+            write_csv(sessions, manifest, manifest_cols or ["dataset_id", "file"])
+            if target.exists():
+                shutil.rmtree(target)
+            partial.rename(target)
+            buckets.replace(out / buckets.name)
+            sessions.replace(out / sessions.name)
     except BaseException:
         shutil.rmtree(partial, ignore_errors=True)
         raise
-    write_csv(
-        out / f"{name}-buckets.csv",
-        rows,
-        _union(BUCKET_FIELDS, *(r.keys() for r in rows)),
-    )
-    write_csv(
-        out / f"{name}-manifest.csv", manifest, manifest_cols or ["dataset_id", "file"]
-    )
     return MergeReport(
         store=target,
         name=name,

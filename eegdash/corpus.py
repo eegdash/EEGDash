@@ -57,6 +57,7 @@ from .corpus_convert import (
     Shard,
     ShardReport,
     convert_shard,
+    finished_part,
     get_recipe,
     is_local_id,
     local_subjects,
@@ -854,8 +855,9 @@ class EEGDashCorpus:
         datasets: dict[str, tuple[set[str] | None, list[str]]] = {}
         for part in todo:
             dsid, dest = part.dataset_id, Path(out) / "parts" / part.name
-            if (dest / "_DONE").exists():
-                summary = json.loads((dest / "summary.json").read_text())
+            if (
+                summary := finished_part(dest, dsid, part.subjects, recipe)
+            ) is not None:
                 reps.append(shard_report(part, "done", summary))
                 continue
             if dsid not in datasets:

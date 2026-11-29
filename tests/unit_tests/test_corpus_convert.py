@@ -670,6 +670,31 @@ def test_a_finished_part_is_skipped_and_an_unfinished_one_redone(
     assert [s.row()["samples"] for s in second.shards] == [6, 2, 0]
 
 
+@pytest.mark.parametrize("entry_point", ["corpus", "shard"])
+def test_finished_parts_cannot_be_resumed_with_a_different_recipe(
+    cache, tmp_path, bank, entry_point
+):
+    pytest.importorskip("zarr")
+    corpus = EEGDashCorpus("demo-1.0", cache_dir=cache)
+    assert corpus.convert(tmp_path, positions=bank).ok
+    part = tmp_path / "parts" / "demo-1.0_000"
+    summary = (part / "summary.json").read_bytes()
+    recipe = replace(RECIPES["reve"], h_freq=45.0)
+    with pytest.raises(ValueError, match="different recipe or dataset selection"):
+        if entry_point == "corpus":
+            corpus.convert(tmp_path, recipe=recipe, positions=bank)
+        else:
+            convert_shard(
+                "demo-1.0",
+                corpus.shards()[0].subjects,
+                cache / "demo-1.0",
+                part,
+                recipe=recipe,
+                bank=bank,
+            )
+    assert (part / "_DONE").exists() and (part / "summary.json").read_bytes() == summary
+
+
 def test_a_tree_behind_a_link_and_a_relative_cache(tmp_path, bank, monkeypatch):
     pytest.importorskip("zarr")
     _recording(tmp_path / "held" / "v1", "01")

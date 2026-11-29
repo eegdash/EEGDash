@@ -299,18 +299,22 @@ def test_a_published_store_without_a_recipe_is_extended(work):
 
 
 @pytest.mark.parametrize(
-    "field, value, has_recipe",
+    "field, value, metadata",
     [
-        ("band_pass_hz", [1.0, 99.5], False),
-        ("sfreq", 250, False),
-        ("h_freq", 45.0, True),
+        ("band_pass_hz", [1.0, 99.5], "legacy"),
+        ("sfreq", 250, "legacy"),
+        ("h_freq", 45.0, "recipe"),
+        ("extra_field", None, "recipe"),
+        ("sfreq", 250, "root"),
     ],
 )
-def test_a_base_of_another_recipe_is_refused(work, field, value, has_recipe):
-    base = _store_one(work).store if has_recipe else _published(work)
+def test_a_base_of_another_recipe_is_refused(work, field, value, metadata):
+    base = _published(work) if metadata == "legacy" else _store_one(work).store
     _edit_meta(
         base / "zarr.json",
-        lambda attrs: (attrs["recipe"] if has_recipe else attrs).update({field: value}),
+        lambda attrs: (attrs["recipe"] if metadata == "recipe" else attrs).update(
+            {field: value}
+        ),
     )
     with pytest.raises(ValueError, match=field):
         merge_parts(_parts(work, BETA), work / "stores", "x", base=base)
@@ -334,6 +338,24 @@ def test_parts_of_different_recipes_are_refused(work):
     recipe.write_text(json.dumps({**json.loads(recipe.read_text()), "h_freq": 45.0}))
     with pytest.raises(ValueError, match=r"part beta-1.0_000 .* h_freq differ"):
         merge_parts(_parts(work, ALPHA + BETA), work / "stores", "x")
+    assert _nothing_left(work / "stores", "x")
+
+
+@pytest.mark.parametrize(
+    "metadata, field, value", [("recipe", "h_freq", 45.0), ("root", "sfreq", 250)]
+)
+def test_a_part_with_conflicting_recipe_metadata_is_refused(
+    work, metadata, field, value
+):
+    part = _parts(work, BETA)[0]
+    _edit_meta(
+        part / "samples.zarr" / "zarr.json",
+        lambda attrs: (attrs["recipe"] if metadata == "recipe" else attrs).update(
+            {field: value}
+        ),
+    )
+    with pytest.raises(ValueError, match=rf"part beta-1\.0_000: .*{field} differ"):
+        merge_parts([part], work / "stores", "x")
     assert _nothing_left(work / "stores", "x")
 
 
@@ -409,11 +431,15 @@ def test_an_unknown_link_mode_is_refused(work):
     assert not (work / "stores").exists()
 
 
-def test_a_damaged_part_is_refused(work):
-    group = _parts(work, ALPHA)[0] / "samples.zarr" / "0" / "zarr.json"
-    _edit_meta(group, lambda a: a["sessions"][0].update(n_samples=1))
+@pytest.mark.parametrize("damage", ["count", "order"])
+def test_a_damaged_part_is_refused(work, damage):
+    group = _parts(work, ALPHA)[0] / "samples.zarr" / "0"
+    if damage == "count":
+        _edit_meta(group / "zarr.json", lambda a: a["sessions"][0].update(n_samples=1))
+    else:
+        zarr.open_group(group, mode="r+")["session"][-1] = 1
     with pytest.raises(
-        ValueError, match=r"alpha-1.0_000: bucket 0: 2 samples, 2 session ids, 1 per"
+        ValueError, match=r"alpha-1.0_000: bucket 0: 2 samples, 2 session ids"
     ):
         merge_parts(_parts(work, ALPHA), work / "stores", "x")
     assert _nothing_left(work / "stores", "x")
@@ -445,6 +471,27 @@ def test_a_failed_hard_link_leaves_nothing_and_keeps_the_old_store(
     with pytest.raises(ValueError, match="hard links are not possible"):
         merge_parts(_parts(work, BETA), work / "stores", "one", overwrite=True)
     assert _snapshot(one) == before and not list((work / "stores").glob("*.partial"))
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_a_failed_manifest_write_keeps_the_destination_unchanged(
+    work, monkeypatch, overwrite
+):
+    out = work / "stores"
+    if overwrite:
+        _store_one(work)
+    before = _snapshot(out)
+    write = merge_mod.write_csv
+
+    def fail_write(path, *args):
+        if path.name == "one-manifest.csv":
+            raise OSError("manifest write failed")
+        write(path, *args)
+
+    monkeypatch.setattr(merge_mod, "write_csv", fail_write)
+    with pytest.raises(OSError, match="manifest write failed"):
+        merge_parts(_parts(work, BETA), out, "one", overwrite=overwrite)
+    assert _snapshot(out) == before
 
 
 # -------------------------------------------------------- corpus and command

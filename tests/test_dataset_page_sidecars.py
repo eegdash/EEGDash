@@ -69,3 +69,12 @@ def test_eeg_sidecars_unchanged(data_loaders, monkeypatch):
 def test_every_label_has_a_render_slot(data_loaders):
     labels = set(data_loaders._SIDECAR_SUFFIXES.values())
     assert labels == set(data_loaders._SIDECAR_RENDER_ORDER)
+
+
+def test_trace_preview_respects_offline_docs(monkeypatch):
+    sections = load_dataset_page_module("sections")
+    monkeypatch.setenv("EEGDASH_NO_API", "1")
+    monkeypatch.setattr(
+        sections, "_get_json", lambda _url: pytest.fail("network probe")
+    )
+    assert sections._get_first_eeg_record("ds000248") is None

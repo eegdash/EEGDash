@@ -54,12 +54,14 @@ def challenge_local_file(cache_dir: Path) -> Path:
     return destination
 
 
+@pytest.mark.network
 def test_download_s3_file_openneuro_writes_to_destination(openneuro_local_file: Path):
     assert openneuro_local_file.exists()
     assert openneuro_local_file.suffix == ".set"
     assert openneuro_local_file.stat().st_size > 0
 
 
+@pytest.mark.network
 def test_download_s3_file_competition_dataset_converts_to_bdf(
     challenge_local_file: Path,
 ):
@@ -68,6 +70,7 @@ def test_download_s3_file_competition_dataset_converts_to_bdf(
     assert challenge_local_file.stat().st_size > 0
 
 
+@pytest.mark.network
 def test_download_dependencies_fetches_sidecar_files(cache_dir: Path):
     _require_s3("s3://openneuro.org/ds005505/dataset_description.json")
     pairs = [
@@ -82,6 +85,7 @@ def test_download_dependencies_fetches_sidecar_files(cache_dir: Path):
         assert local_path.stat().st_size > 0
 
 
+@pytest.mark.network
 def test_download_dependencies_handles_competition_paths(cache_dir: Path):
     _require_s3("s3://nmdatasets/NeurIPS25/R5_mini_L100_bdf/dataset_description.json")
     dataset_subdir = cache_dir / "ds005509-bdf-mini"

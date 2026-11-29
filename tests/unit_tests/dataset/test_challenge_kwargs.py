@@ -1,6 +1,10 @@
 from pathlib import Path
 
+import pytest
+
 from eegdash.dataset import EEGChallengeDataset, EEGDashDataset
+
+pytestmark = pytest.mark.network
 
 
 def test_challenge_dataset_passes_task_and_dataset_filters(cache_dir: Path):

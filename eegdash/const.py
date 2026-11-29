@@ -9,6 +9,8 @@ constants used throughout the EEGDash package. It defines the interface between 
 releases and OpenNeuro dataset identifiers, as well as validation rules for database queries.
 """
 
+import re
+
 __all__ = [
     "config",
     "ALLOWED_QUERY_FIELDS",
@@ -108,6 +110,10 @@ DATASET_QUERY_FIELD_SPEC = {
 every legacy alias and range operator that endpoint needs."""
 
 MODALITY_ALIASES = {"fnirs": "nirs"}
+
+# Local BIDS trees produced by to_bids and consumed by corpus conversion.
+LOCAL_DATASET_ID = re.compile(r"([a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*)-(\d[a-z0-9.]*)")
+CORPUS_EEG_EXTENSIONS = (".set", ".vhdr", ".edf", ".bdf", ".fif", ".gdf", ".cnt")
 
 RELEASE_TO_OPENNEURO_DATASET_MAP = {
     "R11": "ds005516",

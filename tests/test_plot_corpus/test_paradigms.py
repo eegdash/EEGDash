@@ -95,14 +95,11 @@ def test_committed_paradigm_totals_and_rendered_cells():
     assert "<tfoot>" in body and 'scope="row"' in body
 
 
-def test_docs_use_named_python_api_but_do_not_claim_named_cli_support():
+def test_docs_use_named_python_api_and_describe_licence_terms():
     for page in ("introduction", "v0"):
         text = (DOCS / f"source/corpus/{page}.rst").read_text()
         assert "from eegdash import EEGDashCorpus" in text
         assert 'EEGDashCorpus("eegdash-corpus-v0",' in text
-        assert not re.search(
-            r"python -m eegdash.corpus \w+ eegdash-corpus-v0(?:\s|$)", text
-        )
     text = (DOCS / "source/corpus/v0.rst").read_text()
     assert "without_nc_gpl = " in text and "permissive" not in text
     assert "CC BY-SA retains its share-alike terms" in text

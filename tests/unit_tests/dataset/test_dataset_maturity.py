@@ -29,7 +29,10 @@ def test_eegdashdataset_init_errors(tmp_path):
 
     # No records, no query, no data_dir
     # Set download=True to bypass offline check. This will trigger "No datasets found" because query matches nothing in mock.
-    with pytest.raises(ValueError, match="No datasets found matching the query"):
+    with (
+        patch("eegdash.api.EEGDash.find", return_value=[]),
+        pytest.raises(ValueError, match="No datasets found matching the query"),
+    ):
         EEGDashDataset(cache_dir=tmp_path, dataset="dsTest", download=True)
 
     # Offline mode but dir missing

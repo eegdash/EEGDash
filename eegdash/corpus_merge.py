@@ -4,45 +4,34 @@
 
 """Merge converted parts into one store, or extend a finished store with them.
 
-The last stage of :class:`~eegdash.corpus.EEGDashCorpus`::
+``<name>.zarr`` holds numbered buckets in part order, after any base buckets.
+The root attributes record the recipe and bucket index. The companion
+``<name>-buckets.csv`` mirrors the index. Each session's row in
+``<name>-manifest.csv`` names its bucket in ``big_recording_index``.
 
-    corpus.convert("/data/out")                  # <out>/parts/<dataset>_<kkk>/
-    corpus.merge("/data/out", "my-corpus")       # <out>/my-corpus.zarr
-    corpus.merge("/data/out", "v0-plus", base="/data/eegdash-corpus-v0.zarr")
-
-A store ``<out>/<name>.zarr`` is a Zarr group whose bucket groups ``0`` to
-``n-1`` are the groups of the parts (see :mod:`eegdash.corpus_convert`),
-numbered in the order of the parts. Its root attributes record the recipe and
-index the buckets (``buckets``). Beside it go ``<name>-buckets.csv``, that
-index, and ``<name>-manifest.csv``, one row per session, whose
-``big_recording_index`` is the session's bucket.
-
-With *base*, a finished store (the published ``eegdash-corpus-v0``, say) is
-extended and never written to: its buckets keep their numbers and the parts'
-follow. The parts must have been converted with the recipe the base records,
-and a dataset the base holds is refused: no dataset is stored twice.
-
-Only the small ``zarr.json`` files are copied, so attributes can be set in the
-new store without reaching its sources. The chunk files are hard links by
-default (``link="hard"``, one file system), else symbolic links or copies.
-The store is built as ``<name>.zarr.partial`` and renamed once it has passed
-its check. ``zarr`` is imported only when a merge runs.
+:func:`merge_parts` checks recipe compatibility and duplicate datasets.
+It copies Zarr metadata so source attributes stay intact, and links or copies
+chunks. The staged store is checked before publication.
 """
 
 from __future__ import annotations
 
 import csv
+import errno
 import json
 import os
-import re
 import shutil
 import time
-from dataclasses import dataclass, field, fields
+from dataclasses import asdict, dataclass, field
+from operator import index
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Mapping, Sequence
 
+import numpy as np
+
 from .corpus_convert import PART_STORE, is_local_id, write_csv
-from .corpus_recipes import Recipe
+from .corpus_recipes import dataset_aliases
 
 LINK_MODES = ("hard", "symlink", "copy")
 # The root attributes a store takes from its parts; the parts must agree on them.
@@ -54,31 +43,12 @@ META = "zarr.json"
 # --------------------------------------------------------------------- checks
 
 
-def _attrs(node: Path) -> dict[str, Any]:
-    """The attributes of a Zarr v3 node, read from its ``zarr.json``: nothing is opened for writing."""
-    meta = node / META
-    if not meta.is_file():
-        raise ValueError(f"{node}: not a Zarr v3 store (no {META})")
-    return json.loads(meta.read_text()).get("attributes", {})
-
-
 def _differ(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:
-    """The keys whose values differ between *a* and *b*."""
-    return sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
-
-
-def _refuser(recipe: Mapping[str, Any]) -> Recipe:
-    """A :class:`Recipe` from a part's ``recipe.json``, for its ``refuses`` rule."""
-    values = {f.name: recipe.get(f.name) for f in fields(Recipe)}
-    values["refused"] = frozenset(recipe.get("refused") or ())
-    return Recipe(**values)
-
-
-def _aliases(dataset_id: str) -> set[str]:
-    """*dataset_id* and its other archive id (``ds003810`` and ``on003810``), as ``Recipe.refuses`` reads them."""
-    if re.fullmatch(r"(ds|on)\d+", dataset_id):
-        return {"ds" + dataset_id[2:], "on" + dataset_id[2:]}
-    return {dataset_id}
+    """Report changed or missing keys, including keys set to JSON null."""
+    missing = object()
+    return sorted(
+        k for k in a.keys() | b.keys() if a.get(k, missing) != b.get(k, missing)
+    )
 
 
 def _groups(store: Any) -> list[tuple[str, Any]]:
@@ -96,11 +66,11 @@ def bucket_problems(name: str, group: Any, window: int) -> list[str]:
     try:
         sessions, channels = group.attrs["sessions"], group.attrs["channels"]
         data, positions, stats = group["data"], group["positions"], group["stats"]
-        session = group["session"][:]
+        session = group["session"]
         if len(data.shape) != 3:
             return [f"bucket {name}: data of shape {data.shape}"]
         n, w, c = data.shape
-        expected = [s for s, x in enumerate(sessions) for _ in range(x["n_samples"])]
+        counts = [index(x["n_samples"]) for x in sessions]
         short = any(x["duration"] <= window for x in sessions)
     except (KeyError, TypeError) as exc:
         return [f"bucket {name}: unreadable ({exc!r})"]
@@ -110,10 +80,23 @@ def bucket_problems(name: str, group: Any, window: int) -> list[str]:
             f"bucket {name}: data {data.shape} for {len(channels)} channels, "
             f"positions {positions.shape}"
         )
-    if n != len(session) or session.tolist() != expected:
+    total = sum(counts)
+    valid_sessions = (
+        session.shape == (n,) and total == n and all(c >= 0 for c in counts)
+    )
+    if valid_sessions:
+        ends = np.cumsum(counts, dtype=np.int64)
+        step = min(session.chunks[0], 1_000_000)
+        for start in range(0, n, step):
+            stop = min(n, start + step)
+            expected = np.searchsorted(ends, np.arange(start, stop), side="right")
+            if not np.array_equal(session[start:stop], expected):
+                valid_sessions = False
+                break
+    if not valid_sessions:
         out.append(
-            f"bucket {name}: {n} samples, {len(session)} session ids, "
-            f"{len(expected)} per the record of sessions"
+            f"bucket {name}: {n} samples, {session.size} session ids, "
+            f"{total} per the record of sessions or incorrect session order"
         )
     if stats.shape != (len(sessions), 2, c):
         out.append(f"bucket {name}: stats {stats.shape} for {len(sessions)} sessions")
@@ -122,32 +105,46 @@ def bucket_problems(name: str, group: Any, window: int) -> list[str]:
     return out
 
 
-def _one_recipe(parts: list[Path]) -> dict[str, Any]:
-    """The recipe every part was converted with; refused when two differ."""
-    first = json.loads((parts[0] / "recipe.json").read_text())
-    for part in parts[1:]:
-        other = json.loads((part / "recipe.json").read_text())
-        if other != first:
+def _part_config(
+    parts: list[Path], sources: list[Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Check that parts agree on the recipe and Zarr root attributes."""
+    first = parts[0]
+    recipe = json.loads((first / "recipe.json").read_text())
+    attrs = {k: sources[0].attrs.get(k) for k in STORE_KEYS}
+    lacking = [k for k, v in attrs.items() if v is None]
+    if lacking:
+        raise ValueError(f"part {first.name}: no {', '.join(lacking)} attribute")
+    for part, src in zip(parts, sources, strict=True):
+        other = (
+            recipe if part == first else json.loads((part / "recipe.json").read_text())
+        )
+        if not isinstance(other, dict):
+            raise ValueError(f"part {part.name}: recipe.json must contain an object")
+        if diff := _differ(recipe, other):
             raise ValueError(
                 f"part {part.name} was converted with another recipe than "
-                f"{parts[0].name}: {', '.join(_differ(first, other))} differ"
+                f"{first.name}: {', '.join(diff)} differ"
             )
-    return first
-
-
-def _one_store_attrs(parts: list[Path], sources: list[Any]) -> dict[str, Any]:
-    """The root attributes the parts share (format, rate, window, units, band)."""
-    first = {k: sources[0].attrs.get(k) for k in STORE_KEYS}
-    lacking = [k for k, v in first.items() if v is None]
-    if lacking:
-        raise ValueError(f"part {parts[0].name}: no {', '.join(lacking)} attribute")
-    for part, src in zip(parts[1:], sources[1:]):
-        diff = _differ(first, {k: src.attrs.get(k) for k in STORE_KEYS})
+        recorded = src.attrs.get("recipe", other)
+        if not isinstance(recorded, dict):
+            raise ValueError(f"part {part.name}: Zarr recipe must be an object")
+        if diff := _differ(other, recorded):
+            raise ValueError(
+                f"part {part.name}: Zarr recipe and recipe.json disagree: {', '.join(diff)} differ"
+            )
+        diff = _differ(attrs, {k: src.attrs.get(k) for k in STORE_KEYS})
         if diff:
             raise ValueError(
-                f"part {part.name} differs from {parts[0].name}: {', '.join(diff)}"
+                f"part {part.name} differs from {first.name}: {', '.join(diff)}"
             )
-    return first
+    signal = {k: recipe.get(k) for k in ("sfreq", "window", "units")}
+    signal["band_pass_hz"] = [recipe.get("l_freq"), recipe.get("h_freq")]
+    if diff := _differ(signal, {k: attrs[k] for k in signal}):
+        raise ValueError(
+            f"part {first.name}: Zarr settings and recipe.json disagree: {', '.join(diff)} differ"
+        )
+    return recipe, attrs
 
 
 def _check_base(
@@ -159,14 +156,19 @@ def _check_base(
     ``eegdash-corpus-v0``) is compared on what it does record. Its arrays are
     not read: each listed bucket must only be on disk.
     """
-    attrs = _attrs(base)
-    if "recipe" in attrs:
-        diff = _differ(attrs["recipe"], recipe)
-        diff += ["format"] if attrs.get("format") != store_attrs["format"] else []
-    else:
-        recorded = {k: store_attrs[k] for k in ("format", "sfreq", "window", "units")}
-        recorded["band_pass_hz"] = [recipe.get("l_freq"), recipe.get("h_freq")]
-        diff = [k for k, v in recorded.items() if attrs.get(k) != v]
+    meta = base / META
+    if not meta.is_file():
+        raise ValueError(f"{base}: not a Zarr v3 store (no {META})")
+    attrs = json.loads(meta.read_text()).get("attributes", {})
+    recorded = store_attrs
+    if "recipe" not in attrs:
+        recorded = {k: v for k, v in store_attrs.items() if k != "version"}
+    base_recipe = attrs.get("recipe", recipe)
+    if not isinstance(base_recipe, dict):
+        raise ValueError(f"base {base.name}: Zarr recipe must be an object")
+    diff = _differ(base_recipe, recipe) + _differ(
+        recorded, {k: attrs[k] for k in recorded if k in attrs}
+    )
     if diff:
         raise ValueError(
             f"base {base.name} was not converted as the parts were: "
@@ -195,7 +197,6 @@ def _check_base(
 
 
 def _check_datasets(
-    parts: list[Path],
     sources: list[Any],
     recipe: dict[str, Any],
     base_attrs: dict[str, Any],
@@ -210,23 +211,19 @@ def _check_datasets(
     mine.discard(None)
     held = set(base_attrs.get("datasets") or []) | {r.get("dataset") for r in base_rows}
     held.discard(None)
-    refuser = _refuser(recipe)
-    refused = sorted(d for d in mine | held if refuser.refuses(d))
+    held_out = set(recipe.get("refused") or ())
+    refused = sorted(d for d in mine | held if dataset_aliases(d) & held_out)
     if refused:
         raise ValueError(
             f"benchmark source(s) of recipe {recipe.get('name')!r}, never "
             f"pretrained on: {refused}"
         )
-    held_aliases = set().union(*(_aliases(d) for d in held)) if held else set()
-    twice = sorted(d for d in mine if _aliases(d) & held_aliases)
+    held_aliases = {alias for d in held for alias in dataset_aliases(d)}
+    twice = sorted(d for d in mine if dataset_aliases(d) & held_aliases)
     if twice:
         raise ValueError(
             f"dataset(s) already in the base: {twice}; a dataset is never stored twice"
         )
-
-
-def _part_problems(source: Any, window: int) -> list[str]:
-    return [p for name, g in _groups(source) for p in bucket_problems(name, g, window)]
 
 
 # -------------------------------------------------------------------- writing
@@ -237,9 +234,6 @@ class _Placer:
 
     def __init__(self, link: str):
         self.link = link
-        self.linked = (
-            False  # a first hard link worked: a later failure is not the location's
-        )
 
     def tree(self, src: Path, dst: Path) -> None:
         for dirpath, _, files in os.walk(src):
@@ -259,13 +253,17 @@ class _Placer:
             try:
                 os.link(src, dst)
             except OSError as exc:
-                if self.linked:
+                if exc.errno not in (
+                    errno.EXDEV,
+                    errno.ENOTSUP,
+                    errno.ENOSYS,
+                    errno.EPERM,
+                ):
                     raise
                 raise ValueError(
                     f"hard links are not possible from {src.parent} to {dst.parent} "
                     f"({exc.strerror or exc}): pass link='symlink' or link='copy'"
                 ) from exc
-            self.linked = True
 
 
 def _read_csv(path: Path) -> tuple[list[str], list[dict[str, str]]]:
@@ -325,14 +323,8 @@ class MergeReport:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            **asdict(self),
             "store": str(self.store),
-            "name": self.name,
-            "n_buckets": self.n_buckets,
-            "n_samples": self.n_samples,
-            "n_base_buckets": self.n_base_buckets,
-            "datasets": self.datasets,
-            "new_datasets": self.new_datasets,
-            "link": self.link,
             "seconds": round(self.seconds, 1),
         }
 
@@ -366,43 +358,16 @@ def merge_parts(
     licences: Mapping[str, str] | None = None,
     overwrite: bool = False,
 ) -> MergeReport:
-    """Merge finished parts into the store ``<out>/<name>.zarr``, after a base's buckets if given.
+    """Merge ordered parts into ``<out>/<name>.zarr`` and its index and manifest CSVs.
 
-    Parameters
-    ----------
-    parts : sequence of str | Path
-        Part folders (each with ``_DONE``, ``recipe.json`` and
-        ``samples.zarr``), in the order their buckets take.
-    out : str | Path
-        Where the store and its side files ``<name>-buckets.csv`` and
-        ``<name>-manifest.csv`` go.
-    name : str
-        The store's name.
-    base : str | Path | None
-        A finished store to extend; never written to. Its buckets keep their
-        numbers, its side file ``<base name>-manifest.csv`` (when beside it)
-        heads the new manifest, its licences are carried over.
-    link : {"hard", "symlink", "copy"}
-        How the chunk files enter the new store.
-    licences : mapping of str to str | None
-        Dataset id -> licence id, set on the new buckets and added to the
-        root's ``licences``.
-    overwrite : bool
-        Replace an existing store of that name (once the new one has passed
-        its check).
+    Parts need ``_DONE``, ``recipe.json``, and ``samples.zarr``. A read-only
+    *base* keeps its bucket numbers, manifest rows and licences. Refuse
+    incompatible recipes, benchmark sources, duplicate datasets and
+    overlapping base and output paths.
 
-    Returns
-    -------
-    MergeReport
-
-    Raises
-    ------
-    ValueError
-        Nothing is written when the merge is refused: an unfinished part,
-        parts of different recipes, a base of another recipe, a benchmark
-        source, a dataset the base holds, a damaged part, an existing store,
-        a store inside the base, an unknown *link*.
-
+    *link* is ``hard``, ``symlink`` or ``copy``. Apply *licences* by dataset
+    to new buckets and the root index. With *overwrite*, replace the old
+    store after the staged store passes validation.
     """
     import zarr  # noqa: PLC0415 (optional dependency)
 
@@ -414,10 +379,14 @@ def merge_parts(
     parts = [Path(p) for p in parts]
     if not parts:
         raise ValueError("a merge needs at least one part")
+    missing = [p.name for p in parts if not (p / "_DONE").exists()]
+    if missing:
+        raise ValueError(
+            f"{len(missing)} part(s) without _DONE, convert them first: "
+            f"{', '.join(missing[:5])}"
+        )
     for part in parts:
-        lacking = [
-            f for f in ("_DONE", "recipe.json", PART_STORE) if not (part / f).exists()
-        ]
+        lacking = [f for f in ("recipe.json", PART_STORE) if not (part / f).exists()]
         if lacking:
             raise ValueError(
                 f"part {part}: no {', '.join(lacking)} (not a finished part)"
@@ -436,18 +405,18 @@ def merge_parts(
     if target.exists() and not overwrite:
         raise ValueError(f"{target} exists: pass overwrite=True to replace it")
 
-    recipe = _one_recipe(parts)
     sources = [zarr.open_group(p / PART_STORE, mode="r") for p in parts]
-    store_attrs = _one_store_attrs(parts, sources)
+    recipe, store_attrs = _part_config(parts, sources)
     window = int(store_attrs["window"])
     base_attrs, base_rows = (
         ({}, []) if base is None else _check_base(base, recipe, store_attrs)
     )
-    _check_datasets(parts, sources, recipe, base_attrs, base_rows)
+    _check_datasets(sources, recipe, base_attrs, base_rows)
     damaged = [
         f"{p.name}: {m}"
         for p, s in zip(parts, sources)
-        for m in _part_problems(s, window)
+        for key, group in _groups(s)
+        for m in bucket_problems(key, group, window)
     ]
     if damaged:
         raise ValueError(
@@ -460,11 +429,11 @@ def merge_parts(
     if partial.exists():  # left by an interrupted merge
         shutil.rmtree(partial)
     try:
-        zarr.open_group(partial, mode="w")
+        store = zarr.open_group(partial, mode="w")
         placer = _Placer(link)
         for row in base_rows:
             placer.tree(base / str(row["bucket"]), partial / str(row["bucket"]))
-        rows, new = list(base_rows), []
+        rows = list(base_rows)
         manifest_cols, manifest = [], []
         base_manifest = (
             None
@@ -477,17 +446,23 @@ def merge_parts(
             remap = {}
             for key, g in _groups(src):
                 number = len(rows)
+                dataset = g.attrs["dataset"]
+                n_samples, _, n_chans = g["data"].shape
                 placer.tree(part / PART_STORE / key, partial / str(number))
-                row = dict(
-                    bucket=number,
-                    dataset=g.attrs["dataset"],
-                    shard=part.name,
-                    n_samples=g["data"].shape[0],
-                    n_sessions=len(g.attrs["sessions"]),
-                    n_chans=g["data"].shape[2],
+                rows.append(
+                    dict(
+                        bucket=number,
+                        dataset=dataset,
+                        shard=part.name,
+                        n_samples=n_samples,
+                        n_sessions=len(g.attrs["sessions"]),
+                        n_chans=n_chans,
+                    )
                 )
-                rows.append(row)
-                new.append(row)
+                extra = {"licence": licences[dataset]} if dataset in licences else {}
+                store[str(number)].attrs.update(
+                    bucket=number, source_shard=part.name, **extra
+                )
                 remap[int(key)] = number
             cols, part_rows = _read_csv(part / "manifest_part.csv")
             manifest_cols = _union(manifest_cols, cols)
@@ -500,17 +475,7 @@ def merge_parts(
                 r["big_recording_index"] = remap[old]
                 manifest.append(r)
 
-        store = zarr.open_group(partial, mode="r+")
-        for row in new:
-            extra = (
-                {"licence": licences[row["dataset"]]}
-                if row["dataset"] in licences
-                else {}
-            )
-            store[str(row["bucket"])].attrs.update(
-                bucket=row["bucket"], source_shard=row["shard"], **extra
-            )
-        new_datasets = sorted({r["dataset"] for r in new})
+        new_datasets = sorted({r["dataset"] for r in rows[len(base_rows) :]})
         datasets = sorted(
             set(base_attrs.get("datasets") or []) | {r["dataset"] for r in rows}
         )
@@ -543,22 +508,19 @@ def merge_parts(
             attrs["licences"] = {**attrs.get("licences", {}), **known}
         store.attrs.update(attrs)
         _final_check(zarr, partial, rows, len(base_rows), window)
-        if (
-            target.exists()
-        ):  # overwrite: the old store goes only once the new one is sound
-            shutil.rmtree(target)
-        partial.rename(target)
+        with TemporaryDirectory(dir=out) as staging:
+            buckets = Path(staging) / f"{name}-buckets.csv"
+            sessions = Path(staging) / f"{name}-manifest.csv"
+            write_csv(buckets, rows, _union(BUCKET_FIELDS, *(r.keys() for r in rows)))
+            write_csv(sessions, manifest, manifest_cols or ["dataset_id", "file"])
+            if target.exists():
+                shutil.rmtree(target)
+            partial.rename(target)
+            buckets.replace(out / buckets.name)
+            sessions.replace(out / sessions.name)
     except BaseException:
         shutil.rmtree(partial, ignore_errors=True)
         raise
-    write_csv(
-        out / f"{name}-buckets.csv",
-        rows,
-        _union(BUCKET_FIELDS, *(r.keys() for r in rows)),
-    )
-    write_csv(
-        out / f"{name}-manifest.csv", manifest, manifest_cols or ["dataset_id", "file"]
-    )
     return MergeReport(
         store=target,
         name=name,

@@ -1,10 +1,12 @@
 from pathlib import Path
 
+import pytest
 from torch.utils.data import Dataset
 
 from eegdash import EEGDash, EEGDashDataset
 
 
+@pytest.mark.network
 def test_set_import_instanciate_eegdash(cache_dir: Path):
     eeg_dash_instance = EEGDash()
     assert isinstance(eeg_dash_instance, EEGDash)
@@ -20,6 +22,7 @@ def test_set_import_instanciate_eegdash(cache_dir: Path):
     assert isinstance(eeg_pytorch_dataset_instance, Dataset)
 
 
+@pytest.mark.network
 def test_dataset_api():
     eegdash = EEGDash()
     record = eegdash.find({"dataset": "ds005511", "subject": "NDARUF236HM7"})
@@ -27,6 +30,7 @@ def test_dataset_api():
     assert isinstance(record, list)
 
 
+@pytest.mark.network
 def test_number_recordings():
     eeg_dash_instance = EEGDash()
 

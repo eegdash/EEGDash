@@ -42,6 +42,7 @@ def _load_release(release, cache_dir: Path):
     return ds
 
 
+@pytest.mark.network
 def test_eeg_challenge_dataset_initialization(cache_dir: Path):
     """Test the initialization of EEGChallengeDataset."""
     dataset = EEGChallengeDataset(release="R5", mini=False, cache_dir=cache_dir)
@@ -64,6 +65,7 @@ def test_eeg_challenge_dataset_initialization(cache_dir: Path):
 
 
 @pytest.mark.parametrize("release, number_files", RELEASE_FILES)
+@pytest.mark.network
 def test_eeg_challenge_dataset_amount_files(release, number_files, cache_dir: Path):
     dataset = EEGChallengeDataset(release=release, mini=False, cache_dir=cache_dir)
     assert len(dataset.datasets) == number_files
@@ -74,6 +76,7 @@ def test_eeg_challenge_dataset_amount_files(release, number_files, cache_dir: Pa
     os.getenv("EEGDASH_TEST_BENCHMARKS", "").strip() != "1",
     reason="Set EEGDASH_TEST_BENCHMARKS=1 to run live API benchmarks.",
 )
+@pytest.mark.network
 def test_mongodb_load_benchmark(benchmark, release, cache_dir: Path):
     # Group makes the report nicer when comparing releases
     benchmark.group = "EEGChallengeDataset.load"
@@ -90,6 +93,7 @@ def test_mongodb_load_benchmark(benchmark, release, cache_dir: Path):
 
 
 @pytest.mark.parametrize("release", RELEASES)
+@pytest.mark.network
 def test_mongodb_load_under_sometime(release, cache_dir: Path):
     start_time = time.perf_counter()
     _ = EEGChallengeDataset(release=release, cache_dir=cache_dir)
@@ -99,6 +103,7 @@ def test_mongodb_load_under_sometime(release, cache_dir: Path):
 
 @pytest.mark.parametrize("mini", [True, False])
 @pytest.mark.parametrize("release", RELEASES)
+@pytest.mark.network
 def test_consuming_one_raw(release, mini, cache_dir: Path):
     print(f"Testing release {release} mini={mini} with cache dir {cache_dir}")
     dataset_obj = EEGChallengeDataset(
@@ -112,6 +117,7 @@ def test_consuming_one_raw(release, mini, cache_dir: Path):
 
 
 @pytest.mark.parametrize("eeg_dash_instance", [None, EEGDash()])
+@pytest.mark.network
 def test_eeg_dash_integration(
     eeg_dash_instance, cache_dir: Path, release="R5", mini=True
 ):
@@ -166,9 +172,9 @@ def test_datasets_init_gap():
     # Usually related to super init or basic setup?
     # We can just try to instantiate with minimum args
     # Patching the CLASS method
-    with patch(
-        "eegdash.dataset.dataset.EEGDashDataset._find_datasets",
-        return_value=[MagicMock()],
+    with (
+        patch.object(EEGDashDataset, "_find_datasets", return_value=[MagicMock()]),
+        patch.object(EEGDash, "get_dataset", return_value=None),
     ):
         ds = EEGDashDataset(query={}, cache_dir=".", dataset="ds001")
         assert ds.query == {"dataset": "ds001"}
@@ -246,7 +252,9 @@ def test_cache_dir_does_not_exist_creates(tmp_path, caplog):
     # The warning is a logger.warning, not a Warning, so use caplog
     with caplog.at_level(logging.WARNING):
         try:
-            EEGDashDataset(dataset="ds002778", cache_dir=str(nonexistent_dir))
+            EEGDashDataset(
+                dataset="ds002778", cache_dir=str(nonexistent_dir), download=False
+            )
         except Exception:
             # It's fine if it fails for other reasons - we just need to hit line 189, 192
             pass
@@ -510,6 +518,7 @@ def test_challenge_dataset_errors():
     # Assuming these tests are robust enough as written from original source
 
 
+@pytest.mark.network
 def test_challenge_dataset_defaults():
     """Test EEGChallengeDataset defaults."""
     from eegdash.dataset.dataset import EEGChallengeDataset

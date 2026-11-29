@@ -1,7 +1,11 @@
 from pathlib import Path
 
+import pytest
+
 from eegdash.const import RELEASE_TO_OPENNEURO_DATASET_MAP
 from eegdash.dataset.dataset import EEGChallengeDataset
+
+pytestmark = pytest.mark.network
 
 
 def test_offline_real_data_end_to_end(cache_dir: Path):

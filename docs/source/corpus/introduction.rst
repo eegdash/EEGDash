@@ -108,10 +108,20 @@ dataset's own ``electrodes.tsv``, aligned to the bank, places them. The conversi
 training code is published in `eegdash/eegdash-corpus
 <https://github.com/eegdash/eegdash-corpus>`__ (BSD-3-Clause).
 
-**Build a custom release.** Use the shard planner, REVE converter, and Zarr
-publisher in the `corpus build repository
+**Build a custom release.** Use the shard planner and REVE converter in the
+`corpus build repository
 <https://github.com/eegdash/eegdash-corpus#7-reproduce-the-conversion>`__.
-Start with the raw cache prepared by EEGDash.
+Start with the raw cache prepared by EEGDash. To supply electrode coordinates
+in metres, pass a name-to-coordinate JSON file as ``--positions-json``.
+Then pass the ordered paths of the finished parts to EEGDash:
+
+.. code-block:: python
+
+   from eegdash.corpus_merge import merge_parts
+
+   release = merge_parts(["parts/demo-1.0_000"], "releases", "demo")
+
+This publishes ``releases/demo/demo.zarr`` alongside the bucket and session CSVs.
 
 **Verify.** |check_loader_datasets| datasets compared against the authors' own loader
 sample by sample; REVE-Base, retrained from scratch on data converted by this pipeline,

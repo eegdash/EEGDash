@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - The default cache directory is no longer the working directory: after `EEGDASH_CACHE_DIR` and an existing `./.eegdash_cache` (kept, so nothing is downloaded again), it is `$SCRATCH/eegdash` when `$SCRATCH` is writable, then `MNE_DATA`, then the platform user cache (`platformdirs`); `./.eegdash_cache` is the last resort. The resolved path is logged once (#400, #435 by Christopher Pruijsen).
 - Requires `mne>=1.13` and `mne_bids>=0.20` (were 1.11 / 0.19). MNE 1.11 has no `read_raw_mef`, so MNE-BIDS left `.mefd` out of its readers and EEGDash silently dropped the 640 MEF3 records; 1.13 also reuses the MEF session across reads (mne-python#14254).
-- Corpus production lives in [eegdash-corpus](https://github.com/eegdash/eegdash-corpus). Use its `make_shards.py`, `eegdash_to_reve.py`, and `merge_parts.py` scripts for the former `EEGDashCorpus.shards()`, `convert()`, and `merge()` APIs and CLI commands. EEGDash still plans, downloads, and verifies the raw cache and prepares local BIDS trees.
+- Corpus shard planning and conversion live in [eegdash-corpus](https://github.com/eegdash/eegdash-corpus). Its merge command and Python callers use `eegdash.corpus_merge.merge_parts()` with ordered finished part paths. EEGDash still plans, downloads, and verifies the raw cache and prepares local BIDS trees.
 
 ### Added
 - NWB recordings (`.nwb`, 99 records) load: `eegdash.io.nwb.read_raw_nwb`, a lazy reader over h5py meant to move to MNE (mne-python#10427). Channel names, types and bads come from the BIDS `channels.tsv`.

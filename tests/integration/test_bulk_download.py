@@ -4,22 +4,30 @@ from unittest.mock import patch
 import pytest
 
 import eegdash.dataset.dataset as dataset_mod
-from eegdash import EEGDash
 from eegdash.dataset.dataset import EEGDashDataset
 from eegdash.downloader import annex_key_info
+from eegdash.schemas import create_record
 
 OPENNEURO_DATASET = "ds000248"
 
 
 @pytest.fixture(scope="session")
 def ds000248_records():
-    eegdash = EEGDash()
-    try:
-        records = eegdash.find({"dataset": OPENNEURO_DATASET}, limit=2)
-    except Exception as exc:
-        pytest.skip(f"EEGDash API unavailable for {OPENNEURO_DATASET}: {exc}")
-    if len(records) < 2:
-        pytest.skip(f"Not enough records returned for {OPENNEURO_DATASET}")
+    sidecar = "task-test_eeg.json"
+    records = []
+    for subject in ("01", "02"):
+        raw = f"sub-{subject}/eeg/sub-{subject}_task-test_eeg.set"
+        records.append(
+            create_record(
+                dataset=OPENNEURO_DATASET,
+                storage_base=f"s3://openneuro.org/{OPENNEURO_DATASET}",
+                bids_relpath=raw,
+                subject=subject,
+                task="test",
+                dep_keys=[sidecar],
+                annex_keys={raw: f"SHA256E-s1--{'0' * 64}.set"},
+            )
+        )
     return records
 
 

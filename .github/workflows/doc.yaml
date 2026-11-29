@@ -117,12 +117,13 @@ jobs:
         run: python -m pytest -q tests/test_plot_corpus
 
       - name: Create Docs
-        # Preview every page on PRs. Execute all live tutorials for publication.
+        # PR previews use packaged dataset metadata. Publication runs live tutorials.
         # HF_TOKEN: read access to gated Hugging Face weights (plot_75, REVE).
         # Unset on forks; that page then renders up to its access check.
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           DOCS_TARGET: ${{ github.event_name == 'pull_request' && 'html-noplot' || 'html' }}
+          EEGDASH_NO_API: ${{ github.event_name == 'pull_request' && '1' || '' }}
         run: |
           cd docs
           make "$DOCS_TARGET"
@@ -132,6 +133,8 @@ jobs:
         # concatenated llms-full.txt. The markdown builder is tolerant
         # (`|| true` inside the Makefile target) so a failure on one
         # sphinx-design-heavy page does not block the html deploy.
+        env:
+          EEGDASH_NO_API: ${{ github.event_name == 'pull_request' && '1' || '' }}
         run: |
           cd docs
           make markdown

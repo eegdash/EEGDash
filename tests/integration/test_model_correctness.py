@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import torch
 from sklearn.model_selection import train_test_split
 from sklearn.utils import check_random_state
@@ -9,6 +10,8 @@ from torch.utils.data import DataLoader, TensorDataset
 from braindecode.models import ShallowFBCSPNet
 from braindecode.util import set_random_seeds
 from eegdash.logging import logger
+
+pytestmark = pytest.mark.network
 
 seed = 42
 set_random_seeds(seed, cuda=False)

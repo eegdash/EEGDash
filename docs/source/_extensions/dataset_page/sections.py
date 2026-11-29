@@ -26,7 +26,7 @@ import html
 import json
 import math
 import re
-import urllib.request  # noqa: F401 -- used by _get_first_eeg_record (urllib.request.Request/urlopen); ruff misses it because the function also does a local `import urllib.parse`
+import urllib.parse
 from collections import Counter
 from datetime import datetime
 from typing import Mapping, Sequence
@@ -50,7 +50,9 @@ from .data_loaders import (
     _clean_value,
     _collapse_whitespace,
     _compute_quality_score,
+    _get_json,
     _normalize_doi,
+    _should_use_api_summary,
     _value_or_unknown,
 )
 from .readme import _split_runon_lines, convert_readme_to_rst
@@ -1796,7 +1798,8 @@ def _get_first_eeg_record(dataset_id: str) -> dict[str, object] | None:
     Searches for any compatible modality (EEG, iEEG, EMG, MEG) that can
     be viewed with the eegdash-viewer, prioritizing EEG.
     """
-    import urllib.parse
+    if not _should_use_api_summary():
+        return None
 
     query = {
         "dataset": dataset_id,
@@ -1810,15 +1813,10 @@ def _get_first_eeg_record(dataset_id: str) -> dict[str, object] | None:
     }
     url = f"{_TRACE_API_URL}?{urllib.parse.urlencode(params)}"
 
-    try:
-        req = urllib.request.Request(url, headers={"Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-            if body.get("success") and body.get("data"):
-                return body["data"][0]
-    except Exception:
-        pass
-    return None
+    body = _get_json(url)
+    return (
+        body["data"][0] if body and body.get("success") and body.get("data") else None
+    )
 
 
 def _format_traces_section(context: Mapping[str, object]) -> str:

@@ -2,12 +2,32 @@ import sys
 from pathlib import Path
 
 import pytest
+from requests import ConnectionError
+from requests.adapters import HTTPAdapter
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from eegdash.http_api_client import DEFAULT_API_URL
 from eegdash.paths import get_default_cache_dir
+
+
+@pytest.fixture(autouse=True)
+def _offline_catalogue(request, monkeypatch):
+    """Keep optional catalogue lookups local during the default test suite."""
+    if request.node.get_closest_marker("network"):
+        return
+    send = HTTPAdapter.send
+
+    def send_offline(self, prepared, *args, **kwargs):
+        if prepared.url.startswith(f"{DEFAULT_API_URL}/"):
+            raise ConnectionError(
+                "Live EEGDash catalogue tests require the network marker"
+            )
+        return send(self, prepared, *args, **kwargs)
+
+    monkeypatch.setattr(HTTPAdapter, "send", send_offline)
 
 
 @pytest.fixture(scope="session")

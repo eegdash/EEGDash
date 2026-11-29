@@ -7,6 +7,7 @@ Nothing touches the network. Every test needs ``zarr``.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -298,22 +299,21 @@ def test_a_published_store_without_a_recipe_is_extended(work):
 
 
 @pytest.mark.parametrize(
-    "field, value", [("band_pass_hz", [1.0, 99.5]), ("sfreq", 250)]
+    "field, value, has_recipe",
+    [
+        ("band_pass_hz", [1.0, 99.5], False),
+        ("sfreq", 250, False),
+        ("h_freq", 45.0, True),
+    ],
 )
-def test_a_published_store_of_another_recipe_is_refused(work, field, value):
-    pub = _published(work)
-    _edit_meta(pub / "zarr.json", lambda a: a.update({field: value}))
+def test_a_base_of_another_recipe_is_refused(work, field, value, has_recipe):
+    base = _store_one(work).store if has_recipe else _published(work)
+    _edit_meta(
+        base / "zarr.json",
+        lambda attrs: (attrs["recipe"] if has_recipe else attrs).update({field: value}),
+    )
     with pytest.raises(ValueError, match=field):
-        merge_parts(_parts(work, BETA), work / "stores", "x", base=pub)
-    assert _nothing_left(work / "stores", "x")
-
-
-def test_a_base_with_a_recipe_must_have_the_parts_recipe(work):
-    _store_one(work)
-    one = work / "stores" / "one.zarr"
-    _edit_meta(one / "zarr.json", lambda a: a["recipe"].update(h_freq=45.0))
-    with pytest.raises(ValueError, match="h_freq"):
-        merge_parts(_parts(work, BETA), work / "stores", "x", base=one)
+        merge_parts(_parts(work, BETA), work / "stores", "x", base=base)
     assert _nothing_left(work / "stores", "x")
 
 
@@ -339,7 +339,7 @@ def test_parts_of_different_recipes_are_refused(work):
 
 def test_an_unfinished_part_is_refused(work):
     (_parts(work, ALPHA)[1] / "_DONE").unlink()
-    with pytest.raises(ValueError, match=r"alpha-1.0_001: no _DONE"):
+    with pytest.raises(ValueError, match=r"1 part\(s\) without _DONE.*alpha-1\.0_001"):
         merge_parts(_parts(work, ALPHA), work / "stores", "x")
     with pytest.raises(ValueError, match="at least one part"):
         merge_parts([], work / "stores", "x")
@@ -419,18 +419,29 @@ def test_a_damaged_part_is_refused(work):
     assert _nothing_left(work / "stores", "x")
 
 
-def test_a_failed_hard_link_leaves_nothing_and_keeps_the_old_store(work, monkeypatch):
+@pytest.mark.parametrize("fail_at", [1, 2], ids=["first-link", "later-link"])
+def test_a_failed_hard_link_leaves_nothing_and_keeps_the_old_store(
+    work, monkeypatch, fail_at
+):
     _store_one(work)
     one = work / "stores" / "one.zarr"
     before = _snapshot(one)
 
+    link = os.link
+    calls = 0
+
     def cross_device(src, dst, **kwargs):
-        raise OSError(18, "Cross-device link")
+        nonlocal calls
+        calls += 1
+        if calls == fail_at:
+            raise OSError(errno.EXDEV, "Cross-device link")
+        return link(src, dst, **kwargs)
 
     monkeypatch.setattr(merge_mod.os, "link", cross_device)
     with pytest.raises(ValueError, match="link='symlink' or link='copy'"):
         merge_parts(_parts(work, BETA), work / "stores", "x")
     assert _nothing_left(work / "stores", "x")
+    calls = 0
     with pytest.raises(ValueError, match="hard links are not possible"):
         merge_parts(_parts(work, BETA), work / "stores", "one", overwrite=True)
     assert _snapshot(one) == before and not list((work / "stores").glob("*.partial"))

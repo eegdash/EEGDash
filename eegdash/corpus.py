@@ -4,44 +4,28 @@
 
 """Plan, download, verify and hold a corpus of datasets: :class:`EEGDashCorpus`.
 
-A corpus is a list of dataset ids (or a CSV with a ``dataset_id`` column). The
-files are fetched by :meth:`EEGDashDataset.download_all`, exactly as for one
-dataset; this module adds the list of expected files per dataset, a check of
-the cache against it, and a report::
+A corpus is a shipped name, a list of dataset ids, or a CSV with a
+``dataset_id`` column. It uses :meth:`EEGDashDataset.download_all` and tracks
+expected files and verification per dataset::
 
-    corpus = EEGDashCorpus("eegdash-corpus-v0")   # a named corpus: its 77 datasets
-    corpus.plan()                        # catalogue only: files, bytes, drift
+    corpus = EEGDashCorpus("eegdash-corpus-v0")
     corpus.download(n_jobs=16, n_datasets=4, time_budget=6 * 3600)
-    corpus.verify(level="hash")          # sizes, then git-annex hashes
-    corpus.status()                      # offline, from the manifests
-    for raw in corpus.records(): ...     # every recording, offline
-    corpus.shards()                      # the parts a conversion writes
-    corpus.convert("/data/out", shard=3, n_shards=64)  # this process's parts
-    corpus.merge("/data/out", "my-corpus", base="eegdash-corpus-v0.zarr")
+    corpus.verify(level="hash")
+    corpus.convert("/data/out", shard=3, n_shards=64)
+    corpus.merge("/data/out", "my-corpus")
 
-Command line: ``python -m eegdash.corpus plan|download|verify|status|shards|
-convert|merge <name, csv or a,b,c> [--cache-dir ...]``; exit code 1 when
-anything is missing (``merge --out OUT --name NAME [--base STORE.zarr]
-[--dest DIR]``: 1 when the merge is refused). ``python -m eegdash.corpus files
-<local-id> --out FILE.csv`` writes a local dataset's file list; ``python -m
-eegdash.corpus bids <local-id> --src DIR`` writes its BIDS tree from a source
-in another layout (:mod:`eegdash.to_bids`).
+Run ``python -m eegdash.corpus --help`` for CLI commands. Exit status 1
+reports problems, including missing required files or a refused merge.
 
-A dataset id of the form ``<name>-<version>`` (``tdbrain-3.1``) is a local
-dataset: one the catalogue does not serve, such as a gated one obtained under
-its own terms. Its BIDS tree is read from ``<cache_dir>/<id>/`` (a symbolic
-link will do); it is never queried, downloaded or written to. It is checked
-against a file list (``path,size,sha256``, written by :func:`write_file_list`):
-the packaged ``corpora/files/<id>.csv`` when there is one, else
-``<cache_dir>/<id>.files.csv`` beside the tree; without either, its
-recordings are listed and checked for presence only.
+Local ids such as ``tdbrain-3.1`` refer to BIDS trees or symlinks under the
+cache. They stay offline and are checked against ``corpora/files/<id>.csv``,
+then ``<cache_dir>/<id>.files.csv``, or by recording presence alone.
+:func:`write_file_list` writes the ``path,size,sha256`` list.
 
-Per dataset the cache holds ``<dataset>/.eegdash/manifest.jsonl`` (a header,
-then one line per expected file: path, kind, size, key, required, state) and
-``<dataset>/.eegdash/COMPLETE``, written when every required file is there.
-A keyless file the archive does not hold is ``absent``: reported, not
-required (on002680 lists an ``.fdt`` beside every ``.set`` that embeds its
-samples).
+Catalogue datasets use ``.eegdash/manifest.jsonl`` (a header, then one row
+per file) and a plan-specific ``.eegdash/COMPLETE`` marker. Missing keyless
+companions are reported as ``absent``, including unused EEGLAB ``.fdt`` files
+in on002680.
 """
 
 from __future__ import annotations
@@ -58,7 +42,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator, Sequence
+from typing import Any, Iterable, Iterator, Sequence
 
 import pandas as pd
 
@@ -66,7 +50,7 @@ from . import downloader
 from .corpus_convert import (
     DEFAULT_SHARD_BYTES,
     LOCAL_SCAN_THREADS,
-    PRIMARY_EXT,
+    PRIMARY_SUFFIXES,
     Bank,
     ConvertReport,
     Recipe,
@@ -77,6 +61,7 @@ from .corpus_convert import (
     is_local_id,
     local_subjects,
     plan_shards,
+    recording_paths,
     shard_report,
     write_csv,
 )
@@ -102,14 +87,22 @@ def _read_manifest(root: Path) -> tuple[dict, dict[str, dict]]:
     return rows[0], {e["path"]: e for e in rows[1:]}
 
 
+def _write_atomic(path: Path, text: str) -> None:
+    """Replace a cache file after writing it to a unique temporary path."""
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def _write_manifest(root: Path, header: dict, entries: dict[str, dict]) -> None:
-    """Whole file through a unique temporary and a rename: never torn."""
     path = root / _MANIFEST
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
-    rows = [header, *entries.values()]
-    tmp.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-    tmp.replace(path)
+    _write_atomic(
+        path, "".join(json.dumps(r) + "\n" for r in (header, *entries.values()))
+    )
 
 
 def _expected_files(doc: dict, dataset: Any) -> dict[str, dict]:
@@ -119,35 +112,34 @@ def _expected_files(doc: dict, dataset: Any) -> dict[str, dict]:
     record carries its git-annex key (a keyless one the archive lacks is
     skipped by ``download_all`` too).
     """
-    files = []  # (relpath, kind, key, required); a shared sidecar: the first wins
+    files: dict[str, tuple[str, str | None]] = {}  # first reference wins
     storage = doc.get("storage") or {}
     keys = storage.get("annex_keys") or {}
     if storage.get("backend") in ("s3", "https"):  # _download_dataset_files
         for rel in filter(
             None, [storage.get("raw_key"), *(storage.get("dep_keys") or [])]
         ):
-            files.append((rel, "dataset", keys.get(rel), bool(keys.get(rel))))
+            files.setdefault(rel, ("dataset", keys.get(rel)))
     for raw in dataset.datasets:
         if raw._storage_backend == "nemar":  # _fetch_nemar_root_metadata
             inline = raw.record["storage"].get("sidecar_inline") or {}
-            files += [
-                (n, "dataset", None, False)
-                for n in NEMAR_ROOT_METADATA_FILES
-                if n in inline
-            ]
+            for name in NEMAR_ROOT_METADATA_FILES:
+                if name in inline:
+                    files.setdefault(name, ("dataset", None))
         for path in (raw.filecache, *raw._dep_paths):
-            key = raw._annex_key_for(path)
             kind = "recording" if path == raw.filecache else "sidecar"
             rel = path.relative_to(raw.bids_root).as_posix()
-            files.append((rel, kind, key, kind == "recording" or bool(key)))
-    out: dict[str, dict] = {}
-    for rel, kind, key, required in files:
-        size = downloader.annex_key_info(key)[0] if key else None
-        out.setdefault(
-            rel,
-            {"path": rel, "kind": kind, "size": size, "key": key, "required": required},
-        )
-    return out
+            files.setdefault(rel, (kind, raw._annex_key_for(path)))
+    return {
+        rel: {
+            "path": rel,
+            "kind": kind,
+            "size": downloader.annex_key_info(key)[0] if key else None,
+            "key": key,
+            "required": kind == "recording" or bool(key),
+        }
+        for rel, (kind, key) in files.items()
+    }
 
 
 def _check(root: Path, entry: dict, level: str) -> None:
@@ -190,34 +182,27 @@ def _check(root: Path, entry: dict, level: str) -> None:
     # download_all raises for a missing one (_require_data_file), so download reports it.
 
 
-def _sha256(path: Path) -> str:
-    """The SHA-256 of a file, read in chunks of 1 MiB."""
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        while chunk := f.read(1024 * 1024):
-            h.update(chunk)
-    return h.hexdigest()
+def _check_entries(
+    root: Path, entries: Iterable[dict], level: str, n_jobs: int
+) -> None:
+    with ThreadPoolExecutor(max_workers=max(1, n_jobs)) as pool:
+        list(pool.map(lambda entry: _check(root, entry, level), entries))
 
 
 def _listed(path: Path) -> tuple[int, str] | None:
-    """The size and SHA-256 of a regular file (a link followed), or None for anything else.
-
-    Run in the pool with the hash: on Lustre the first look at a linked file
-    took up to 0.1 s on a slow night, an hour for TUEG's 65,816 files one at a time.
-    """
+    """Return size and SHA-256 for a regular file, following file symlinks."""
     if not path.is_file():
         return None
-    return path.stat().st_size, _sha256(path)
+    size = path.stat().st_size
+    with path.open("rb") as f:
+        return size, hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def _names_under(top: Path) -> list[Path]:
-    """Every entry under *top* that is not a folder, names starting with ``.`` left out, no link followed.
+    """List visible entries without statting symlink targets.
 
-    Folders are told apart by the type the directory listing gives
-    (``follow_symlinks=False``). ``os.walk`` looked up the target of every link
-    to decide, one Lustre lookup per recording: TUEG's list (65,816 links) spent
-    50 minutes on it without hashing a file. A linked folder comes back as an
-    entry and is dropped by :func:`_listed`, as ``os.walk`` never entered it.
+    ``os.walk`` spent 50 minutes resolving TUEG's 65,816 links on Lustre.
+    The worker pool later checks targets and hashes regular files.
     """
     found, stack = [], [top]
     while stack:
@@ -233,19 +218,10 @@ def _names_under(top: Path) -> list[Path]:
 
 
 def write_file_list(root: str | Path, out: str | Path, *, n_jobs: int = 8) -> int:
-    """Write the file list of a tree, ``path,size,sha256``, the list a local dataset is checked against.
+    """Write a sorted ``path,size,sha256`` CSV outside *root* and return its row count.
 
-    Every regular file under *root* (a symbolic link to the tree is followed;
-    a file or folder whose name starts with ``.`` is left out), sorted by
-    path. The top-level folders are walked and the files hashed *n_jobs* at a
-    time; a linked folder inside the tree is not entered. Nothing is written
-    inside *root*.
-
-    Returns
-    -------
-    int
-        The number of files listed.
-
+    Follow links to the root and to regular files. Skip hidden entries and
+    nested directory symlinks. Scan and hash with up to *n_jobs* workers.
     """
     root, out = Path(root).resolve(), Path(out)
     if not root.is_dir():
@@ -269,11 +245,6 @@ def write_file_list(root: str | Path, out: str | Path, *, n_jobs: int = 8) -> in
     out.parent.mkdir(parents=True, exist_ok=True)
     write_csv(out, rows, ["path", "size", "sha256"])
     return len(rows)
-
-
-def _scan_path(root: Path) -> Path:
-    """Beside a local tree: ``<dsid>.local.json``, what one scan of the tree found."""
-    return root.parent / f"{root.name}.local.json"
 
 
 def _tree_key(dsid: str, root: Path) -> str | None:
@@ -300,39 +271,28 @@ def _tree_key(dsid: str, root: Path) -> str | None:
     return "|".join(key)
 
 
-def _read_scan(dsid: str, root: Path) -> dict:
-    """The saved scan of a local tree when it is the current tree's; else empty."""
-    key = _tree_key(dsid, root)
-    if key is None:
-        return {}
-    try:
-        data = json.loads(_scan_path(root).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) and data.get("key") == key else {}
+def _local_scan(dsid: str, root: Path, **updates: Any) -> dict:
+    """Read or update the scan keyed by a finished tree and its file lists.
 
-
-def _save_scan(dsid: str, root: Path, **fields: Any) -> None:
-    """Add *fields* to the saved scan of a finished ``to_bids`` tree (any other tree: nothing).
-
-    Every process that converts a shard checks the dataset and sizes its
-    subjects first; on a parallel file system 32 processes walking a tree of
-    65,816 recordings at once never got past it. One scan, saved, is read by
-    all of them. Written to a temporary file and renamed: a reader sees the
-    old file or the new one.
+    Shard workers can reuse a scan of the same tree without walking it again.
     """
     key = _tree_key(dsid, root)
     if key is None:
-        return
-    data = {**_read_scan(dsid, root), **fields, "key": key}
-    path = _scan_path(root)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        return {}
+    path = root.with_name(f"{root.name}.local.json")
     try:
-        tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
-        os.replace(tmp, path)
-    except OSError as err:  # a read-only cache: every process scans, as before
-        tmp.unlink(missing_ok=True)
-        logger.warning("%s: the scan of the tree is not saved (%s)", dsid, err)
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict) or data.get("key") != key:
+        data = {}
+    if updates:
+        data.update(updates, key=key)
+        try:
+            _write_atomic(path, json.dumps(data, sort_keys=True))
+        except OSError as err:
+            logger.warning("%s: the scan of the tree is not saved (%s)", dsid, err)
+    return data
 
 
 def _local_files(dsid: str, root: Path) -> dict[str, dict]:
@@ -345,23 +305,21 @@ def _local_files(dsid: str, root: Path) -> dict[str, dict]:
         out = {}
         for path, size, sha in zip(rows["path"], rows["size"], rows["sha256"]):
             suffix = "".join(Path(path).suffixes[-1:])
-            is_recording = path.endswith(tuple(f"_eeg{e}" for e in PRIMARY_EXT))
+            is_recording = path.endswith(PRIMARY_SUFFIXES)
+            size = int(size)
             out[path] = {
                 "path": path,
                 "kind": "recording" if is_recording else "sidecar",
-                "size": int(size),
-                "key": f"SHA256E-s{int(size)}--{sha.lower()}{suffix}",
+                "size": size,
+                "key": f"SHA256E-s{size}--{sha.lower()}{suffix}",
                 "required": True,
             }
         return out
-    found = sorted(
-        p.relative_to(root).as_posix()
-        for p in root.glob("sub-*/**/eeg/*_eeg.*")
-        if p.suffix in PRIMARY_EXT
-    )
     return {
         p: {"path": p, "kind": "recording", "size": None, "key": None, "required": True}
-        for p in found
+        for p in sorted(
+            p.relative_to(root).as_posix() for p in recording_paths(root, eeg_only=True)
+        )
     }
 
 
@@ -488,21 +446,14 @@ class CorpusReport:
 
 
 class EEGDashCorpus:
-    """A corpus of datasets in one EEGDash cache.
+    """Manage datasets in a shared EEGDash cache.
 
-    Parameters
-    ----------
-    source : str | Path | Sequence[str]
-        The name of a released corpus (``"eegdash-corpus-v0"``), dataset ids,
-        or the path of a CSV with a ``dataset_id`` column (an ``n_subjects``
-        column is checked against the catalogue when present).
-    cache_dir : str | Path | None
-        As for :class:`EEGDashDataset` (see
-        :func:`eegdash.paths.get_default_cache_dir`).
-    eeg_dash_instance : EEGDash | None
-        The catalogue client, created when first needed (verify, status and
-        records never need one).
-
+    *source* is a shipped corpus name, one or more dataset ids, or a CSV with a
+    ``dataset_id`` column. Multiple ids can be a sequence or a comma-separated
+    string. An optional ``n_subjects`` column sets the expected
+    minimum subject count. *cache_dir* defaults to
+    :func:`eegdash.paths.get_default_cache_dir`. The optional catalogue client
+    (*eeg_dash_instance*) is created on demand for online operations.
     """
 
     def __init__(
@@ -512,13 +463,26 @@ class EEGDashCorpus:
         cache_dir: str | Path | None = None,
         eeg_dash_instance: Any = None,
     ):
-        if isinstance(source, str) and not Path(source).is_file():
-            named = _CORPORA / f"{source}.csv"
-            if not named.is_file():
+        if isinstance(source, str):
+            path, named = Path(source), _CORPORA / f"{source}.csv"
+            try:
+                table_path = next((p for p in (path, named) if p.is_file()), None)
+            except OSError:  # a comma-separated list can exceed the filename limit
+                table_path = None
+            dataset_id = source.strip()
+            if table_path is not None:
+                source = table_path
+            elif (
+                path.name == source
+                and path.suffix != ".csv"
+                and not dataset_id.startswith("eegdash-corpus-")
+                and dataset_id not in {".", ".."}
+            ):
+                source = source.split(",")
+            else:
                 known = sorted(p.stem for p in _CORPORA.glob("*.csv"))
                 raise ValueError(f"{source!r} is neither a file nor a corpus: {known}")
-            source = named
-        if isinstance(source, (str, Path)):
+        if isinstance(source, Path):
             table = pd.read_csv(source, dtype=str, keep_default_na=False)
             if "dataset_id" not in table.columns:
                 raise ValueError(f"{source}: a corpus table needs a dataset_id column")
@@ -542,20 +506,11 @@ class EEGDashCorpus:
             return self.cache_dir / twin
         return self.cache_dir / dsid
 
-    def _local(
-        self,
-        dsid: str,
-        level: str = "size",
-        *,
-        fresh: bool = False,
-        n_jobs: int = LOCAL_SCAN_THREADS,
-    ) -> DatasetReport:
-        """A local dataset, from its tree: nothing is queried, nothing written into the tree.
+    def _local(self, dsid: str, level: str | None, n_jobs: int) -> DatasetReport:
+        """Check a local BIDS tree offline.
 
-        A finished ``to_bids`` tree is checked once and the result saved beside
-        it (``<dsid>.local.json``); later calls at ``size`` level read it, unless
-        *fresh* (``verify``) asks for the check again. Files are checked *n_jobs*
-        at a time.
+        Size checks reuse the scan beside a finished ``to_bids`` tree.
+        Explicit verification requests a fresh scan.
         """
         root = self.cache_dir / dsid
         rep = DatasetReport(dsid, state="local")
@@ -565,20 +520,18 @@ class EEGDashCorpus:
                 f"local: obtain it under its terms and place its BIDS tree at {root}"
             )
             return rep
-        saved = {} if fresh or level != "size" else _read_scan(dsid, root)
+        saved = _local_scan(dsid, root) if level is None else {}
         rep.entries = saved.get("entries") or _local_files(dsid, root)
-        escaped = [
-            p for p in rep.entries if Path(p).is_absolute() or ".." in Path(p).parts
-        ]
-        if escaped:
-            rep.entries = {}
-            rep.problems.append(f"path outside the dataset folder: {escaped[0]}")
-            return rep
+        for rel in rep.entries:
+            path = Path(rel)
+            if path.is_absolute() or ".." in path.parts:
+                rep.entries = {}
+                rep.problems.append(f"path outside the dataset folder: {rel}")
+                return rep
         if not saved.get("entries"):
-            with ThreadPoolExecutor(max_workers=max(1, n_jobs)) as pool:
-                list(pool.map(lambda e: _check(root, e, level), rep.entries.values()))
+            _check_entries(root, rep.entries.values(), level or "size", n_jobs)
             if rep.entries:
-                _save_scan(dsid, root, entries=rep.entries)
+                _local_scan(dsid, root, entries=rep.entries)
         rep.subjects = len({p.split("/")[0] for p in rep.entries if p[:4] == "sub-"})
         if not rep.entries:
             rep.problems.append(f"no recording under {root}")
@@ -586,9 +539,11 @@ class EEGDashCorpus:
             rep.state = "partial"
         return rep
 
-    def _from_disk(self, dsid: str) -> DatasetReport:
+    def _from_disk(
+        self, dsid: str, *, level: str | None = None, n_jobs: int = LOCAL_SCAN_THREADS
+    ) -> DatasetReport:
         if is_local_id(dsid):
-            return self._local(dsid)
+            return self._local(dsid, level, n_jobs)
         root = self._root(dsid)
         header, entries = _read_manifest(root)
         rep = DatasetReport(
@@ -601,6 +556,8 @@ class EEGDashCorpus:
         )
         if not entries:
             rep.problems.append("no manifest: run plan or download first")
+        elif level is not None:
+            self._check_all(rep, root, level, n_jobs)
         return rep
 
     # -- plan -------------------------------------------------------------
@@ -622,7 +579,7 @@ class EEGDashCorpus:
         from .dataset import EEGDashDataset  # noqa: PLC0415 (heavy import)
 
         if is_local_id(dsid):
-            return self._local(dsid), None
+            return self._from_disk(dsid), None
         rep = DatasetReport(dsid, state="problem")
         if self.client is None:
             from .api import EEGDash  # noqa: PLC0415
@@ -651,14 +608,11 @@ class EEGDashCorpus:
             return rep, None
         root = self.cache_dir / served
         # The catalogue is a trust boundary: no path may leave the dataset folder.
-        escaped = [
-            p
-            for p in entries
-            if not (root / p).resolve().is_relative_to(root.resolve())
-        ]
-        if escaped:
-            rep.problems.append(f"path outside the dataset folder: {escaped[0]}")
-            return rep, None
+        resolved_root = root.resolve()
+        for rel in entries:
+            if not (root / rel).resolve().is_relative_to(resolved_root):
+                rep.problems.append(f"path outside the dataset folder: {rel}")
+                return rep, None
         rep.served_as = served if served != dsid else None
         rep.size_bytes = doc.get("size_bytes")
         rep.subjects = len({r["subject"] for r in records if r.get("subject")})
@@ -770,21 +724,14 @@ class EEGDashCorpus:
         if level not in ("size", "hash"):
             raise ValueError(f"level must be 'size' or 'hash', got {level!r}")
         t0 = time.monotonic()
-        reps = []
-        for dsid in self.ids:
-            if is_local_id(dsid):  # checked in place: no manifest, no COMPLETE
-                reps.append(self._local(dsid, level, fresh=True, n_jobs=n_jobs))
-                continue
-            rep = self._from_disk(dsid)
-            if rep.entries:
-                self._check_all(rep, self._root(dsid), level, n_jobs)
-            reps.append(rep)
-        return CorpusReport("verify", reps, time.monotonic() - t0)
+        reports = [
+            self._from_disk(dsid, level=level, n_jobs=n_jobs) for dsid in self.ids
+        ]
+        return CorpusReport("verify", reports, time.monotonic() - t0)
 
     @staticmethod
     def _check_all(rep: DatasetReport, root: Path, level: str, n_jobs: int) -> None:
-        with ThreadPoolExecutor(max_workers=max(1, n_jobs)) as pool:
-            list(pool.map(lambda e: _check(root, e, level), rep.entries.values()))
+        _check_entries(root, rep.entries.values(), level, n_jobs)
         header, _ = _read_manifest(root)
         _write_manifest(root, header, rep.entries)
         complete = root / _COMPLETE
@@ -793,7 +740,7 @@ class EEGDashCorpus:
         elif level == "hash" or not complete.exists():  # keep a hash-level record
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             info = {"verified": now, "level": level, "plan_hash": header["plan_hash"]}
-            complete.write_text(json.dumps(info) + "\n")
+            _write_atomic(complete, json.dumps(info) + "\n")
         rep.state = _state(root, rep.entries)
 
     def status(self) -> CorpusReport:
@@ -820,16 +767,17 @@ class EEGDashCorpus:
     def _subject_bytes(self, dsid: str) -> dict[str, int]:
         """Subject -> bytes, offline: from the manifest, else from the tree."""
         root = self._root(dsid)
-        _, entries = ({}, {}) if is_local_id(dsid) else _read_manifest(root)
+        local = is_local_id(dsid)
+        entries = {} if local else _read_manifest(root)[1]
         if not entries:
             if not root.is_dir():
                 return {}
-            saved = _read_scan(dsid, root) if is_local_id(dsid) else {}
+            saved = _local_scan(dsid, root) if local else {}
             if "subject_bytes" in saved:
                 return saved["subject_bytes"]
             sizes = local_subjects(root)
-            if is_local_id(dsid):
-                _save_scan(dsid, root, subject_bytes=sizes)
+            if local:
+                _local_scan(dsid, root, subject_bytes=sizes)
             return sizes
         sizes: Counter = Counter()
         subjects = set()
@@ -869,39 +817,18 @@ class EEGDashCorpus:
         require_complete: bool = True,
         compress: bool = True,
     ) -> ConvertReport:
-        """Convert shards into ``<out>/parts/<dataset>_<kkk>/``, one part each.
+        """Apply *recipe* and write one part per shard under ``<out>/parts/``.
 
-        Parameters
-        ----------
-        out : str | Path
-            Where the parts go.
-        recipe : str | Recipe
-            The preprocessing (:class:`~eegdash.corpus_convert.Recipe`).
-        shard, n_shards : int | None
-            Which of :meth:`shards` this process converts: all of them, one
-            after the other, when *shard* is None; shard number *shard* alone
-            when *n_shards* is None; else every *n_shards*-th starting at
-            *shard*, so that ``n_shards`` processes given ``shard=0`` to
-            ``n_shards - 1`` (a job array, a pool) convert the corpus between
-            them. A part that holds ``_DONE`` is skipped.
-        max_bytes : int
-            As for :meth:`shards`; every process must use the same value.
-        n_jobs : int
-            Workers for the filter and the resampling of one recording.
-        positions : str | Path | Bank | None
-            The position bank, or a ``{name: [x, y, z]}`` JSON file in metres;
-            by default REVE's public bank through braindecode.
-        require_complete : bool
-            Refuse a dataset whose files are not all there (``verify``); False
-            converts whatever the cache holds.
-        compress : bool
-            Blosc-zstd chunks.
+        With *shard* omitted, convert every part. With *n_shards* omitted,
+        convert just *shard*. Otherwise use *shard* as the starting index and
+        *n_shards* as the stride. All workers use the same *max_bytes* and skip
+        parts with ``_DONE``.
 
-        Returns
-        -------
-        ConvertReport
-            One row per shard; ``ok`` when each wrote at least one session.
-
+        Use *n_jobs* for each recording's filter and resampling. *positions*
+        accepts a bank or JSON coordinates in metres and defaults to REVE's
+        public bank. *require_complete* requires a successful verification;
+        *compress* enables Blosc-zstd. The report succeeds when each shard
+        holds at least one session.
         """
         t0 = time.monotonic()
         recipe = get_recipe(recipe)
@@ -924,25 +851,27 @@ class EEGDashCorpus:
             todo = todo[shard::n] if n_shards else todo[shard : shard + 1]
             reps = reps if shard == 0 else []  # reported once, by the first process
         bank = positions if isinstance(positions, Bank) else None
-        ready: dict[str, list[str]] = {}
-        listed: dict[str, set[str] | None] = {}  # per dataset, its recordings
+        datasets: dict[str, tuple[set[str] | None, list[str]]] = {}
         for part in todo:
             dsid, dest = part.dataset_id, Path(out) / "parts" / part.name
             if (dest / "_DONE").exists():
                 summary = json.loads((dest / "summary.json").read_text())
                 reps.append(shard_report(part, "done", summary))
                 continue
-            if dsid not in ready:
+            if dsid not in datasets:
                 rep = self._from_disk(dsid)
                 names = {
                     p for p, e in rep.entries.items() if e.get("kind") == "recording"
                 }
-                listed[dsid] = names or None
-                ready[dsid] = [] if rep.ok or not require_complete else rep.problems
-                if not rep.ok and require_complete and not rep.problems:
-                    ready[dsid] = ["files missing or unchecked: run verify first"]
-            if ready[dsid]:
-                reps.append(ShardReport(part.name, dsid, problems=ready[dsid]))
+                problems = []
+                if require_complete and not rep.ok:
+                    problems = rep.problems or [
+                        "files missing or unchecked: run verify first"
+                    ]
+                datasets[dsid] = names or None, problems
+            files, problems = datasets[dsid]
+            if problems:
+                reps.append(ShardReport(part.name, dsid, problems=problems))
                 continue
             if bank is None:
                 bank = (
@@ -958,7 +887,7 @@ class EEGDashCorpus:
                     bank=bank,
                     n_jobs=n_jobs,
                     compress=compress,
-                    files=listed[dsid],
+                    files=files,
                 )
             except Exception as exc:  # one broken shard must not hide the others
                 reps.append(
@@ -981,41 +910,13 @@ class EEGDashCorpus:
         overwrite: bool = False,
         dest: str | Path | None = None,
     ) -> MergeReport:
-        """Merge the parts of :meth:`shards` into the store ``<dest>/<name>.zarr``.
+        """Merge ``<out>/parts/`` into ``<dest>/<name>.zarr`` and its two CSVs.
 
-        Parameters
-        ----------
-        out : str | Path
-            As for :meth:`convert`: the parts are read from ``<out>/parts/``.
-        name : str
-            The store's name.
-        base : str | Path | None
-            A finished store to extend, never written to (see
-            :func:`~eegdash.corpus_merge.merge_parts`).
-        link : {"hard", "symlink", "copy"}
-            How the chunk files enter the store.
-        max_bytes : int
-            As for :meth:`shards`: the value the parts were converted with.
-        overwrite : bool
-            Replace an existing store of that name.
-        dest : str | Path | None
-            The folder the store and its side files ``<name>-buckets.csv``
-            and ``<name>-manifest.csv`` go to; *out* when not given. A
-            separate folder keeps the stores apart from the parts (a
-            ``zarr/`` beside ``parts/``).
-
-        Returns
-        -------
-        MergeReport
-
+        *dest* defaults to *out*. Use the *max_bytes* selected during conversion.
+        Extend an optional read-only *base*. *link* selects hard links, symlinks,
+        or copies. Replacing an existing store requires *overwrite*.
         """
         parts = [Path(out) / "parts" / s.name for s in self.shards(max_bytes=max_bytes)]
-        missing = [p.name for p in parts if not (p / "_DONE").exists()]
-        if missing:
-            raise ValueError(
-                f"{len(missing)} part(s) without _DONE, convert them first: "
-                f"{', '.join(missing[:5])}"
-            )
         licences = {}
         if "licence" in self.table.columns:
             licences = {
@@ -1032,19 +933,6 @@ class EEGDashCorpus:
             licences=licences,
             overwrite=overwrite,
         )
-
-
-def _source(arg: str) -> str | list[str]:
-    """The command line's corpus: a name or a table's path as it is, else the ids of ``a,b,c``.
-
-    A long list of ids is not a file name, and asking the file system about one
-    raises ``ENAMETOOLONG`` above 255 bytes (75 ids, 2026-11-19).
-    """
-    try:
-        known = (_CORPORA / f"{arg}.csv").is_file() or Path(arg).is_file()
-    except OSError:
-        known = False
-    return arg if known else arg.split(",")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1136,17 +1024,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--adapter", help="bids: another adapter, module:Class")
     args = parser.parse_args(argv)
-    if args.command == "bids":
+    command = args.command
+    dataset_id = args.corpus.strip()
+    if command in ("bids", "files") and not is_local_id(dataset_id):
+        example = "tueg-2.0.1" if command == "bids" else "tdbrain-3.1"
+        parser.error(f"{command} takes exactly one local dataset id ({example})")
+    if command == "bids":
         from .to_bids import to_bids  # noqa: PLC0415
 
-        ids = _source(args.corpus)
-        if not (isinstance(ids, list) and len(ids) == 1 and is_local_id(ids[0])):
-            parser.error("bids takes exactly one local dataset id (tueg-2.0.1)")
         if not args.src:
             parser.error("bids needs --src")
         try:
             report = to_bids(
-                ids[0],
+                dataset_id,
                 args.src,
                 cache_dir=args.cache_dir,
                 link=args.link or "symlink",
@@ -1165,13 +1055,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.json:
             report.write(args.json)
         return 0 if report.ok else 1
-    if args.command == "files":
-        ids = _source(args.corpus)
-        if not (isinstance(ids, list) and len(ids) == 1 and is_local_id(ids[0])):
-            parser.error("files takes exactly one local dataset id (tdbrain-3.1)")
+    if command == "files":
         if not args.out:
             parser.error("files needs --out")
-        root = Path(args.cache_dir or get_default_cache_dir()) / ids[0]
+        root = Path(args.cache_dir or get_default_cache_dir()) / dataset_id
         try:
             n = write_file_list(root, args.out, n_jobs=args.n_jobs)
         except ValueError as exc:
@@ -1179,19 +1066,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         size = pd.read_csv(args.out)["size"].sum() if n else 0
         print(f"files: {n} files, {size / 1e9:.2f} GB -> {args.out}")
         return 0
-    corpus = EEGDashCorpus(_source(args.corpus), cache_dir=args.cache_dir)
+    corpus = EEGDashCorpus(args.corpus, cache_dir=args.cache_dir)
     max_bytes = int(args.max_gb * 1024**3) if args.max_gb else DEFAULT_SHARD_BYTES
-    if args.command == "shards":
+    if command == "shards":
         shards = corpus.shards(max_bytes=max_bytes)
         for k, s in enumerate(shards):
             print(f"{k}\t{s.name}\t{len(s.subjects)}\t{s.n_bytes / 1e9:.2f} GB")
         print(f"shards: {len(shards)}")
         return 0 if shards else 1
-    if args.command == "merge":
+    if command == "merge":
         if not args.out or not args.name:
             parser.error("merge needs --out and --name")
         try:
-            merged = corpus.merge(
+            report = corpus.merge(
                 args.out,
                 args.name,
                 base=args.base,
@@ -1203,11 +1090,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         except ValueError as exc:
             print(f"MERGE REFUSED: {exc}")
             return 1
-        print(merged)
-        if args.json:
-            Path(args.json).write_text(json.dumps(merged.to_dict(), indent=1) + "\n")
-        return 0
-    if args.command == "convert":
+    elif command == "convert":
         if not args.out:
             parser.error("convert needs --out")
         report = corpus.convert(
@@ -1220,20 +1103,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             positions=args.positions,
             require_complete=not args.unverified,
         )
-    elif args.command == "plan":
+    elif command == "plan":
         report = corpus.plan()
-    elif args.command == "download":
+    elif command == "download":
         report = corpus.download(
             n_jobs=args.n_jobs, n_datasets=args.n_datasets, time_budget=args.time_budget
         )
-    elif args.command == "verify":
+    elif command == "verify":
         report = corpus.verify(level=args.level, n_jobs=args.n_jobs)
     else:
         report = corpus.status()
     print(report)
     if args.json:
         Path(args.json).write_text(json.dumps(report.to_dict(), indent=1) + "\n")
-    return 0 if report.ok else 1
+    return 0 if command == "merge" or report.ok else 1
 
 
 __all__ = [

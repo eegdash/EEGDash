@@ -16,7 +16,7 @@ import socket
 from pathlib import Path
 
 import pytest
-from _edf import write_edf
+from tests_support.edf import write_edf
 
 import eegdash.api
 import eegdash.corpus as corpus_mod

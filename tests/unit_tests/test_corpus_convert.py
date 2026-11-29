@@ -10,11 +10,13 @@ from __future__ import annotations
 import hashlib
 import json
 import socket
+from dataclasses import replace
 
 import mne
 import numpy as np
 import pytest
 from mne_bids import BIDSPath, write_raw_bids
+from tests_support.edf import write_edf
 
 import eegdash.api
 import eegdash.corpus as corpus_mod
@@ -105,16 +107,51 @@ def test_samples_are_cut_as_the_loader_cuts_them():
     assert sample_offsets(900, window=300).tolist() == [0, 300]
 
 
+def test_write_sessions_across_chunk_shards(tmp_path, monkeypatch):
+    pytest.importorskip("zarr")
+    monkeypatch.setattr(convert_mod, "SHARD_SAMPLES", 3)
+    recipe = replace(RECIPES["reve"], window=2)
+    writer = convert_mod.ZarrGroupWriter(tmp_path, "demo-1.0", recipe)
+    for i, duration in enumerate((5, 5, 3)):
+        recording = convert_mod.Prepared(
+            data=np.full((duration, 1), i + 1, dtype=np.float32),
+            names=["Cz"],
+            dropped=[],
+            sfreq_native=200,
+            positions=np.zeros((1, 3), dtype=np.float32),
+        )
+        writer.append(recording, f"{i}.edf", {})
+    summary = {}
+    writer.finalize(summary)
+
+    group = _open(tmp_path)["0"]
+    assert summary["n_samples"] == 5
+    assert group["session"][:].tolist() == [0, 0, 1, 1, 2]
+    assert [session["first_sample"] for session in group.attrs["sessions"]] == [0, 2, 4]
+    np.testing.assert_array_equal(
+        group["data"][:, :, 0], [[1, 1], [1, 1], [2, 2], [2, 2], [3, 3]]
+    )
+
+
 def test_bank_names(bank):
     names = ["EEG Fp1", "P03", "CZ", "Cz", "Nose", "O1"]
     kept, canonical, dropped = bank.resolve(names)
     assert [names[i] for i in kept] == ["EEG Fp1", "P03", "CZ", "O1"]
     assert [c.casefold() for c in canonical] == ["fp1", "po3", "cz", "o1"]
     assert dropped == ["Cz", "Nose"]  # the same electrode twice; an unknown name
-    rings = [f"{r}{k}" for r in "AB" for k in range(1, 33)]
-    cap = Bank([f"biosemi128_{n}" for n in rings] + ["A1"], np.ones((65, 3)))
-    assert cap.resolve(rings)[1][0] == "biosemi128_A1"  # 64 ring labels: a cap
-    assert cap.resolve(["A1", "A2"])[1] == ["A1"]  # two: the earlobes
+
+
+@pytest.mark.parametrize(
+    "outer, montage",
+    [([], "biosemi128"), (["E"] * 8, "biosemi160"), (["F"] * 4, "biosemi256")],
+)
+def test_bank_distinguishes_biosemi_caps(outer, montage):
+    names = [f"A{i}" for i in range(1, 33)]
+    names += [f"{ring}{i}" for i, ring in enumerate(outer, 1)]
+    labels = [f"{montage}_{name}" for name in names]
+    cap = Bank([*labels, "A1"], np.ones((len(labels) + 1, 3)))
+    assert cap.resolve(names)[1] == labels
+    assert cap.resolve(["A1", "A2"])[1] == ["A1"]
 
 
 def test_recipes_are_written_out_in_one_place(capsys):
@@ -360,6 +397,17 @@ def test_a_loaded_recording_is_released_and_a_listed_one_not_on_disk_is_reported
     assert len(held) == 2 and all(rec._raw is None for rec in held)
 
 
+@pytest.mark.parametrize("run", ["001", "5-H"])
+def test_catalogue_shards_keep_deposited_run_labels(tmp_path, run):
+    file = (
+        tmp_path / "ds000003" / "sub-01" / "eeg" / f"sub-01_task-rest_run-{run}_eeg.edf"
+    )
+    file.parent.mkdir(parents=True)
+    file.touch()
+    (record,) = discover_records(tmp_path, "ds000003", ["01"])
+    assert record.record["entities"]["run"] == run
+
+
 def test_convert_passes_the_manifests_recordings(cache, tmp_path, monkeypatch):
     seen = {}
 
@@ -415,21 +463,20 @@ def test_a_local_dataset_is_read_in_place_and_never_downloaded(cache, tmp_path):
     assert not report.ok and not (tmp_path / "out").exists()
 
 
-def test_a_local_copy_is_checked_against_its_file_list(cache, tmp_path, monkeypatch):
+@pytest.mark.parametrize("packaged", [True, False], ids=["packaged", "beside-cache"])
+def test_a_local_copy_is_checked_against_its_file_list(
+    cache, tmp_path, monkeypatch, packaged
+):
     root = cache / "demo-1.0"
-    files = sorted(p for p in root.rglob("*") if p.is_file())
-    listing = tmp_path / "corpora" / "files" / "demo-1.0.csv"
-    listing.parent.mkdir(parents=True)
-    rows = [
-        f"{p.relative_to(root).as_posix()},{p.stat().st_size},"
-        f"{hashlib.sha256(p.read_bytes()).hexdigest()}"
-        for p in files
-    ]
-    listing.write_text("path,size,sha256\n" + "\n".join(rows) + "\n")
-    monkeypatch.setattr(corpus_mod, "_CORPORA", tmp_path / "corpora")
+    corpora = tmp_path / "corpora"
+    monkeypatch.setattr(corpus_mod, "_CORPORA", corpora)
+    listing = (
+        corpora / "files" / "demo-1.0.csv" if packaged else cache / "demo-1.0.files.csv"
+    )
+    n_files = corpus_mod.write_file_list(root, listing)
     corpus = EEGDashCorpus(["demo-1.0"], cache_dir=cache)
     report = corpus.verify(level="hash")
-    assert report.ok and report.datasets[0].row()["present"] == len(files)
+    assert report.ok and report.datasets[0].row()["present"] == n_files > 4
     victim = root / "sub-02" / "eeg" / "sub-02_task-rest_run-1_channels.tsv"
     victim.write_bytes(victim.read_bytes()[::-1])  # the same size, other bytes
     assert corpus.verify(level="size").ok
@@ -439,6 +486,8 @@ def test_a_local_copy_is_checked_against_its_file_list(cache, tmp_path, monkeypa
     assert corpus.status().datasets[0].row()["missing"] == 1
     listing.write_text("path,size,sha256\n../x.edf,1,00\n")
     assert "outside the dataset folder" in corpus.status().problems[0]
+    listing.unlink()
+    assert corpus.verify(level="hash").datasets[0].row()["present"] == 4
 
 
 def test_a_file_list_is_written_from_a_tree_behind_a_link(tmp_path):
@@ -503,72 +552,12 @@ def test_a_file_list_walks_nested_folders_and_does_not_enter_a_linked_folder(tmp
     assert paths == ["sub-01/ses-01/eeg/a.edf", "sub-02/b.edf", "top.json"]
 
 
-def test_a_local_copy_is_checked_against_the_file_list_beside_it(
-    cache, tmp_path, monkeypatch
-):
-    monkeypatch.setattr(corpus_mod, "_CORPORA", tmp_path / "corpora")  # none packaged
-    root = cache / "demo-1.0"
-    n = corpus_mod.write_file_list(root, cache / "demo-1.0.files.csv")
-    corpus = EEGDashCorpus(["demo-1.0"], cache_dir=cache)
-    report = corpus.verify(level="hash")
-    assert report.ok and report.datasets[0].row()["present"] == n
-    assert n > 4  # every file of the tree, not the four recordings alone
-    victim = root / "sub-01" / "eeg" / "sub-01_task-rest_run-1_channels.tsv"
-    victim.write_bytes(victim.read_bytes()[::-1])  # the same size, other bytes
-    assert corpus.verify(level="size").ok
-    report = corpus.verify(level="hash")
-    assert not report.ok and report.datasets[0].row()["corrupt"] == 1
-    (cache / "demo-1.0.files.csv").unlink()  # no list: the recordings, present
-    assert corpus.verify(level="hash").datasets[0].row()["present"] == 4
-
-
-def _field(value, width):
-    return str(value).ljust(width).encode("latin-1")[:width]
-
-
-def _write_edf(path, labels, *, sfreq=256, seconds=12):
-    """An EDF written byte by byte: *labels*, 1-s records of int16 samples in uV."""
-    ns = len(labels)
-    header = b"".join(
-        [
-            _field("0", 8),
-            _field("X X X X", 80),
-            _field("X", 80),
-            _field("01.01.20", 8),
-            _field("10.00.00", 8),
-            _field(256 * (ns + 1), 8),
-            _field("", 44),
-            _field(seconds, 8),
-            _field(1, 8),
-            _field(ns, 4),
-        ]
-    )
-    header += b"".join(_field(label, 16) for label in labels)
-    for width, value in [
-        (80, ""),  # transducer
-        (8, "uV"),
-        (8, -3200),
-        (8, 3200),
-        (8, -32768),
-        (8, 32767),
-        (80, ""),  # prefiltering
-        (8, sfreq),
-        (32, ""),
-    ]:
-        header += _field(value, width) * ns
-    rng = np.random.default_rng(0)
-    data = rng.integers(-1000, 1000, (seconds, ns, sfreq)).astype("<i2").tobytes()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(header + data)
-    return path
-
-
 def _clean_names_tree(root, names):
     """One EDF labelled ``EEG FP1-REF``-style, its channels.tsv listing *names*."""
     eeg = root / "sub-01" / "eeg"
     stem = "sub-01_task-rest"
     labels = ["EEG FP1-REF", "EEG FP2-REF", "EEG C3-REF", "EEG C4-REF", "EEG CZ-REF"]
-    _write_edf(eeg / f"{stem}_eeg.edf", [*labels, "EKG1"])
+    write_edf(eeg / f"{stem}_eeg.edf", [*labels, "EKG1"])
     (root / "dataset_description.json").write_text(
         json.dumps({"Name": "x", "BIDSVersion": "1.9.0"})
     )
@@ -584,18 +573,21 @@ def _clean_names_tree(root, names):
     return root
 
 
-def test_a_local_tree_whose_channels_tsv_cleans_the_labels_is_read(tmp_path, bank):
+@pytest.mark.parametrize(
+    "n_rows, skipped",
+    [(6, {}), (5, {"lt3_resolvable": 1})],
+    ids=["matching-count", "short-sidecar"],
+)
+def test_convert_applies_matching_channel_labels(tmp_path, bank, n_rows, skipped):
     pytest.importorskip("zarr")
     names = ["Fp1", "Fp2", "C3", "C4", "Cz", "ECG"]
-    root = _clean_names_tree(tmp_path / "cache" / "demo-2.0", names)
-    summary = convert_shard("demo-2.0", None, root, tmp_path / "part", bank=bank)
-    assert summary["skipped_by_reason"] == {} and summary["n_sessions"] == 1
-    assert _open(tmp_path / "part")["0"].attrs["channels"] == sorted(names[:5])
-    # one row short: no name is set, the raw labels resolve to nothing, a skip
-    root = _clean_names_tree(tmp_path / "cache" / "demo-3.0", names[:5])
-    summary = convert_shard("demo-3.0", None, root, tmp_path / "short", bank=bank)
-    assert summary["n_sessions"] == 0
-    assert summary["skipped_by_reason"] == {"lt3_resolvable": 1}
+    root = _clean_names_tree(tmp_path / "cache" / "demo-2.0", names[:n_rows])
+    part = tmp_path / "part"
+    summary = convert_shard("demo-2.0", None, root, part, bank=bank)
+    assert summary["skipped_by_reason"] == skipped
+    assert summary["n_sessions"] == (0 if skipped else 1)
+    if not skipped:
+        assert _open(part)["0"].attrs["channels"] == sorted(names[:5])
 
 
 def test_cli_writes_the_file_list_of_one_local_dataset(cache, tmp_path, capsys):

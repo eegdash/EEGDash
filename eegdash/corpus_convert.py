@@ -4,14 +4,9 @@
 
 """Convert the recordings of a corpus into training samples, one part per shard.
 
-The conversion stage of :class:`~eegdash.corpus.EEGDashCorpus`::
-
-    corpus = EEGDashCorpus("eegdash-corpus-v0")
-    corpus.shards()                                  # the parts, the same in every process
-    corpus.convert("/data/out", shard=3, n_shards=64)  # this process's parts
-
-A shard is one dataset, or some of its subjects; it becomes one part folder
-``<out>/parts/<dataset>_<kkk>/`` holding::
+Each shard covers a dataset or a subset of its subjects.
+:meth:`~eegdash.corpus.EEGDashCorpus.convert` writes
+``<out>/parts/<dataset>_<kkk>/`` with::
 
     samples.zarr/<g>/data       (N, window, C) float32, one row per training sample
     samples.zarr/<g>/session    (N,) int32, the session each sample came from
@@ -22,14 +17,10 @@ A shard is one dataset, or some of its subjects; it becomes one part folder
     recipe.json                 the recipe alone
     _DONE                       written last; a part that has it is never redone
 
-A group ``<g>`` is one channel set: every session of the shard whose resolved
-channels are the same, names sorted. Signals are microvolts and are not
-normalised; the per-session statistics are for the loader.
-
-The recipes are defined in :mod:`eegdash.corpus_recipes`, and nowhere else. The
-one named ``reve`` is that of the REVE paper (section 3.1.1): EEG channels with a known 3-D position, band-pass 0.5-99.5 Hz,
-resampled to 200 Hz, cut into samples of 2000 timesteps, recordings of 10 s or
-less dropped. ``zarr`` is needed to write a part and is imported only then.
+Each group holds sessions with the same sorted channel names. The REVE
+recipe (paper section 3.1.1) stores unnormalised microvolts and per-session
+statistics for the loader. See :mod:`eegdash.corpus_recipes` for the signal
+processing settings. Writing requires Zarr.
 """
 
 from __future__ import annotations
@@ -43,34 +34,28 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Collection, Sequence
+from typing import Any, Collection, Iterator, Sequence
 
 import numpy as np
 import pandas as pd
 
+from .const import CORPUS_EEG_EXTENSIONS as PRIMARY_EXT
+from .const import LOCAL_DATASET_ID
 from .corpus_recipes import HELD_OUT, RECIPES, Recipe, get_recipe
 from .logging import logger
 
 PART_STORE = "samples.zarr"
 SHARD_SAMPLES = 128  # samples per Zarr shard file: about 130 MB at 129 channels
 DEFAULT_SHARD_BYTES = 20 * 1024**3  # raw bytes of one shard
-# A gated or otherwise local dataset: <name>-<version>, lower case (tdbrain-3.1).
-LOCAL_ID_RE = re.compile(r"[a-z][a-z0-9]*(-[a-z][a-z0-9]*)*-\d[a-z0-9.]*")
-# Data files; .eeg, .fdt and .vmrk are companions.
-PRIMARY_EXT = (".set", ".vhdr", ".edf", ".bdf", ".fif", ".gdf", ".cnt")
+PRIMARY_SUFFIXES = tuple(f"_eeg{ext}" for ext in PRIMARY_EXT)
 # the datatype folders and suffixes EEGDash's offline discovery reads by default
 DATATYPES = ("eeg", "meg", "ieeg", "nirs", "emg")
 
-BIOSEMI_RE = re.compile(r"[A-D]([1-9]|[12]\d|3[0-2])")  # A1..D32
-# E1..E32: the fifth ring of a BioSemi-160 or -256 cap (and GSN's first 32 names)
-RING_E_RE = re.compile(r"E([1-9]|[12]\d|3[0-2])")
-RING_FGH_RE = re.compile(r"[F-H]([1-9]|[12]\d|3[0-2])")  # the outer rings of a 256 cap
-RING_EH_RE = re.compile(r"[E-H]([1-9]|[12]\d|3[0-2])")
-# A 256 cap needs many outer labels, not just some: a 10-10 cap has F1..F10
-# beside C1..C6, a BioSemi-160 cap one ring E.
-BIOSEMI_MIN_INNER = 32  # labels from rings A-D: a BioSemi cap
-BIOSEMI256_MIN_FGH = 4  # then any real presence of rings F-H makes it a 256 cap
-BIOSEMI160_MIN_E = 8  # else a ring E makes it a 160 cap; else the 128 cap
+BIOSEMI_RING = re.compile(r"([A-H])(?:[1-9]|[12]\d|3[0-2])")
+# Guard against 10-10 names that look like individual BioSemi labels.
+BIOSEMI_MIN_INNER = 32
+BIOSEMI160_MIN_E = 8
+BIOSEMI256_MIN_FGH = 4
 # P03, P0z: a zero typed for the letter O
 ZERO_FOR_O_RE = re.compile(r"^([A-Za-z]+)0(\d+|[zZ])$")
 ALIGN_MIN_SHARED = 8  # electrodes an electrodes.tsv must share with the bank
@@ -99,7 +84,7 @@ def is_local_id(dataset_id: str) -> bool:
     its BIDS tree is read from ``<cache_dir>/<dataset_id>/`` and is never
     queried or downloaded.
     """
-    return bool(LOCAL_ID_RE.fullmatch(dataset_id))
+    return LOCAL_DATASET_ID.fullmatch(dataset_id) is not None
 
 
 # --------------------------------------------------------------- position bank
@@ -129,24 +114,15 @@ def with_biosemi_templates(
     """
     import mne  # noqa: PLC0415 (heavy import)
 
-    have = set(names)
-    extra = []
+    existing = set(names)
+    extra = {}
     for cap in ("biosemi160", "biosemi256"):
         ch_pos = mne.channels.make_standard_montage(cap).get_positions()["ch_pos"]
-        extra += [
-            (f"{cap}_{k}", v) for k, v in ch_pos.items() if f"{cap}_{k}" not in have
-        ]
-    if not extra:
-        return list(names), np.asarray(xyz, dtype=np.float32)
-    return (
-        list(names) + [n for n, _ in extra],
-        np.concatenate(
-            [
-                np.asarray(xyz, dtype=np.float32),
-                np.array([v for _, v in extra], dtype=np.float32),
-            ]
-        ),
-    )
+        extra.update({f"{cap}_{name}": pos for name, pos in ch_pos.items()})
+    extra = {name: pos for name, pos in extra.items() if name not in existing}
+    if extra:
+        xyz = np.concatenate([xyz, list(extra.values())])
+    return [*names, *extra], np.asarray(xyz, dtype=np.float32)
 
 
 class Bank:
@@ -204,34 +180,31 @@ class Bank:
 
     def resolve(self, ch_names: list[str]) -> tuple[list[int], list[str], list[str]]:
         """Return (indices kept, their bank names in the same order, names dropped)."""
-        inner = sum(bool(BIOSEMI_RE.fullmatch(n)) for n in ch_names)
-        cap = None  # the BioSemi cap of the ring labels, decided once per recording
-        if inner >= BIOSEMI_MIN_INNER:
-            n_fgh = sum(bool(RING_FGH_RE.fullmatch(n)) for n in ch_names)
-            n_e = sum(bool(RING_E_RE.fullmatch(n)) for n in ch_names)
-            if n_fgh >= BIOSEMI256_MIN_FGH:
+        rings = [BIOSEMI_RING.fullmatch(name) for name in ch_names]
+        counts = Counter(match[1] for match in rings if match)
+        cap = None
+        if sum(counts[r] for r in "ABCD") >= BIOSEMI_MIN_INNER:
+            if sum(counts[r] for r in "FGH") >= BIOSEMI256_MIN_FGH:
                 cap = "biosemi256"
-            elif n_e >= BIOSEMI160_MIN_E:
+            elif counts["E"] >= BIOSEMI160_MIN_E:
                 cap = "biosemi160"
-        biosemi = inner >= BIOSEMI_MIN_INNER and cap is None
-        kept, canonical, dropped, seen = [], [], [], set()
-        for i, n in enumerate(ch_names):
-            bare = strip_eeg_prefix(n)
-            if cap and (BIOSEMI_RE.fullmatch(n) or RING_EH_RE.fullmatch(n)):
-                # never the 128 cap's ring, the 10-20 name or GSN's E1..E32
-                cands = [f"{cap}_{n}"]
             else:
-                cands = (
-                    [f"biosemi128_{n}"] if biosemi and BIOSEMI_RE.fullmatch(n) else []
-                )
-                cands += [n] + ([bare] if bare != n else [])
-                # a fallback only: after every exact candidate
-                cands += [o for o in map(zero_for_o, cands) if o]
-            hits = (self.lookup(c) for c in cands)
+                cap = "biosemi128"
+        kept, canonical, dropped, seen = [], [], [], set()
+        for i, (name, ring) in enumerate(zip(ch_names, rings)):
+            candidates = [name, strip_eeg_prefix(name)]
+            candidates.extend(o for o in map(zero_for_o, tuple(candidates)) if o)
+            if cap == "biosemi128" and ring and ring[1] in "ABCD":
+                candidates.insert(0, f"{cap}_{name}")
+            elif cap in ("biosemi160", "biosemi256") and ring:
+                candidates = [
+                    f"{cap}_{name}"
+                ]  # never borrow a smaller cap's coordinates
+            hits = (self.lookup(candidate) for candidate in candidates)
             hit = next((h for h in hits if h is not None), None)
             # an unknown name, or the same electrode twice (Cz and CZ)
             if hit is None or self.names[hit].casefold() in seen:
-                dropped.append(n)
+                dropped.append(name)
                 continue
             seen.add(self.names[hit].casefold())
             kept.append(i)
@@ -247,11 +220,9 @@ class Bank:
 
 
 def find_electrodes_tsv(root: Path, relpath: str) -> Path | None:
-    """The ``*_electrodes.tsv`` of the recording at ``root/relpath``, by BIDS inheritance.
+    """Pick the nearest electrodes.tsv using the corpus recipe's tie-breaks.
 
-    Its own folder first, then the session and subject folders. Within a
-    folder: a file whose sub/ses entities match the recording's, then one
-    without ``space-``; another subject's file never.
+    Prefer matching subject/session labels, then a file without ``space-``.
     """
     root = Path(root)
     rec = root / relpath
@@ -324,21 +295,11 @@ def _tsv_name(name: str, coords: dict, folded: dict[str, str]) -> str | None:
 def dataset_positions(
     path: Path, names: list[str], kept: list[int], canonical: list[str], bank: Bank
 ) -> tuple[list[int], list[str], np.ndarray, float | None]:
-    """Place the channels the bank does not know from the dataset's electrodes.tsv.
+    """Align otherwise unknown electrodes to the bank by a similarity transform.
 
-    The file is fitted to the bank on the channels :meth:`Bank.resolve` kept
-    (rotation, uniform scale and translation, so its units and frame need not
-    be trusted), and a channel keeps the file's spelling.
-
-    Returns
-    -------
-    tuple
-        Indices into *names*, their names, their (k, 3) positions in metres in
-        the bank's frame, and the RMS residual of the fit in metres (None when
-        no fit was made). Empty when the file is unreadable, shares fewer than
-        ``ALIGN_MIN_SHARED`` channels with the bank or fits worse than
-        ``ALIGN_MAX_RMS_M``.
-
+    Fit on resolved channels. Return indices, original names, (k, 3) positions
+    in bank-frame metres, and RMS error in metres (None before fitting). A fit
+    needs ``ALIGN_MIN_SHARED`` common channels and RMS at most ``ALIGN_MAX_RMS_M``.
     """
     none = ([], [], np.zeros((0, 3), dtype=np.float32))
     try:
@@ -397,8 +358,8 @@ class Prepared:
     names: list[str]
     dropped: list[str]
     sfreq_native: float
+    positions: np.ndarray  # (C, 3) metres, same order as names
     typed_from_names: bool = False  # channel types came from the bank, not the file
-    positions: np.ndarray | None = None  # (C, 3) metres, same order as names
     aligned: list[str] = field(default_factory=list)  # placed from electrodes.tsv
 
 
@@ -408,15 +369,6 @@ class Skipped:
 
     reason: str
     detail: str = ""
-
-
-def filter_jobs(n_bytes: int, n_jobs: int) -> int:
-    """Workers for MNE's filter and resample: one above ``FILTER_ONE_CORE_BYTES``.
-
-    Each joblib worker holds its own copy of the data: a 3 GB recording on ten
-    cores is 30 GB.
-    """
-    return 1 if n_bytes > FILTER_ONE_CORE_BYTES else max(1, n_jobs)
 
 
 def preprocess_recording(
@@ -440,12 +392,9 @@ def preprocess_recording(
         return Skipped("too_short", f"{raw.n_times / sfreq:.1f} s")
     types = raw.get_channel_types()
     eeg = [n for n, t in zip(raw.ch_names, types) if t == "eeg"]
-    typed_from_names = False
-    if not eeg:
-        # A channels.tsv with type "n/a" leaves every channel "misc". Fall back
-        # to all channels and let the bank decide: a name that resolves to a
-        # scalp electrode is EEG.
-        eeg, typed_from_names = list(raw.ch_names), True
+    # An untyped channels.tsv can leave every channel "misc"; resolve by name.
+    typed_from_names = not eeg
+    eeg = eeg or raw.ch_names
     kept, canonical, dropped = bank.resolve(eeg)
     if typed_from_names and not kept:
         return Skipped(
@@ -464,14 +413,14 @@ def preprocess_recording(
         dropped = [n for n in dropped if n not in placed]
     idx, canonical = kept + a_idx, canonical + a_names
     pos = np.concatenate([bank.positions(canonical[: len(kept)]), a_pos])
-    # pick in file order, so the data rows follow idx whatever pick does
-    by_file = np.argsort(idx, kind="stable")
-    idx, canonical = [idx[k] for k in by_file], [canonical[k] for k in by_file]
-    pos = pos[by_file]
-    raw = raw.copy().pick([eeg[i] for i in idx]).load_data(verbose="ERROR")
+    order = np.argsort(canonical)
+    raw = raw.copy().pick([eeg[idx[i]] for i in order]).load_data(verbose="ERROR")
     if typed_from_names:  # MNE filters "data" channels only
         raw.set_channel_types({n: "eeg" for n in raw.ch_names}, verbose="ERROR")
-    jobs = filter_jobs(len(raw.ch_names) * raw.n_times * 8, n_jobs)  # float64
+    n_bytes = (
+        len(raw.ch_names) * raw.n_times * 8
+    )  # joblib copies float64 data per worker
+    jobs = 1 if n_bytes > FILTER_ONE_CORE_BYTES else max(1, n_jobs)
     raw.filter(
         recipe.l_freq,
         min(recipe.h_freq, recipe.h_freq_max_ratio * sfreq),
@@ -482,8 +431,7 @@ def preprocess_recording(
         raw.resample(
             recipe.sfreq, method=recipe.resample_method, n_jobs=jobs, verbose="ERROR"
         )
-    order = np.argsort(canonical)
-    data = raw.get_data(units=recipe.units)[order].T  # (T, C)
+    data = raw.get_data(units=recipe.units).T  # (T, C)
     return Prepared(
         np.ascontiguousarray(data, dtype="<f4"),
         [canonical[i] for i in order],
@@ -498,7 +446,7 @@ def preprocess_recording(
 # --------------------------------------------------------------------- writer
 
 
-def sample_offsets(n_times: int, window: int = 2000) -> np.ndarray:
+def sample_offsets(n_times: int, window: int = RECIPES["reve"].window) -> np.ndarray:
     """Start of every training sample in a session of *n_times* timesteps.
 
     As REVE's loader cuts them: ``np.arange(start, end - window, window)``.
@@ -525,10 +473,7 @@ class ZarrGroup:
     names: list[str]
     data: Any  # the zarr array (N, window, C)
     positions: np.ndarray  # (C, 3) metres, of the group's first session
-    n_written: int = 0
     pending: list = field(default_factory=list)  # blocks not yet written
-    n_pending: int = 0
-    session_of_sample: list = field(default_factory=list)
     stats: list = field(default_factory=list)  # (2, C) per session
     sessions: list = field(default_factory=list)  # provenance per session
 
@@ -542,18 +487,11 @@ class ZarrGroupWriter:
     subjects of one shard, and the first wins.
     """
 
-    def __init__(
-        self, out: Path, dataset: str, bank: Bank, recipe: Recipe, compress: bool = True
-    ):
+    def __init__(self, out: Path, dataset: str, recipe: Recipe, compress: bool = True):
         import zarr  # noqa: PLC0415 (optional dependency)
         from zarr.codecs import BloscCodec  # noqa: PLC0415
 
-        self.out, self.dataset, self.bank, self.recipe = (
-            Path(out),
-            dataset,
-            bank,
-            recipe,
-        )
+        self.out, self.dataset, self.recipe = Path(out), dataset, recipe
         self.out.mkdir(parents=True, exist_ok=True)
         self.root = zarr.open_group(self.out / PART_STORE, mode="w")
         self.root.attrs.update(
@@ -584,26 +522,18 @@ class ZarrGroupWriter:
                 dtype="float32",
                 compressors=self.compressors,
             )
-            positions = (
-                prep.positions
-                if prep.positions is not None
-                else self.bank.positions(prep.names)
-            )
-            self.groups[key] = ZarrGroup(idx, list(prep.names), data, positions)
+            self.groups[key] = ZarrGroup(idx, list(prep.names), data, prep.positions)
         return self.groups[key]
 
     def _flush(self, grp: ZarrGroup, final: bool = False) -> None:
         """Write pending samples in whole shards, a partial one only at the end."""
-        if not grp.n_pending:
+        pending = sum(map(len, grp.pending))
+        n = pending if final else pending // SHARD_SAMPLES * SHARD_SAMPLES
+        if not n:
             return
         block = np.concatenate(grp.pending)
-        n = len(block) if final else (len(block) // SHARD_SAMPLES) * SHARD_SAMPLES
-        if n:
-            grp.data.resize((grp.n_written + n, self.recipe.window, len(grp.names)))
-            grp.data[grp.n_written : grp.n_written + n] = block[:n]
-            grp.n_written += n
-        grp.pending = [block[n:]] if n < len(block) else []
-        grp.n_pending = len(block) - n
+        grp.data.append(block[:n])
+        grp.pending = [block[n:].copy()] if n < pending else []
 
     def append(self, prep: Prepared, file: str, meta: dict) -> int:
         """Add one session; returns its group's index."""
@@ -616,10 +546,8 @@ class ZarrGroupWriter:
         n = len(sample_offsets(n_times, window))
         # offsets are 0, window, 2 * window, ... so this is exact
         samples = prep.data[: n * window].reshape(n, window, n_chans)
-        first = grp.n_written + grp.n_pending
+        first = grp.data.shape[0] + sum(map(len, grp.pending))
         grp.pending.append(samples)
-        grp.n_pending += n
-        grp.session_of_sample += [s] * n
         # over the whole session, not only its samples
         grp.stats.append(np.stack([prep.data.mean(0), prep.data.std(0)]).astype("<f4"))
         grp.sessions.append(
@@ -645,12 +573,16 @@ class ZarrGroupWriter:
 
     def finalize(self, summary: dict) -> None:
         """Write what is pending, the side files and, last, ``_DONE``."""
-        groups = sorted(self.groups.values(), key=lambda g: g.index)
+        groups = self.groups.values()
         for grp in groups:
             self._flush(grp, final=True)
             g = self.root[str(grp.index)]
             g.create_array(
-                "session", data=np.asarray(grp.session_of_sample, dtype="int32")
+                "session",
+                data=np.repeat(
+                    np.arange(len(grp.sessions), dtype=np.int32),
+                    [session["n_samples"] for session in grp.sessions],
+                ),
             )
             g.create_array("stats", data=np.stack(grp.stats))
             g.create_array("positions", data=grp.positions)
@@ -663,7 +595,7 @@ class ZarrGroupWriter:
         write_csv(self.out / "manifest_part.csv", self.manifest, fields)
         sfreq, window = self.recipe.sfreq, self.recipe.window
         timesteps = sum(s["duration"] for g in groups for s in g.sessions)
-        n_samples = sum(g.n_written for g in groups)
+        n_samples = sum(g.data.shape[0] for g in groups)
         summary.update(
             format="zarr",
             n_big_recordings=len(groups),
@@ -677,7 +609,7 @@ class ZarrGroupWriter:
             json.dumps(summary, indent=1, default=str)
         )
         (self.out / "recipe.json").write_text(
-            json.dumps(self.recipe.to_dict(), indent=1) + "\n"
+            json.dumps(summary["recipe"], indent=1) + "\n"
         )
         (self.out / "_DONE").write_text(time.strftime("%Y-%m-%d %H:%M:%S"))
 
@@ -685,101 +617,58 @@ class ZarrGroupWriter:
 # -------------------------------------------------------------------- records
 
 
-@dataclass
-class LocalRecord:
-    """A recording of a local BIDS tree, shaped like the records the converter reads."""
-
-    path: Path
-    root: Path
-
-    @property
-    def record(self) -> dict:
-        return {"bids_relpath": self.path.relative_to(self.root).as_posix()}
-
-    @property
-    def description(self) -> dict:
-        from mne_bids import get_entities_from_fname  # noqa: PLC0415
-
-        e = get_entities_from_fname(self.path.name)
-        return {k: e.get(k) for k in ("subject", "session", "run", "task")}
-
-    @property
-    def raw(self) -> Any:
-        """The recording, read as a catalogue record is read.
-
-        Under :func:`eegdash.io.tolerant` and with ``on_ch_mismatch="rename"``:
-        a channels.tsv whose names clean the file's labels (``Fp1`` for
-        ``EEG FP1-REF``) renames them, where a strict read refused the
-        recording. A channels.tsv with another number of rows sets no name.
-        """
-        from mne_bids import (  # noqa: PLC0415
-            BIDSPath,
-            get_entities_from_fname,
-            read_raw_bids,
-        )
-
-        from .io import tolerant  # noqa: PLC0415 (imports mne)
-
-        e = get_entities_from_fname(self.path.name)
-        bp = BIDSPath(
-            root=self.root,
-            datatype="eeg",
-            suffix="eeg",
-            extension=self.path.suffix,
-            check=False,
-            **{k: v for k, v in e.items() if v is not None},
-        )
-        with tolerant():
-            return read_raw_bids(bp, verbose="ERROR", on_ch_mismatch="rename")
-
-
 LOCAL_SCAN_THREADS = 16  # file lookups at a time when a local tree is scanned
-_PRIMARY_SUFFIXES = tuple(f"_eeg{e}" for e in PRIMARY_EXT)
 
 
 def _subject_bytes_of(d: Path) -> tuple[str, int] | None:
     """One subject folder: its label and the bytes of its EEG folders, when it holds a recording."""
     files = [p for p in d.glob("**/eeg/*") if p.is_file()]
-    if any(p.name.endswith(_PRIMARY_SUFFIXES) for p in files):
+    if any(p.name.endswith(PRIMARY_SUFFIXES) for p in files):
         return d.name[4:], sum(p.stat().st_size for p in files)
     return None
 
 
 def local_subjects(root: Path, n_jobs: int = LOCAL_SCAN_THREADS) -> dict[str, int]:
-    """Subject label -> bytes of its EEG folders, for the subjects of a BIDS tree with a recording.
+    """Count EEG-folder bytes per subject with a recording.
 
-    Subjects are sized *n_jobs* at a time: the size of a linked recording is a
-    lookup of the source file, slow one by one on a loaded parallel file
-    system (0.1 s each for TUEG on one night, 4 times faster 32 at a time).
-    The result does not depend on *n_jobs*.
+    Use *n_jobs* to parallelize symlink target lookups on shared storage.
     """
     dirs = sorted(Path(root).glob("sub-*"))
     with ThreadPoolExecutor(max_workers=max(1, n_jobs)) as pool:
         return dict(found for found in pool.map(_subject_bytes_of, dirs) if found)
 
 
-def discover_bids(root: Path, subjects: Sequence[str] | None) -> list[LocalRecord]:
-    """The recordings of a local BIDS tree, listed per subject folder.
+def recording_paths(
+    root: Path, subjects: Sequence[str] | None = None, *, eeg_only: bool = False
+) -> Iterator[Path]:
+    """List BIDS recordings under the requested subjects without resolving symlinks."""
+    from mne_bids.config import ALLOWED_DATATYPE_EXTENSIONS  # noqa: PLC0415
 
-    One glob per subject of the shard, not a walk of the whole tree for every
-    shard; paths stay relative to *root* as given, so a tree behind a symbolic
-    link reads the same.
-    """
-    root = Path(root)
-    if subjects:
-        subs = [f"sub-{s}" for s in subjects]
-    else:
-        subs = sorted(d.name for d in root.glob("sub-*") if d.is_dir())
-    return [
-        LocalRecord(p, root)
-        for s in subs
-        for p in sorted((root / s).glob("**/eeg/*_eeg.*"))
-        if p.suffix in PRIMARY_EXT
-    ]
+    extensions = {e for d in DATATYPES for e in ALLOWED_DATATYPE_EXTENSIONS.get(d, [])}
+    folders = (
+        [root / f"sub-{subject}" for subject in subjects]
+        if subjects
+        else sorted(root.glob("sub-*"))
+    )
+    for folder in folders:
+        if eeg_only:
+            yield from (
+                p
+                for p in sorted(folder.glob("**/eeg/*_eeg.*"))
+                if p.suffix in PRIMARY_EXT
+            )
+            continue
+        for datatype in DATATYPES:
+            for path in folder.glob(f"**/{datatype}/*"):
+                suffix = path.name.split(".")[0].rsplit("_", 1)[-1]
+                if suffix in DATATYPES and path.suffix.lower() in extensions:
+                    yield path
 
 
 def record_file(rec: Any) -> str:
     """The path of a record inside its dataset."""
+    if isinstance(rec, str):
+        return rec
     r = rec.record
     return str(r.get("bids_relpath") or r.get("bidspath") or r.get("data_name") or "?")
 
@@ -790,68 +679,45 @@ def _record_order(rec: Any) -> tuple[str, ...]:
     return (*keys, record_file(rec))
 
 
-def subject_recordings(root: Path, subjects: Sequence[str] | None) -> list[str]:
-    """The recordings on disk under the subject folders of *root*, as paths inside it.
-
-    One listing per subject folder of the shard. EEGDash's offline discovery
-    lists the whole dataset whichever subjects are asked for, three times over:
-    on a parallel file system that is about 17 files a second, half an hour for
-    a dataset of 32,000 files, for every shard, before a recording is read.
-    """
-    from mne_bids.config import ALLOWED_DATATYPE_EXTENSIONS  # noqa: PLC0415
-
-    exts = {e for d in DATATYPES for e in ALLOWED_DATATYPE_EXTENSIONS.get(d, [])}
-    root = Path(root)
-    if subjects:
-        folders = [root / f"sub-{s}" for s in subjects]
-    else:
-        folders = sorted(d for d in root.glob("sub-*") if d.is_dir())
-    found = set()
-    for folder in folders:
-        for datatype in DATATYPES:
-            for path in folder.glob(f"**/{datatype}/*"):
-                suffix = path.name.split(".")[0].rsplit("_", 1)[-1]
-                if suffix in DATATYPES and path.suffix.lower() in exts:
-                    found.add(path.relative_to(root).as_posix())
-    return sorted(found)
-
-
-def _entities(name: str) -> dict[str, str]:
-    """The ``key-value`` entities of a BIDS file name."""
-    pairs = (piece.partition("-") for piece in name.split(".")[0].split("_")[:-1])
-    return {key: value for key, sep, value in pairs if sep}
-
-
 def discover_records(
     cache_dir: Path, folder: str, subjects: Sequence[str] | None
 ) -> list[Any]:
     """The recordings of a dataset in the cache, offline, in a fixed order.
 
-    The files are listed per subject (:func:`subject_recordings`) and handed to
+    The files are listed per subject and handed to
     :class:`~eegdash.EEGDashDataset` as records, the same record its offline
     discovery builds, so each is read by the same loader.
     """
+    from mne_bids import get_entities_from_fname  # noqa: PLC0415
+
     from .dataset import EEGDashDataset  # noqa: PLC0415 (heavy import)
     from .schemas import create_record  # noqa: PLC0415
 
     # resolved: the loader reads sidecars against the real folder
     root = (Path(cache_dir) / folder).resolve()
     records = []
-    for rel in subject_recordings(root, subjects):
-        e = _entities(Path(rel).name)
+    names = {"sub": "subject", "ses": "session", "acq": "acquisition"}
+    for path in sorted(set(recording_paths(root, subjects))):
+        name = path.name
+        entities = get_entities_from_fname(name, on_error="ignore")
+        # MNE-BIDS trims values containing extra hyphens. Keep deposited labels.
+        for piece in name.split(".")[0].split("_")[:-1]:
+            key, _, label = piece.partition("-")
+            if "-" in label:
+                entities[names.get(key, key)] = label
         records.append(
             create_record(
                 dataset=root.name,
                 storage_base=str(root),
-                bids_relpath=rel,
-                subject=e.get("sub"),
-                session=e.get("ses"),
-                task=e.get("task"),
-                run=e.get("run"),
-                acquisition=e.get("acq"),
+                bids_relpath=path.relative_to(root).as_posix(),
+                subject=entities["subject"],
+                session=entities["session"],
+                task=entities["task"],
+                run=entities["run"],
+                acquisition=entities["acquisition"],
                 dep_keys=[],
-                datatype=Path(rel).parent.name,
-                suffix=Path(rel).name.split(".")[0].rsplit("_", 1)[-1],
+                datatype=path.parent.name,
+                suffix=name.split(".")[0].rsplit("_", 1)[-1],
                 storage_backend="local",
             )
         )
@@ -865,17 +731,6 @@ def discover_records(
         n_jobs=1,
     )
     return sorted(dataset.datasets, key=_record_order)
-
-
-def release(rec: Any) -> None:
-    """Forget the recording a record has loaded.
-
-    An EEGDash record keeps its ``Raw``, and an EEGLAB file that holds its own
-    data is in memory once opened: a shard of 270 such recordings grew by a
-    recording per recording until the job was killed.
-    """
-    if getattr(rec, "_raw", None) is not None:
-        rec._raw = None
 
 
 def keep_listed(
@@ -901,23 +756,6 @@ def keep_listed(
         else:
             kept.append(rec)
     return kept, left
-
-
-def record_electrodes(rec: Any, root: Path) -> Path | None:
-    """The ``*_electrodes.tsv`` that applies to a record of the dataset at *root*."""
-    if isinstance(rec, LocalRecord):
-        return find_electrodes_tsv(rec.root, rec.path.relative_to(rec.root).as_posix())
-    rel = rec.record.get("bids_relpath")
-    if not rel:
-        return None
-    return find_electrodes_tsv(Path(getattr(rec, "bids_root", None) or root), str(rel))
-
-
-def record_meta(rec: Any) -> dict[str, str]:
-    """Subject, session, run and task of a record, as text."""
-    d = rec.description
-    keys = ("subject", "session", "run", "task")
-    return {k: ("" if d.get(k) is None else str(d.get(k))) for k in keys}
 
 
 # ---------------------------------------------------------------------- shard
@@ -961,6 +799,25 @@ def plan_shards(
     return shards
 
 
+def finished_part(
+    out: Path, dataset: str, subjects: Sequence[str] | None, recipe: Recipe
+) -> dict | None:
+    """Return a completed part only when it matches the requested conversion."""
+    if not (out / "_DONE").exists():
+        return None
+    summary = json.loads((out / "summary.json").read_text())
+    if (
+        summary.get("recipe") != recipe.to_dict()
+        or summary.get("dataset") != dataset
+        or summary.get("subjects") != (list(subjects) if subjects else None)
+    ):
+        raise ValueError(
+            f"{out}: finished part has a different recipe or dataset selection; "
+            "use a fresh output directory"
+        )
+    return summary
+
+
 def convert_shard(
     dataset: str,
     subjects: Sequence[str] | None,
@@ -969,51 +826,25 @@ def convert_shard(
     *,
     recipe: str | Recipe = "reve",
     bank: Bank | None = None,
-    local: bool | None = None,
     n_jobs: int = 1,
     compress: bool = True,
-    use_dataset_positions: bool = True,
-    max_records: int | None = None,
     files: Collection[str] | None = None,
 ) -> dict:
-    """Convert one shard into the part folder *out*; returns its summary.
+    """Convert selected *subjects* from the BIDS tree *root* and return the summary.
 
-    Parameters
-    ----------
-    dataset : str
-        The id written into the part.
-    subjects : sequence of str | None
-        The subject labels of this shard; None for every subject.
-    root : Path
-        The dataset's BIDS tree (``<cache_dir>/<folder>``).
-    out : Path
-        The part folder. One that holds ``_DONE`` is left alone and its
-        summary returned; one without is an interrupted run and is removed
-        first.
-    recipe : str | Recipe
-        The preprocessing; ``"reve"`` by default.
-    bank : Bank | None
-        The position bank; REVE's public one by default.
-    local : bool | None
-        Read the tree per subject folder with MNE-BIDS (a local dataset)
-        instead of through :class:`~eegdash.EEGDashDataset`'s offline mode.
-        By default, whether *dataset* is a local id (:func:`is_local_id`).
-    n_jobs : int
-        Workers for MNE's filter and resample.
-    compress : bool
-        Blosc-zstd chunks; False stores them as they are.
-    use_dataset_positions : bool
-        Place channels the bank does not know from the dataset's
-        electrodes.tsv; False drops them.
-    max_records : int | None
-        Stop after this many recordings (a dry run).
-    files : collection of str | None
-        The dataset's recordings, as paths inside it. A recording on disk that
-        is not one of them is left out and listed in the summary
-        (:func:`keep_listed`); None converts every recording under the
-        subject folders.
+    With no *subjects*, visit every subject. Reuse *out* when it has
+    ``_DONE`` and rebuild it otherwise. Local ids use MNE-BIDS
+    directly and catalogue ids use EEGDash's offline reader.
 
+    *recipe* defines preprocessing and *bank* defaults to REVE's public
+    positions. *n_jobs* controls filter and resampling workers. *compress*
+    enables Blosc-zstd. *files* restricts conversion to listed relative
+    paths, with exclusions recorded in the summary.
     """
+    from mne_bids import get_bids_path_from_fname, read_raw_bids  # noqa: PLC0415
+
+    from .io import tolerant  # noqa: PLC0415
+
     recipe = get_recipe(recipe)
     if recipe.refuses(dataset):
         raise ValueError(
@@ -1021,16 +852,17 @@ def convert_shard(
             "and must not be pretrained on"
         )
     root, out = Path(root), Path(out)
-    if (out / "_DONE").exists():
-        return json.loads((out / "summary.json").read_text())
+    if (summary := finished_part(out, dataset, subjects, recipe)) is not None:
+        return summary
     if out.exists():  # no _DONE: an interrupted run
         shutil.rmtree(out)
     t0 = time.time()
     bank = bank or Bank.from_braindecode()
-    if local is None:
-        local = is_local_id(dataset)
-    if local:
-        recs = discover_bids(root, subjects)
+    if is_local_id(dataset):
+        recs = [
+            path.relative_to(root).as_posix()
+            for path in recording_paths(root, subjects, eeg_only=True)
+        ]
     else:
         recs = discover_records(root.parent, root.name, subjects)
     if not recs:
@@ -1052,11 +884,9 @@ def convert_shard(
         logger.warning(
             "%s: %d recording(s) left out: %s", dataset, len(skipped), reasons
         )
-    if max_records:
-        recs = recs[:max_records]
     logger.info("%s subjects=%s: %d recordings", dataset, subjects or "all", len(recs))
 
-    writer = ZarrGroupWriter(out, dataset, bank, recipe, compress)
+    writer = ZarrGroupWriter(out, dataset, recipe, compress)
     dropped_names: Counter = Counter()
     aligned_names: Counter = Counter()
     sfreqs: Counter = Counter()
@@ -1064,35 +894,47 @@ def convert_shard(
     for k, rec in enumerate(recs, 1):
         file = record_file(rec)
         try:
-            electrodes = record_electrodes(rec, root) if use_dataset_positions else None
+            if isinstance(rec, str):
+                electrodes = find_electrodes_tsv(root, rec)
+                bids_path = get_bids_path_from_fname(root / rec, check=False).update(
+                    root=root
+                )
+                with tolerant():
+                    raw = read_raw_bids(
+                        bids_path, verbose="ERROR", on_ch_mismatch="rename"
+                    )
+                description = bids_path.entities
+            else:
+                relpath = rec.record.get("bids_relpath")
+                electrodes = (
+                    find_electrodes_tsv(rec.bids_root or root, relpath)
+                    if relpath
+                    else None
+                )
+                raw, description = rec.raw, rec.description
             res = preprocess_recording(
-                rec.raw, bank, recipe, n_jobs=n_jobs, electrodes=electrodes
+                raw, bank, recipe, n_jobs=n_jobs, electrodes=electrodes
             )
         except Exception as err:  # keep the shard going; the summary lists it
             res = Skipped("load_error", f"{err.__class__.__name__}: {err}"[:300])
         finally:
-            release(rec)
+            if not isinstance(rec, str):
+                rec.raw = None  # EEGDash retains embedded EEGLAB samples in memory
+            raw = None
         if isinstance(res, Skipped):
             skipped.append(dict(file=file, reason=res.reason, detail=res.detail))
-            logger.info(
-                "[%d/%d] skip %s: %s %s", k, len(recs), file, res.reason, res.detail
-            )
+            logger.info("%s skipped: %s (%s)", file, res.reason, res.detail)
             continue
         sfreqs[str(int(res.sfreq_native))] += 1
         dropped_names.update(res.dropped)
         aligned_names.update(res.aligned)
         n_typed_from_names += res.typed_from_names
-        g = writer.append(res, file, record_meta(rec))
-        logger.info(
-            "[%d/%d] %s: %d ch, %.0f s, %d Hz -> group %d",
-            k,
-            len(recs),
-            file,
-            res.data.shape[1],
-            res.data.shape[0] / recipe.sfreq,
-            int(res.sfreq_native),
-            g,
-        )
+        meta = {
+            key: "" if description.get(key) is None else str(description[key])
+            for key in ("subject", "session", "run", "task")
+        }
+        g = writer.append(res, file, meta)
+        logger.info("[%d/%d] %s -> group %d", k, len(recs), file, g)
 
     summary = dict(
         dataset=dataset,

@@ -1,4 +1,4 @@
-"""A hand-written EDF (or EDF+ with an annotation signal), any label list, for the to_bids tests.
+"""Build EDF fixtures with arbitrary channel labels and optional annotations.
 
 Header and int16 records are written byte by byte, as in ``tests/unit_tests/io/test_edf.py``,
 so no EDF writer (edfio, MNE export) is needed.

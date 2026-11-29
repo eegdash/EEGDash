@@ -2,19 +2,9 @@
 # License: BSD-3-Clause
 # Copyright the EEGDash contributors.
 
-"""The recipes a corpus can be converted with, all defined here.
+"""Corpus recipes, serialized in each part. Print with ``python -m eegdash.corpus_recipes``.
 
-A :class:`Recipe` is every number the conversion applies to the signal. It has
-no default values: a recipe is written out in full below, added to
-:data:`RECIPES`, and from there written into each converted part, so a store
-can be checked against the recipe it claims::
-
-    python -m eegdash.corpus_recipes      # every recipe, as JSON
-
-The rules that give a channel its position (the position bank, the cap
-templates, the alignment of a dataset's ``electrodes.tsv``) live in
-:mod:`eegdash.corpus_convert`; a change to them is a new ``version`` of the
-recipes that use them.
+Bump the recipe version when its signal or electrode-placement rules change.
 """
 
 from __future__ import annotations
@@ -23,21 +13,15 @@ import json
 import re
 import sys
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any
 
-# OpenEEGBench sources in the catalogue: BCIC-IV-2a, PhysioNet-MI, FACED, Mumtaz,
-# Zyma, CHB-MIT, BCIC-2020-3. A model scored on them must not be pretrained on them.
-HELD_OUT = frozenset(
-    {
-        "nm000139",
-        "ds004362",
-        "nm000112",
-        "nm000114",
-        "nm000109",
-        "nm000110",
-        "nm000113",
-    }
-)
+
+def dataset_aliases(dataset_id: str) -> set[str]:
+    """The dataset id and its OpenNeuro/NEMAR twin, if applicable."""
+    if re.fullmatch(r"(ds|on)\d+", dataset_id):
+        return {"ds" + dataset_id[2:], "on" + dataset_id[2:]}
+    return {dataset_id}
 
 
 @dataclass(frozen=True)
@@ -83,33 +67,20 @@ class Recipe:
 
     def refuses(self, dataset_id: str) -> bool:
         """Whether *dataset_id*, or the same dataset under its other archive id, is refused."""
-        ids = {dataset_id}
-        if re.fullmatch(r"(ds|on)\d+", dataset_id):
-            ids |= {"ds" + dataset_id[2:], "on" + dataset_id[2:]}
-        return bool(ids & self.refused)
+        return bool(dataset_aliases(dataset_id) & self.refused)
 
     def to_dict(self) -> dict[str, Any]:
         """The recipe as JSON-ready values."""
         return {**asdict(self), "refused": sorted(self.refused)}
 
 
-# The recipe of the REVE paper (section 3.1.1), as eegdash-corpus-v0 was converted:
-# 200 Hz, band-pass 0.5-99.5 Hz, samples of 10 s, microvolts, not normalised.
-REVE = Recipe(
-    name="reve",
-    version=1,
-    sfreq=200,
-    l_freq=0.5,
-    h_freq=99.5,
-    h_freq_max_ratio=0.45,
-    resample_method="polyphase",
-    window=2000,
-    min_channels=3,
-    units="uV",
-    refused=HELD_OUT,
+# The REVE paper's recipe and OpenEEGBench exclusions for the v0 release.
+_recipe = json.loads(
+    Path(__file__).with_name("corpora").joinpath("reve-v1.json").read_text()
 )
-
-RECIPES: dict[str, Recipe] = {r.name: r for r in (REVE,)}
+HELD_OUT = frozenset(_recipe.pop("refused"))
+REVE = Recipe(**_recipe, refused=HELD_OUT)
+RECIPES: dict[str, Recipe] = {REVE.name: REVE}
 
 
 def get_recipe(recipe: str | Recipe) -> Recipe:

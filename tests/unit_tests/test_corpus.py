@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from pathlib import Path
 
 import pytest
 from botocore.exceptions import ClientError
@@ -365,6 +366,28 @@ def test_verify_finds_missing_and_corrupt(tmp_path, archive, s3):
     assert corpus.download(n_jobs=1).ok and corpus.verify(level="hash").ok
 
 
+@pytest.mark.parametrize("filename", ["manifest.jsonl", "COMPLETE"])
+def test_interrupted_verification_preserves_the_previous_cache_file(
+    tmp_path, archive, s3, monkeypatch, filename
+):
+    corpus = _corpus(tmp_path, archive, ids=("ds1",))
+    assert corpus.download(n_jobs=1).ok
+    path = tmp_path / "ds1" / ".eegdash" / filename
+    original = path.read_bytes()
+    replace = Path.replace
+
+    def interrupt(source, target):
+        if target == path:
+            raise OSError("interrupted replacement")
+        return replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", interrupt)
+    with pytest.raises(OSError, match="interrupted replacement"):
+        corpus.verify(level="hash", n_jobs=1)
+    assert path.read_bytes() == original
+    assert not list(path.parent.glob("*.tmp"))
+
+
 def test_partial_directory_recording_is_incomplete(tmp_path):
     ds = tmp_path / "x.ds"
     ds.mkdir()
@@ -492,17 +515,20 @@ def test_cli(tmp_path, archive, s3, monkeypatch, capsys):
     assert corpus_mod.main(["status", "ds1", "--cache-dir", cache]) == 0
 
 
-def test_cli_takes_a_list_of_ids_longer_than_a_file_name(tmp_path, capsys):
+def test_cli_and_python_take_a_list_of_ids_longer_than_a_file_name(tmp_path, capsys):
     """75 ids on the command line were tested as one file name: ``File name too long``."""
     ids = [f"ds{k:06d}" for k in range(75)]
     assert len(",".join(ids)) > 255
-    assert corpus_mod._source(",".join(ids)) == ids
+    assert EEGDashCorpus(",".join(ids), cache_dir=tmp_path).ids == ids
     assert corpus_mod.main(["status", ",".join(ids), "--cache-dir", str(tmp_path)]) == 1
     assert "status: 75 datasets" in capsys.readouterr().out
-    assert corpus_mod._source("eegdash-corpus-v0") == "eegdash-corpus-v0"
-    table = tmp_path / "c.csv"
-    table.write_text("dataset_id\nds1\n")
-    assert corpus_mod._source(str(table)) == str(table)
+
+
+@pytest.mark.parametrize(
+    "dataset_id", ["ds1", "on1", "nm2", "demo-1.0", "EEG2025r1", "gin-study"]
+)
+def test_single_dataset_id_in_python(dataset_id, tmp_path):
+    assert EEGDashCorpus(dataset_id, cache_dir=tmp_path).ids == [dataset_id]
 
 
 def test_relative_cache_dir(tmp_path, archive, s3, monkeypatch):

@@ -61,7 +61,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
-from ..corpus_convert import PRIMARY_EXT, is_local_id
+from ..const import CORPUS_EEG_EXTENSIONS as PRIMARY_EXT
 from ..logging import logger
 from .adapter import (
     CHANNEL_TYPES,
@@ -78,7 +78,6 @@ LINK_MODES = ("symlink", "hard", "copy")
 BIDS_VERSION = "1.9.0"
 STATE = Path(".eegdash", "to_bids")  # the converter's own files, beside the tree
 LABEL_RE = re.compile(r"[A-Za-z0-9]+")  # a BIDS entity label
-VERSION_RE = re.compile(r"(.+)-(\d[a-z0-9.]*)")  # <name>-<version>
 TMP_RE = re.compile(r"\..+\.\d+\.tmp(\.[A-Za-z0-9]+)?")  # the names of _tmp()
 FLUSH_SECONDS = 30.0  # how often the scan file is appended to, at most
 COMPARE_BYTES = 1 << 20  # a copy is the source's when its first and last MiB are
@@ -122,17 +121,6 @@ CSV_FIELDS = [
 
 
 # ---------------------------------------------------------------- the plan
-
-
-def split_id(dataset_id: str) -> tuple[str, str]:
-    """``tueg-2.0.1`` -> ``("tueg", "2.0.1")``; a ValueError for an id that is not local."""
-    m = VERSION_RE.fullmatch(dataset_id)
-    if not is_local_id(dataset_id) or not m:
-        raise ValueError(
-            f"{dataset_id!r}: a converted dataset is named <name>-<version> "
-            "(tueg-2.0.1)"
-        )
-    return m[1], m[2]
 
 
 def check_paths(src: Path, out: Path) -> None:
@@ -921,7 +909,8 @@ def finish(
 
 def run(
     adapter_cls: type[Adapter],
-    dataset_id: str,
+    name: str,
+    version: str,
     src: str | Path,
     out: str | Path,
     *,
@@ -938,7 +927,7 @@ def run(
     See :func:`eegdash.to_bids.to_bids`, which picks the adapter and *out*.
     """
     t0 = time.monotonic()  # the report's duration only, never written to a file
-    name, version = split_id(dataset_id)
+    dataset_id = f"{name}-{version}"
     if adapter_cls.name != name:
         raise ValueError(f"adapter {adapter_cls.name!r} does not convert {name!r}")
     if version not in adapter_cls.versions:

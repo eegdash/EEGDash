@@ -35,6 +35,7 @@ import importlib
 from pathlib import Path
 from typing import Sequence
 
+from ..const import LOCAL_DATASET_ID
 from .adapter import (
     Adapter,
     Channel,
@@ -45,7 +46,7 @@ from .adapter import (
     Recording,
     read_exclusions,
 )
-from .core import LINK_MODES, BidsReport, run, split_id
+from .core import LINK_MODES, BidsReport, run
 
 # <name>: "module:Class", imported when used
 ADAPTERS = {"tueg": "eegdash.to_bids.tueg:TUEG"}
@@ -123,12 +124,18 @@ def to_bids(
     """
     from ..paths import get_default_cache_dir  # noqa: PLC0415 (imports mne)
 
-    name, _ = split_id(dataset_id)
+    match = LOCAL_DATASET_ID.fullmatch(dataset_id)
+    if not match:
+        raise ValueError(
+            f"{dataset_id!r}: a converted dataset is named <name>-<version> (tueg-2.0.1)"
+        )
+    name, version = match.groups()
     cls = get_adapter(adapter or name)
     out = Path(cache_dir or get_default_cache_dir()) / dataset_id
     return run(
         cls,
-        dataset_id,
+        name,
+        version,
         src,
         out,
         link=link,

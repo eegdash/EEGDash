@@ -12,7 +12,6 @@ import re
 
 from .data import (
     BLOCKED,
-    CHECKS,
     CONVERTED,
     EXCLUDED,
     GATED,
@@ -140,6 +139,21 @@ def store_kpis(
     return kpi_html(boxes), cap
 
 
+def _mini_bars(pairs):
+    """A card's mini chart: labelled bars on one shared scale, LAION takeaway style."""
+    top = max([v for _, v in pairs] + [0]) or 1
+    return (
+        '<span class="corpus-tk-minis">'
+        + "".join(
+            f'<span class="corpus-tk-mini"><span class="corpus-tk-mini-n">{e(n)}</span>'
+            f'<span class="corpus-tk-mini-t"><span class="corpus-bar-anim" style="width:{100 * v / top:.0f}%"></span></span>'
+            f'<span class="corpus-tk-mini-v">{v:,.0f}</span></span>'
+            for n, v in pairs
+        )
+        + "</span>"
+    )
+
+
 def takeaways(rows, buckets, electrodes) -> tuple[str, str]:
     """Key-takeaway cards for the landing page (LAION-style): one big number, one claim, one line, one mini bar.
 
@@ -157,20 +171,6 @@ def takeaways(rows, buckets, electrodes) -> tuple[str, str]:
         for st in STATUSES
         if k[st]
     )
-
-    def mini_bars(pairs):
-        """A card's mini chart: labelled bars on one shared scale, LAION takeaway style."""
-        top = max([v for _, v in pairs] + [0]) or 1
-        return (
-            '<span class="corpus-tk-minis">'
-            + "".join(
-                f'<span class="corpus-tk-mini"><span class="corpus-tk-mini-n">{e(n)}</span>'
-                f'<span class="corpus-tk-mini-t"><span class="corpus-bar-anim" style="width:{100 * v / top:.0f}%"></span></span>'
-                f'<span class="corpus-tk-mini-v">{v:,.0f}</span></span>'
-                for n, v in pairs
-            )
-            + "</span>"
-        )
 
     short_para = {
         "memory & cognition": "memory",
@@ -223,7 +223,7 @@ def takeaways(rows, buckets, electrodes) -> tuple[str, str]:
             "of EEG, ready to train on",
             f"{sessions:,} sessions, {STORE['v0_samples']} samples of 10 s at 200 Hz in one Zarr store "
             f"({STORE['v0_size']}); no unpacking, no per-dataset collation.",
-            mini_bars(
+            _mini_bars(
                 sorted(by_paradigm.items(), key=lambda p: -p[1])[:4]
                 + [
                     (
@@ -316,6 +316,23 @@ def pipeline(rows, buckets) -> tuple[str, str]:
     return f'<ol class="corpus-flow">{items}</ol>', cap
 
 
+def _sankey_rib(x0, y0, h0, x1, y1, h1, cls):
+    m = (x0 + x1) / 2
+    return (
+        f'<path class="{cls}" d="M{x0},{y0:.1f} C{m},{y0:.1f} {m},{y1:.1f} {x1},{y1:.1f} '
+        f'L{x1},{y1 + h1:.1f} C{m},{y1 + h1:.1f} {m},{y0 + h0:.1f} {x0},{y0 + h0:.1f} Z"/>'
+    )
+
+
+def _sankey_node(x, name, big, sub, top, height):
+    return (
+        f'<text class="corpus-sf-nt" x="{x}" y="16">{e(name)}</text>'
+        f'<text class="corpus-sf-nb" x="{x}" y="48">{e(big)}</text>'
+        f'<text class="corpus-sf-ns" x="{x}" y="64">{e(sub)}</text>'
+        f'<rect class="corpus-sf-node" x="{x}" y="{top:.0f}" width="6" height="{height:.0f}"/>'
+    )
+
+
 def dataset_flow(rows, buckets) -> tuple[str, str]:
     """Sankey-style dataset flow (LAION Image 2, adapted): archives on the left, stages with big counts,
     drops named below each stage, the status mix on the right. Widths share one scale (datasets tracked).
@@ -332,29 +349,13 @@ def dataset_flow(rows, buckets) -> tuple[str, str]:
     sc = 150.0 / total  # px per dataset, the tracked band is 150 px thick
     top, x_src, x_trk, x_fet, x_con, x_store = 78.0, 205, 350, 585, 815, 1015
 
-    def rib(x0, y0, h0, x1, y1, h1, cls):
-        m = (x0 + x1) / 2
-        return (
-            f'<path class="{cls}" d="M{x0},{y0:.1f} C{m},{y0:.1f} {m},{y1:.1f} {x1},{y1:.1f} '
-            f'L{x1},{y1 + h1:.1f} C{m},{y1 + h1:.1f} {m},{y0 + h0:.1f} {x0},{y0 + h0:.1f} Z"/>'
-        )
-
-    def node(x, name, big, sub):
-        return (
-            f'<text class="corpus-sf-nt" x="{x}" y="16">{e(name)}</text>'
-            f'<text class="corpus-sf-nb" x="{x}" y="48">{e(big)}</text>'
-            f'<text class="corpus-sf-ns" x="{x}" y="64">{e(sub)}</text>'
-            f'<rect class="corpus-sf-node" x="{x}" y="{top:.0f}" width="6" height="{total * sc:.0f}"/>'
-        )
-
     out_n = k[BLOCKED] + k[GATED] + k[EXCLUDED]
-    y = top
     sinks, sy = [], top + k["v0_datasets"] * sc
     for j, st in enumerate((BLOCKED, GATED, EXCLUDED)):
         h = max(k[st] * sc, 2.5)
         ey = 246 + j * 27
         sinks.append(
-            rib(
+            _sankey_rib(
                 x_trk,
                 sy,
                 h,
@@ -374,10 +375,10 @@ def dataset_flow(rows, buckets) -> tuple[str, str]:
         f'<text class="corpus-sf-src-v" x="0" y="{top + 58:.0f}">{k["paper"]} datasets</text>'
         f'<text class="corpus-sf-src-t" x="0" y="{top + 118:.0f}">release card only</text>'
         f'<text class="corpus-sf-src-v" x="0" y="{top + 136:.0f}">{k["card_only"]} more</text>'
-        + rib(
+        + _sankey_rib(
             x_src, top, k["paper"] * sc, x_trk, top, k["paper"] * sc, "corpus-sf-band"
         )
-        + rib(
+        + _sankey_rib(
             x_src,
             top + (k["paper"] + 2) * sc,
             max(k["card_only"] * sc, 3),
@@ -386,8 +387,10 @@ def dataset_flow(rows, buckets) -> tuple[str, str]:
             max(k["card_only"] * sc, 3),
             "corpus-sf-band",
         )
-        + rib(x_trk + 6, top, total * sc, x_fet, top, total * sc, "corpus-sf-band")
-        + rib(
+        + _sankey_rib(
+            x_trk + 6, top, total * sc, x_fet, top, total * sc, "corpus-sf-band"
+        )
+        + _sankey_rib(
             x_fet + 6,
             top,
             k["v0_datasets"] * sc,
@@ -396,7 +399,7 @@ def dataset_flow(rows, buckets) -> tuple[str, str]:
             k["v0_datasets"] * sc,
             "corpus-sf-band-o",
         )
-        + rib(
+        + _sankey_rib(
             x_con + 6,
             top,
             k["v0_datasets"] * sc,
@@ -410,18 +413,29 @@ def dataset_flow(rows, buckets) -> tuple[str, str]:
         + "".join(sinks)
         + f'<text class="corpus-sf-step" x="{(x_trk + x_fet) // 2}" y="{top + 22:.0f}">fetch &amp; verify</text>'
         + f'<text class="corpus-sf-step" x="{(x_fet + x_con) // 2}" y="{top + 22:.0f}">convert, one recipe</text>'
-        + node(x_trk, "Tracked", f"{k['datasets']}", "paper + release card")
-        + node(
+        + _sankey_node(
+            x_trk,
+            "Tracked",
+            f"{k['datasets']}",
+            "paper + release card",
+            top,
+            total * sc,
+        )
+        + _sankey_node(
             x_fet,
             "Fetched + verified",
             f"{k['datasets']}",
             "EEGDash cache, checksummed",
+            top,
+            total * sc,
         )
-        + node(
+        + _sankey_node(
             x_con,
             "Converted (v0)",
             f"{k['v0_datasets']}",
             f"{k['v0_hours']:,.0f} h, {STORE['v0_samples']} samples",
+            top,
+            total * sc,
         )
         + f'<text class="corpus-sf-nt" x="{x_store}" y="16">One Zarr store</text>'
         + f'<text class="corpus-sf-nb" x="{x_store}" y="48">{len(buckets):,}</text>'
@@ -459,69 +473,75 @@ def dataset_flow(rows, buckets) -> tuple[str, str]:
     return body, cap
 
 
+def _arch_block(num, title, sub, tip):
+    return (
+        f'<div class="corpus-arch-block" data-tip="{e(tip)}" tabindex="0">'
+        f'<span class="corpus-arch-n">{num:02d}</span>'
+        f'<span class="corpus-arch-bt">{e(title)}</span><span class="corpus-arch-bs">{e(sub)}</span>'
+        f'<span class="corpus-arch-guarantee">{e(tip)}</span>'
+        f'<span class="corpus-arch-glyph corpus-arch-g{num}"></span></div>'
+    )
+
+
 def store_arch() -> tuple[str, str]:
     """From-recording-to-model diagram (LAION Image 1, adapted): two lanes, hover a block for its detail.
 
     The window slider is wired in corpus.js: points = sampling rate x window, the recipe's own arithmetic.
     """
-
-    n = [0]
-
-    def block(title, sub, tip):
-        n[0] += 1
-        return (
-            f'<div class="corpus-arch-block" data-tip="{e(tip)}" tabindex="0">'
-            f'<span class="corpus-arch-n">{n[0]:02d}</span>'
-            f'<span class="corpus-arch-bt">{e(title)}</span><span class="corpus-arch-bs">{e(sub)}</span>'
-            f'<span class="corpus-arch-guarantee">{e(tip)}</span>'
-            f'<span class="corpus-arch-glyph corpus-arch-g{n[0]}"></span></div>'
-        )
-
+    _n = iter(range(1, 9))
     raw = (
-        block(
+        _arch_block(
+            next(_n),
             "Recording",
             "EDF, BDF, EEGLAB, BrainVision",
             "The archive's own file, read through EEGDash/MNE; nothing is re-exported by hand.",
         )
         + '<span class="corpus-arch-arrow">&rarr;</span>'
-        + block(
+        + _arch_block(
+            next(_n),
             "BIDS + cache",
             "plan, download, verify",
             "EEGDashCorpus plans from the catalogue, downloads a few datasets at a time, verifies size or checksum.",
         )
         + '<span class="corpus-arch-arrow">&rarr;</span>'
-        + block(
+        + _arch_block(
+            next(_n),
             "Convert",
             "200 Hz, 0.5-99.5 Hz",
             "One recipe per recording: resample, band-pass, 10-s windows in microvolts, unnormalised; drops reported.",
         )
         + '<span class="corpus-arch-arrow">&rarr;</span>'
-        + block(
+        + _arch_block(
+            next(_n),
             "Shard parts",
             "ordered, fingerprinted",
             "Finished parts carry the electrode-bank fingerprint; parts that disagree are refused at merge.",
         )
     )
     store = (
-        block(
+        _arch_block(
+            next(_n),
             "Zarr bucket",
             "data, stats, positions",
             "One bucket per dataset and exact channel set: samples (2000, C), per-session mean/SD, positions in metres.",
         )
         + '<span class="corpus-arch-arrow">&rarr;</span>'
-        + block(
+        + _arch_block(
+            next(_n),
             "Merge",
             "merge_parts()",
             "Ordered parts become one store with bucket and session CSVs, staged together or not at all.",
         )
         + '<span class="corpus-arch-arrow">&rarr;</span>'
-        + block(
+        + _arch_block(
+            next(_n),
             "Load + normalise",
             "clip to +/-15 SD",
             "REVE's normalisation at load: per-session mean/SD from the store, clipped; nothing baked in.",
         )
         + '<span class="corpus-arch-arrow">&rarr;</span>'
-        + block(
+        + _arch_block(
+            next(_n),
             "REVE",
             "pretrain from scratch",
             "The tutorial trains REVE-Base on this store, 1 machine or 16 GPUs; scores within the stated gap.",
@@ -589,6 +609,14 @@ def hero_wave(traces: dict) -> tuple[str, str]:
     )
 
 
+def _reve_block(bid, title, sub, detail, kv):
+    return (
+        f'<button type="button" class="corpus-reve-block" data-block="{bid}" data-detail="{e(detail)}" '
+        f'data-kv="{e(kv)}"><span class="corpus-reve-bt">{e(title)}</span>'
+        f'<span class="corpus-reve-bs">{e(sub)}</span><span class="corpus-reve-glyph corpus-reve-g-{bid}"></span></button>'
+    )
+
+
 def reve_arch(electrodes) -> tuple[str, str]:
     """The REVE figure (LAION architecture-section level): patches, block masking, encoder, decoder.
 
@@ -604,13 +632,6 @@ def reve_arch(electrodes) -> tuple[str, str]:
         f"<title>{e(el['names'][0])}</title></circle>"
         for el in shown_e
     )
-
-    def block(bid, title, sub, detail, kv):
-        return (
-            f'<button type="button" class="corpus-reve-block" data-block="{bid}" data-detail="{e(detail)}" '
-            f'data-kv="{e(kv)}"><span class="corpus-reve-bt">{e(title)}</span>'
-            f'<span class="corpus-reve-bs">{e(sub)}</span><span class="corpus-reve-glyph corpus-reve-g-{bid}"></span></button>'
-        )
 
     body = f"""
 <div class="corpus-reve" id="corpus-reve-root">
@@ -649,24 +670,24 @@ def reve_arch(electrodes) -> tuple[str, str]:
    <span><i class="corpus-reve-sw corpus-reve-sw-d"></i>channel dropped</span></div></div></div>
   <div class="corpus-reve-lane"><span class="corpus-reve-lane-t">Encoder &middot; REVE-Base</span>
    <div class="corpus-reve-row">
-    {block("patch", "Patch embedding", "200 points -> one token", "Each channel is cut into 1 s patches (200 points), a new one every 0.9 s, so neighbours share 0.1 s. Every patch is linearly embedded to one 512-d token; incomplete tail patches are dropped.", "w 1 s | stride 0.9 s | 11 patches/channel")}
+    {_reve_block("patch", "Patch embedding", "200 points -> one token", "Each channel is cut into 1 s patches (200 points), a new one every 0.9 s, so neighbours share 0.1 s. Every patch is linearly embedded to one 512-d token; incomplete tail patches are dropped.", "w 1 s | stride 0.9 s | 11 patches/channel")}
     <span class="corpus-reve-arrow">&rarr;</span>
-    {block("pos", "4D positions", "where + when, no table", "Electrode (x, y, z) from the bucket's positions array plus the patch index become Fourier features (no learned table to outgrow), with a learned correction. Added once, here, to visible tokens only.", "641 positions | 632 channel sets | noise 0.25 cm")}
+    {_reve_block("pos", "4D positions", "where + when, no table", "Electrode (x, y, z) from the bucket's positions array plus the patch index become Fourier features (no learned table to outgrow), with a learned correction. Added once, here, to visible tokens only.", "641 positions | 632 channel sets | noise 0.25 cm")}
     <span class="corpus-reve-arrow">&rarr;</span>
-    {block("enc", "Transformer x22", "reads visible tokens only", "22 pre-norm blocks (RMSNorm, GEGLU, FlashAttention-2) mix all channels and patches at once. The encoder never sees masked patches: at 55% masking it reads 307 of 682 tokens.", "depth 22 | heads 8 | dim 512 | 69 M")}
+    {_reve_block("enc", "Transformer x22", "reads visible tokens only", "22 pre-norm blocks (RMSNorm, GEGLU, FlashAttention-2) mix all channels and patches at once. The encoder never sees masked patches: at 55% masking it reads 307 of 682 tokens.", "depth 22 | heads 8 | dim 512 | 69 M")}
     <span class="corpus-reve-arrow">&rarr;</span>
-    {block("emb", "Embeddings", "the reusable output", "Output tokens are pooled into the embedding downstream models use frozen or fine-tuned. The same weights serve all 632 channel sets, because positions, not channel order, carry the geometry.", "one model | any cap | any length")}
+    {_reve_block("emb", "Embeddings", "the reusable output", "Output tokens are pooled into the embedding downstream models use frozen or fine-tuned. The same weights serve all 632 channel sets, because positions, not channel order, carry the geometry.", "one model | any cap | any length")}
    </div>
    <svg class="corpus-reve-head" viewBox="0 0 120 120" role="img" aria-label="Top view of the most-used electrode positions">
      <circle cx="60" cy="60" r="52" class="corpus-reve-head-o"/><path d="M54,10 L66,10 L60,2 Z" class="corpus-reve-head-o"/>{dots}</svg><span class="corpus-reve-headlab">62 most-used of 641 positions (top view)</span>
   </div>
   <div class="corpus-reve-lane"><span class="corpus-reve-lane-t">Decoder &middot; reconstruction (pretraining only)</span>
    <div class="corpus-reve-row">
-    {block("ph", "Placeholders", "learned, reinserted", "One shared learned vector fills each masked position, with its position encoding, so the decoder knows what to rebuild where.", "1 vector | all masked tokens")}
+    {_reve_block("ph", "Placeholders", "learned, reinserted", "One shared learned vector fills each masked position, with its position encoding, so the decoder knows what to rebuild where.", "1 vector | all masked tokens")}
     <span class="corpus-reve-arrow">&rarr;</span>
-    {block("dec", "Decoder", "rebuilds raw EEG", "A light decoder predicts the raw signal of the masked patches. L1 loss on those patches only: EEG is noisy, and L1 does not chase outliers.", "L1 on masked | global token x0.1")}
+    {_reve_block("dec", "Decoder", "rebuilds raw EEG", "A light decoder predicts the raw signal of the masked patches. L1 loss on those patches only: EEG is noisy, and L1 does not chase outliers.", "L1 on masked | global token x0.1")}
     <span class="corpus-reve-arrow">&rarr;</span>
-    {block("glob", "Global token", "one vector per sample", "A single global token, trained by attention pooling alongside, summarises the sample. This is the embedding released for downstream use.", "attention pooling | frozen or fine-tuned")}
+    {_reve_block("glob", "Global token", "one vector per sample", "A single global token, trained by attention pooling alongside, summarises the sample. This is the embedding released for downstream use.", "attention pooling | frozen or fine-tuned")}
    </div>
    <p class="corpus-reve-loss">Trained on this corpus: 2 seeds &times; 17 epochs, 23.5 h on 16 A40 GPUs; the loss falls
    3-4&times; in epoch 1, then halves again (paper Fig. 5, below).</p></div>

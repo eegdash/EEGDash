@@ -283,6 +283,15 @@ def similarity_fit(
     return s, r, mu_d - s * r @ mu_s
 
 
+def _tsv_lookup(coords, folded, n):
+    for c in dict.fromkeys((n, strip_eeg_prefix(n))):
+        if c in coords:
+            return c
+        if c.casefold() in folded:
+            return folded[c.casefold()]
+    return None
+
+
 def dataset_positions(
     path: Path, names: list[str], kept: list[int], canonical: list[str], bank: Bank
 ) -> tuple[list[int], list[str], np.ndarray, float | None]:
@@ -300,18 +309,10 @@ def dataset_positions(
     for k in coords:
         folded.setdefault(k.casefold(), k)
 
-    def lookup(n: str) -> str | None:
-        for c in dict.fromkeys((n, strip_eeg_prefix(n))):
-            if c in coords:
-                return c
-            if c.casefold() in folded:
-                return folded[c.casefold()]
-        return None
-
     pairs = [
         (coords[k], bank.xyz[bank.exact[c]])
         for i, c in zip(kept, canonical)
-        if (k := lookup(names[i]))
+        if (k := _tsv_lookup(coords, folded, names[i]))
     ]
     if len(pairs) < ALIGN_MIN_SHARED:
         return (*none, None)
@@ -334,7 +335,7 @@ def dataset_positions(
             or bank._lookup(strip_eeg_prefix(n)) is not None
         ):
             continue  # an electrode the bank knows (a duplicate, or a ring label of a cap the bank lacks) is not re-placed
-        k = lookup(n)
+        k = _tsv_lookup(coords, folded, n)
         if k is None or k.casefold() in taken:
             continue
         taken.add(k.casefold())
@@ -616,6 +617,15 @@ class ZarrGroupWriter:
 
 
 # ----------------------------------------------------------------------------- records
+
+
+def _record_sort_key(rec):
+    d = rec.description
+    return tuple(str(d.get(k) or "") for k in ("subject", "session", "run")) + (
+        record_file(rec),
+    )
+
+
 def discover_records(
     cache_dir: Path, dataset: str, subjects: list[str] | None, offline: bool
 ):
@@ -643,17 +653,11 @@ def discover_records(
             f"(wrong subject labels? dataset not downloaded?)"
         ) from None
 
-    def sort_key(rec):
-        d = rec.description
-        return tuple(str(d.get(k) or "") for k in ("subject", "session", "run")) + (
-            record_file(rec),
-        )
-
     if subjects:
         recs = [
             rec for rec in recs if record_file(rec).split("/", 1)[0][4:] in subjects
         ]
-    return sorted(recs, key=sort_key)
+    return sorted(recs, key=_record_sort_key)
 
 
 @dataclass

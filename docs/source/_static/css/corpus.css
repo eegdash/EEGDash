@@ -395,16 +395,18 @@ table.corpus-table tbody tr:last-child td { border-bottom: 2px solid var(--corpu
 }
 html[data-theme="dark"] .corpus { --corpus-navy: #0d2f47; }
 .corpus-hero {
-  padding: 30px 22px 20px; border-radius: 24px; border: 1px solid var(--corpus-line);
+  padding: 38px 40px 28px; border-radius: 24px; border: 1px solid var(--corpus-line);
   background: linear-gradient(135deg, rgba(0, 108, 163, .06) 0%, rgba(247, 148, 29, .07) 100%);
 }
 html[data-theme="dark"] .corpus-hero { background: linear-gradient(135deg, rgba(0, 108, 163, .18) 0%, rgba(247, 148, 29, .12) 100%); }
-.corpus-wave { display: block; width: min(560px, 90%); height: 54px; margin: 14px auto 2px; }
-.corpus-wave path { fill: none; stroke-width: 2; stroke-linecap: round; }
-.corpus-wave .w-blue { stroke: var(--corpus-accent); stroke-dasharray: 620; stroke-dashoffset: 620; animation: corpus-draw 3.2s ease forwards, corpus-drift 7s ease-in-out 3.2s infinite alternate; }
-.corpus-wave .w-orange { stroke: var(--corpus-orange); opacity: .85; stroke-dasharray: 620; stroke-dashoffset: 620; animation: corpus-draw 3.2s .5s ease forwards, corpus-drift 9s ease-in-out 3.7s infinite alternate-reverse; }
+@media (max-width: 640px) { .corpus-hero { padding: 26px 18px 20px; } }
+/* real corpus traces in the hero: full-bleed inside the panel, six channels as in an EEG viewer */
+.corpus .corpus-figure[data-corpus-key="hero-wave"] { border: 0; padding: 0; background: transparent; margin: 2px 0 10px; }
+.corpus .corpus-figure[data-corpus-key="hero-wave"] figcaption { text-align: center; font-size: 0.8rem; }
+.corpus-hero-wave { display: block; width: 100%; height: auto; }
+.corpus-trace { fill: none; stroke: var(--corpus-accent); stroke-width: 1.1; stroke-linejoin: round; stroke-linecap: round; opacity: .82; stroke-dasharray: 100; stroke-dashoffset: 100; animation: corpus-draw 2.8s ease forwards; }
+.corpus-trace-hot { stroke: var(--corpus-orange); opacity: 1; stroke-width: 1.4; }
 @keyframes corpus-draw { to { stroke-dashoffset: 0; } }
-@keyframes corpus-drift { from { transform: translateX(0); } to { transform: translateX(-14px); } }
 .corpus-tk-kick { color: var(--corpus-orange); }
 .corpus-tk-card:nth-child(1) .corpus-tk-big { color: var(--corpus-orange); }
 .corpus-tk-card:nth-child(2) .corpus-tk-big { color: var(--corpus-accent); }
@@ -444,12 +446,80 @@ html[data-theme="dark"] .corpus-punch-b { color: #3aa3d9; }
 .corpus-paper-img { width: 100%; height: auto; border: 1px solid var(--corpus-line); border-radius: 10px; background: #fff; }
 @media (max-width: 700px) { .corpus-concept-row { grid-template-columns: 1rem 5.4rem minmax(0, 1fr); } .corpus-concept-row span:nth-child(n+5) { display: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .corpus-wave .w-blue, .corpus-wave .w-orange { animation: none; stroke-dashoffset: 0; }
+  .corpus-trace { animation: none; stroke-dashoffset: 0; }
   .corpus .corpus-reveal { opacity: 1; transform: none; transition: none; }
   .corpus .corpus-bar-anim { transform: none; transition: none; }
 }
+
+/* ---------- REVE interactive figure (LAION architecture-section pattern) ---------- */
+.corpus .corpus-figure[data-corpus-key="reve-arch"] { border: 0; padding: 0; background: transparent; }
+.corpus-reve { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 24px 40px; align-items: start; }
+.corpus-reve-side h3 { font-size: 1.15rem; margin: 0 0 10px; }
+.corpus-reve-side p { font-size: 0.95rem; line-height: 1.6; color: var(--corpus-mute); }
+.corpus-reve-ctl { margin-top: 16px; }
+.corpus-reve-lab { display: flex; justify-content: space-between; font-size: 0.88rem; font-weight: 600; }
+.corpus-reve-lab output { color: var(--corpus-accent); font-variant-numeric: tabular-nums; }
+.corpus-reve-ctl input[type="range"] { width: 100%; accent-color: var(--corpus-accent); }
+.corpus-reve-ticks { position: relative; height: 20px; font-size: 0.75rem; color: var(--corpus-mute); }
+.corpus-reve-ticks button, .corpus-reve-ticks span { position: absolute; transform: translateX(-50%); background: none; border: 0; font: inherit; color: inherit; cursor: pointer; padding: 0; white-space: nowrap; }
+.corpus-reve-ticks button.on { color: var(--corpus-fg); font-weight: 700; }
+.corpus-reve-ticks-m span:nth-child(1) { left: 4%; transform: none; }
+.corpus-reve-ticks-m span:nth-child(2) { left: 60%; }
+.corpus-reve-ticks-m span:nth-child(3) { left: auto; right: 0; transform: none; }
+.corpus-reve-sizes { display: flex; gap: 14px; margin-top: 8px; }
+.corpus-reve-size { display: flex; flex-direction: column; align-items: center; gap: 5px; background: none; border: 0; cursor: pointer; font: inherit; font-size: 0.8rem; color: var(--corpus-mute); flex: 1; }
+.corpus-reve-size i { display: block; border-radius: 50%; background: var(--corpus-accent); transition: opacity .2s; }
+.corpus-reve-size.dim i { opacity: .25; }
+.corpus-reve-size b { color: var(--corpus-fg); }
+.corpus-reve-play { margin-top: 16px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: var(--corpus-navy); color: #fff; cursor: pointer; font-size: 0.8rem; }
+.corpus-reve-play[aria-pressed="true"] { background: var(--corpus-orange); }
+.corpus-reve-play-lab { font-size: 0.85rem; font-weight: 600; margin-left: 8px; }
+.corpus-reve-read { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin: 16px 0 0; }
+.corpus-reve-read dt { font-size: 0.78rem; color: var(--corpus-mute); }
+.corpus-reve-read dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.corpus-reve-lane { border: 1px solid var(--corpus-line); border-radius: 12px; padding: 12px 14px 14px; margin-bottom: 12px; }
+.corpus-reve-lane-t { font-size: 0.72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--corpus-accent); }
+.corpus-reve-grid { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 3px; margin-top: 10px; }
+.corpus-reve-cell { height: 13px; border-radius: 2px; background: var(--corpus-accent); opacity: .85; transition: opacity .25s, background .25s; }
+.corpus-reve-cell.m { background: #4d4d4d; background-image: repeating-linear-gradient(45deg, transparent 0 3px, rgba(255,255,255,.35) 3px 4px); }
+.corpus-reve-cell.d { background: var(--corpus-orange); opacity: .55; }
+.corpus-reve-gridlab { font-size: 0.72rem; color: var(--corpus-mute); margin-top: 6px; }
+.corpus-reve-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 0.78rem; color: var(--corpus-mute); }
+.corpus-reve-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.corpus-reve-sw-v { background: var(--corpus-accent); }
+.corpus-reve-sw-m { background: #4d4d4d; }
+.corpus-reve-sw-d { background: var(--corpus-orange); }
+.corpus-reve-row { display: flex; align-items: stretch; gap: 8px; margin-top: 10px; }
+.corpus-reve-block { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--corpus-line); border-radius: 9px; background: var(--corpus-card); color: var(--corpus-fg); text-align: left; font: inherit; cursor: pointer; transition: opacity .25s, border-color .2s; }
+.corpus-reve-block:hover, .corpus-reve-block:focus-visible { border-color: var(--corpus-accent); outline: none; }
+.corpus-reve-main.has-active .corpus-reve-block:not(.on) { opacity: .32; }
+.corpus-reve-bt { display: block; font-weight: 700; font-size: 0.88rem; }
+.corpus-reve-bs { display: block; margin-top: 3px; font-size: 0.76rem; color: var(--corpus-mute); line-height: 1.4; }
+.corpus-reve-arrow { align-self: center; color: var(--corpus-mute); flex: none; }
+.corpus-reve-head { display: block; width: 110px; height: 110px; margin-top: 10px; }
+.corpus-reve-head-o { fill: none; stroke: var(--corpus-line); stroke-width: 1.5; }
+.corpus-reve-dot { fill: var(--corpus-accent); opacity: .75; }
+.corpus-reve-detail { border-left: 3px solid var(--corpus-orange); padding: 4px 0 4px 14px; margin-top: 6px; font-size: 0.88rem; line-height: 1.55; color: var(--corpus-mute); animation: corpus-detail-in .2s ease; }
+.corpus-reve-detail b { display: block; color: var(--corpus-fg); font-size: 0.98rem; }
+.corpus-reve-kv { display: block; margin-top: 5px; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+@keyframes corpus-detail-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.corpus-reve-loss { font-size: 0.85rem; color: var(--corpus-mute); line-height: 1.55; margin: 10px 0 0; }
+@media (max-width: 900px) {
+  .corpus-reve { grid-template-columns: minmax(0, 1fr); }
+  .corpus-reve-row { flex-direction: column; }
+  .corpus-reve-arrow { transform: rotate(90deg); }
+  .corpus-reve-detail { position: sticky; bottom: 10px; background: var(--corpus-card); border: 1px solid var(--corpus-line); border-left: 3px solid var(--corpus-orange); border-radius: 10px; padding: 10px 14px; box-shadow: 0 10px 28px rgba(0,0,0,.14); z-index: 5; }
+}
+@media (prefers-reduced-motion: reduce) { .corpus-reve-cell, .corpus-reve-block, .corpus-reve-detail { transition: none; animation: none; } }
 
 /* The paradigm summary is not the filterable dataset table. */
 .corpus .corpus-paradigm-table td:nth-child(2) { min-width: 0; white-space: nowrap; }
 .corpus .corpus-paradigm-table th[scope="row"] { position: static; cursor: default; white-space: normal; }
 .corpus .corpus-paradigm-table tfoot { font-weight: 600; }
+
+/* Sankey dot layer (LAION pipeline-flow pattern: canvas behind the diagram, dots travel the bands) */
+.corpus-sf-cols { position: relative; }
+.corpus-sf-canvas { position: absolute; inset: 42px 0 0 0; width: 100%; height: calc(100% - 42px); pointer-events: none; }
+.corpus-sf-col { position: relative; z-index: 1; }
+.corpus-sf-track { height: 26px; border-radius: 4px; }
+.corpus-sf-fill { height: 26px; border-radius: 4px; background: linear-gradient(90deg, rgba(0,108,163,.55), rgba(247,148,29,.75)); }

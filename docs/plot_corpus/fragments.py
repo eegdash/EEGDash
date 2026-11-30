@@ -53,6 +53,7 @@ INPUTS = [
     DEMOGRAPHICS,
     TABLE,
     "electrodes.json",
+    "example_traces.json",
     "MANIFEST.json",
 ]
 
@@ -87,6 +88,7 @@ def build_fragments(
     recordings=None,
     demographics=None,
     unplaced=None,
+    traces=None,
 ) -> dict[str, tuple[str, str]]:
     """Key -> (fragment HTML, caption). Pure: no file is read or written. The counts, the licence chart and the
     full table are over every row (the paper's datasets and the release card's entries); the v0 page over v0's rows.
@@ -100,10 +102,13 @@ def build_fragments(
     out = _Fragments()
     add = out.add
     # the universe: landing page and introduction
+    if traces:
+        add("hero-wave", charts.hero_wave(traces))
     add("takeaways", charts.takeaways(rows, buckets, electrodes))
     add("pipeline", charts.pipeline(rows, buckets))
     add("dataset-flow", charts.dataset_flow(rows, buckets))
     add("store-arch", charts.store_arch())
+    add("reve-arch", charts.reve_arch(electrodes))
     add("concept", charts.concept())
     add("kpis", charts.kpis_universe(rows))
     add("intro-kpis", charts.kpis_intro(rows))
@@ -193,8 +198,14 @@ def build(data: Path, out: Path) -> dict:
     unplaced = read_unplaced(data / "electrodes.json")
     recordings = read_optional(data / REC_V0, RECORDING_COLUMNS)
     demographics = read_optional(data / DEMOGRAPHICS, DEMOGRAPHIC_COLUMNS)
+    traces_path = data / "example_traces.json"
+    traces = (
+        json.loads(traces_path.read_text(encoding="utf-8"))
+        if traces_path.is_file()
+        else None
+    )
     frags = build_fragments(
-        rows, buckets, electrodes, synced, recordings, demographics, unplaced
+        rows, buckets, electrodes, synced, recordings, demographics, unplaced, traces
     )
     out.mkdir(parents=True, exist_ok=True)
     for stale in out.glob(

@@ -310,6 +310,22 @@ def test_takeaways_and_pipeline_come_from_rows(rows, buckets, electrodes):
     concept = frags["concept"][0]
     assert concept.count("corpus-concept-row") == 4 and "corpus-pours" in concept
     assert "the same seven public OpenEEGBench tasks" in concept
+    reve = frags["reve-arch"][0]
+    assert (
+        'id="corpus-reve-grid"' in reve and "Transformer x22" in reve and "55%" in reve
+    )
+    assert "corpus-reve-dot" in reve and "23.5 h on 16 A40" in reve
+    wave = build_fragments(
+        rows,
+        buckets,
+        electrodes,
+        "x",
+        traces={"converted": {"A": [[0, 0], [500, 10], [1000, -5]]}},
+    )["hero-wave"][0]
+    assert (
+        "corpus-hero-wave" in wave and "corpus-trace-hot" not in wave
+    )  # one channel only: no highlight lane
+    assert "Real traces, not a drawing" in wave
     assert "pretraining_reve.html" in tk and frags["takeaways"][1].startswith(
         "EEGDash Corpus v0: 2 datasets"
     )

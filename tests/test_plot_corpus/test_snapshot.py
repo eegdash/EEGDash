@@ -332,8 +332,9 @@ def test_pretraining_page():
 
 def test_every_rst_key_and_substitution_exists():
     rows, buckets, electrodes, unplaced, recordings = committed()
+    traces = json.loads((DATA / "example_traces.json").read_text())
     frags = build_fragments(
-        rows, buckets, electrodes, "x", recordings, unplaced=unplaced
+        rows, buckets, electrodes, "x", recordings, unplaced=unplaced, traces=traces
     )
     used = {
         k

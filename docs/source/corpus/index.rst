@@ -26,12 +26,11 @@ EEGDash Corpus
    (|blocked| blocked by their licences, |gated| gated by access agreements)
    and |excluded| are excluded, each with its reason stated.
 
+   .. corpus-figure:: hero-wave
+
 .. raw:: html
 
-   <div class="corpus"><svg class="corpus-wave" viewBox="0 0 560 54" aria-hidden="true" focusable="false">
-     <path class="w-blue" d="M2,27 L18,27 L24,14 L32,40 L38,27 L70,27 L76,10 L84,44 L90,27 L130,27 L136,18 L144,36 L150,27 L200,27 L206,6 L216,48 L222,27 L280,27 L286,16 L294,38 L300,27 L360,27 L366,12 L374,42 L380,27 L440,27 L446,20 L452,34 L458,27 L510,27 L516,15 L524,39 L530,27 L558,27"/>
-     <path class="w-orange" d="M2,30 L40,30 L46,20 L54,40 L60,30 L110,30 L116,14 L126,46 L132,30 L190,30 L196,22 L202,38 L208,30 L270,30 L276,10 L286,50 L292,30 L350,30 L356,18 L364,42 L370,30 L430,30 L436,22 L442,38 L448,30 L500,30 L506,16 L514,44 L520,30 L558,30"/>
-   </svg><nav class="corpus-pills" aria-label="Corpus links">
+   <div class="corpus"><nav class="corpus-pills" aria-label="Corpus links">
      <a class="corpus-pill-main" href="v0.html#corpus-download">Download the store</a>
      <a href="https://arxiv.org/abs/2611.06356">Paper</a>
      <a href="https://github.com/eegdash/eegdash-corpus">Code</a>
@@ -43,6 +42,7 @@ EEGDash Corpus
      <a href="#key-takeaways">Takeaways</a>
      <a href="#start-in-minutes">Start</a>
      <a href="#how-it-was-built">Build</a>
+     <a href="#the-model-reve">Model</a>
      <a href="#the-three-pages">Pages</a>
      <a href="#in-numbers">Numbers</a>
      <a href="#cite">Cite</a>
@@ -109,6 +109,15 @@ Hover or tap a block for what it guarantees. Drag the window: the sample
 length follows the recipe's arithmetic, 200 points per second.
 
 .. corpus-figure:: store-arch
+
+The model: REVE
+===============
+
+A dual-tower picture does not fit EEG: REVE has one tower and a reconstruction.
+Hover or tap a block for what it guarantees; drag the channels and the masking,
+switch the encoder size, play the masking.
+
+.. corpus-figure:: reve-arch
 
 Use it
 ======

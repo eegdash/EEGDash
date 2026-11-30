@@ -330,13 +330,19 @@ def dataset_flow(rows, buckets) -> tuple[str, str]:
             "",
         ),
     ]
+    band_bg = [
+        "linear-gradient(90deg,#006ca3,#2f8fc4)",
+        "linear-gradient(90deg,#2f8fc4,#57a8cf)",
+        "linear-gradient(90deg,#d67a0e,#f7941d)",
+        "linear-gradient(90deg,#f7941d,#ffb35c)",
+    ]
     cols = "".join(
         f'<div class="corpus-sf-col"><span class="corpus-sf-t">{e(t)}</span>'
         f'<span class="corpus-sf-big">{e(b)}</span><span class="corpus-sf-s">{e(s)}</span>'
-        f'<span class="corpus-sf-track"><span class="corpus-sf-fill corpus-bar-anim" style="width:{w:.0f}%"></span></span>'
+        f'<span class="corpus-sf-track"><span class="corpus-sf-fill corpus-bar-anim" style="width:{w:.0f}%;background:{band_bg[min(i, 3)]}"></span></span>'
         + (f'<span class="corpus-sf-drop">{e(d)}</span>' if d else "")
         + "</div>"
-        for t, b, s, w, d in stages
+        for i, (t, b, s, w, d) in enumerate(stages)
     )
     mix = "".join(
         f'<li><i class="corpus-bg-{SLUGS[st]}"></i>{e(SHORT[st])}<b>{k[st]}</b></li>'
@@ -344,7 +350,7 @@ def dataset_flow(rows, buckets) -> tuple[str, str]:
     )
     body = (
         f'<div class="corpus-sf"><ul class="corpus-sf-srcs">{src}</ul>'
-        f'<div class="corpus-sf-cols">{cols}</div>'
+        f'<div class="corpus-sf-cols"><canvas class="corpus-sf-canvas" aria-hidden="true"></canvas>{cols}</div>'
         f'<ul class="corpus-sf-mix"><li class="corpus-sf-mix-h">Of the tracked datasets</li>{mix}</ul></div>'
     )
     cap = (f"{k['datasets']} datasets tracked from {len(archives)} archives; {k['v0_datasets']} converted into "
@@ -427,6 +433,131 @@ def store_arch() -> tuple[str, str]:
     return body, (
         "From one recording to REVE: EEGDash fetches, verifies and converts; the store carries "
         "samples, per-session statistics and positions; normalisation happens at load."
+    )
+
+
+def hero_wave(traces: dict) -> tuple[str, str]:
+    """The hero traces: real EEG from one corpus recording, not a drawn waveform.
+
+    ``traces`` is ``docs/plot_corpus/data/example_traces.json`` (the paper Fig. 2 example: Perceive/imagine,
+    participant 1, 70-80 s). Six converted channels are stacked as in an EEG viewer, x is the 10 s window,
+    one channel is picked out in the corpus orange; each lane is scaled to its own range, as viewers do.
+    """
+    conv = traces.get("converted") or {}
+    chans = [c for c in "ABCDEF" if conv.get(c)]
+    w, lane, amp = 1200, 27, 11.0
+    lines = []
+    for i, ch in enumerate(chans):
+        pts = conv[ch]
+        ymax = max([abs(y) for _, y in pts] + [1])
+        cy = lane * i + lane / 2 + 4
+        d = " ".join(
+            f"{'M' if j == 0 else 'L'}{x / 1000 * w:.0f},{cy - y / ymax * amp:.1f}"
+            for j, (x, y) in enumerate(pts)
+        )
+        cls = "corpus-trace corpus-trace-hot" if i == 2 else "corpus-trace"
+        lines.append(
+            f'<path class="{cls}" pathLength="100" style="animation-delay:{i * 0.18:.2f}s" d="{d}"/>'
+        )
+    body = (
+        f'<svg class="corpus-hero-wave" viewBox="0 0 {w} {lane * len(chans) + 8}" role="img" '
+        f'aria-label="Real EEG traces of one corpus recording, six channels over 10 seconds">{"".join(lines)}</svg>'
+    )
+    return body, (
+        "Real traces, not a drawing: six channels of one corpus recording (Perceive/imagine, "
+        "participant 1, seconds 70-80), converted at 200 Hz, as in the paper's Fig. 2."
+    )
+
+
+def reve_arch(electrodes) -> tuple[str, str]:
+    """The REVE figure (LAION architecture-section level): patches, block masking, encoder, decoder.
+
+    Static skeleton; corpus.js owns the state (channels, mask ratio, model size, play) and builds the patch
+    grid. Facts: REVE paper appendix tables (patch 1 s, stride 0.9 s, mask 55% in blocks Rs 3 cm / Rt 3 s,
+    dropout 10%; Base 22 layers, 8 heads, dim 512, 69 M). Head dots are the corpus's most-used real positions.
+    """
+    shown_e = sorted(
+        (e for e in electrodes if view(e)[0] > 0), key=lambda e: -view(e)[0]
+    )[:62]
+    dots = "".join(
+        f'<circle class="corpus-reve-dot" cx="{60 + el["xyz"][0] * 520:.1f}" cy="{60 - el["xyz"][1] * 520:.1f}" r="2.6">'
+        f"<title>{e(el['names'][0])}</title></circle>"
+        for el in shown_e
+    )
+
+    def block(bid, title, sub, detail, kv):
+        return (
+            f'<button type="button" class="corpus-reve-block" data-block="{bid}" data-detail="{e(detail)}" '
+            f'data-kv="{e(kv)}"><span class="corpus-reve-bt">{e(title)}</span>'
+            f'<span class="corpus-reve-bs">{e(sub)}</span></button>'
+        )
+
+    body = f"""
+<div class="corpus-reve" id="corpus-reve-root">
+ <div class="corpus-reve-side">
+  <h3>One sample, masked and rebuilt</h3>
+  <p>REVE is a masked autoencoder: patches of the sample are hidden in blocks, the encoder reads only what
+  remains, and a decoder rebuilds the raw EEG. The embedding it learns is what downstream models use.</p>
+  <div class="corpus-reve-ctl">
+   <span class="corpus-reve-lab">Channels in the bucket <output id="corpus-reve-c-out">62</output></span>
+   <input type="range" id="corpus-reve-c" min="0" max="5" step="1" value="3" aria-label="Channels in the bucket">
+   <div class="corpus-reve-ticks" id="corpus-reve-c-ticks"></div>
+  </div>
+  <div class="corpus-reve-ctl">
+   <span class="corpus-reve-lab">Masking ratio <output id="corpus-reve-m-out">55% (REVE)</output></span>
+   <input type="range" id="corpus-reve-m" min="25" max="75" step="5" value="55" aria-label="Masking ratio in percent">
+   <div class="corpus-reve-ticks corpus-reve-ticks-m"><span>25%</span><span>55% &#9733;</span><span>75%</span></div>
+  </div>
+  <div class="corpus-reve-ctl">
+   <span class="corpus-reve-lab">Encoder size</span>
+   <div class="corpus-reve-sizes" id="corpus-reve-sizes"></div>
+  </div>
+  <button type="button" class="corpus-reve-play" id="corpus-reve-play" aria-pressed="false" aria-label="Play masking">&#9654;</button><span class="corpus-reve-play-lab">Play masking</span>
+  <dl class="corpus-reve-read">
+   <div><dt>tokens / sample</dt><dd id="corpus-reve-tok">682</dd></div>
+   <div><dt>visible to encoder</dt><dd id="corpus-reve-vis">307</dd></div>
+   <div><dt>masked / dropped</dt><dd id="corpus-reve-mask">375</dd></div>
+   <div><dt>encoder</dt><dd id="corpus-reve-enc">22 layers &middot; dim 512 &middot; 69 M</dd></div>
+  </dl>
+ </div>
+ <div class="corpus-reve-main">
+  <div class="corpus-reve-lane"><span class="corpus-reve-lane-t">Patches &middot; 11 per channel (1 s, every 0.9 s)</span>
+   <div class="corpus-reve-gridwrap"><div class="corpus-reve-grid" id="corpus-reve-grid" role="img"
+     aria-label="Patch grid: channels by 11 patches, block-masked cells hatched, dropped channels orange"></div>
+   <div class="corpus-reve-legend"><span><i class="corpus-reve-sw corpus-reve-sw-v"></i>visible</span>
+   <span><i class="corpus-reve-sw corpus-reve-sw-m"></i>block-masked</span>
+   <span><i class="corpus-reve-sw corpus-reve-sw-d"></i>channel dropped</span></div></div></div>
+  <div class="corpus-reve-lane"><span class="corpus-reve-lane-t">Encoder &middot; REVE-Base</span>
+   <div class="corpus-reve-row">
+    {block("patch", "Patch embedding", "200 points -> one token", "Each channel is cut into 1 s patches (200 points), a new one every 0.9 s, so neighbours share 0.1 s. Every patch is linearly embedded to one 512-d token; incomplete tail patches are dropped.", "w 1 s | stride 0.9 s | 11 patches/channel")}
+    <span class="corpus-reve-arrow">&rarr;</span>
+    {block("pos", "4D positions", "where + when, no table", "Electrode (x, y, z) from the bucket's positions array plus the patch index become Fourier features (no learned table to outgrow), with a learned correction. Added once, here, to visible tokens only.", "641 positions | 632 channel sets | noise 0.25 cm")}
+    <span class="corpus-reve-arrow">&rarr;</span>
+    {block("enc", "Transformer x22", "reads visible tokens only", "22 pre-norm blocks (RMSNorm, GEGLU, FlashAttention-2) mix all channels and patches at once. The encoder never sees masked patches: at 55% masking it reads 307 of 682 tokens.", "depth 22 | heads 8 | dim 512 | 69 M")}
+    <span class="corpus-reve-arrow">&rarr;</span>
+    {block("emb", "Embeddings", "the reusable output", "Output tokens are pooled into the embedding downstream models use frozen or fine-tuned. The same weights serve all 632 channel sets, because positions, not channel order, carry the geometry.", "one model | any cap | any length")}
+   </div>
+   <svg class="corpus-reve-head" viewBox="0 0 120 120" role="img" aria-label="Top view of the most-used electrode positions">
+     <circle cx="60" cy="60" r="52" class="corpus-reve-head-o"/><path d="M54,10 L66,10 L60,2 Z" class="corpus-reve-head-o"/>{dots}</svg>
+  </div>
+  <div class="corpus-reve-lane"><span class="corpus-reve-lane-t">Decoder &middot; reconstruction (pretraining only)</span>
+   <div class="corpus-reve-row">
+    {block("ph", "Placeholders", "learned, reinserted", "One shared learned vector fills each masked position, with its position encoding, so the decoder knows what to rebuild where.", "1 vector | all masked tokens")}
+    <span class="corpus-reve-arrow">&rarr;</span>
+    {block("dec", "Decoder", "rebuilds raw EEG", "A light decoder predicts the raw signal of the masked patches. L1 loss on those patches only: EEG is noisy, and L1 does not chase outliers.", "L1 on masked | global token x0.1")}
+    <span class="corpus-reve-arrow">&rarr;</span>
+    {block("glob", "Global token", "one vector per sample", "A single global token, trained by attention pooling alongside, summarises the sample. This is the embedding released for downstream use.", "attention pooling | frozen or fine-tuned")}
+   </div>
+   <p class="corpus-reve-loss">Trained on this corpus: 2 seeds &times; 17 epochs, 23.5 h on 16 A40 GPUs; the loss falls
+   3-4&times; in epoch 1, then halves again (paper Fig. 5, below).</p></div>
+  <div class="corpus-reve-detail" id="corpus-reve-detail" aria-live="polite">
+   <b id="corpus-reve-detail-t">One encoder, any cap</b><span id="corpus-reve-detail-b">Hover or tap a block: positions, not a fixed
+   channel list, let one model read all 632 channel sets of the corpus.</span><span class="corpus-reve-kv" id="corpus-reve-detail-kv"></span></div>
+ </div>
+</div>"""
+    return body, (
+        "REVE on one corpus sample: 11 patches per channel, 55% hidden in spatio-temporal blocks, the encoder "
+        "reads the visible tokens with their 4D positions, and the decoder rebuilds the raw EEG (L1)."
     )
 
 

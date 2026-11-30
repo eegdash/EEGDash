@@ -154,6 +154,117 @@
     revealEls.forEach(function (el) { el.classList.add("in"); });
     all(".corpus-figure").forEach(function (f) { f.classList.add("in"); });
   }
+  // --- Sankey dots: canvas behind the dataset flow, dots travel the bands (LAION pipeline-flow pattern) ---
+  (function () {
+    var cv = document.querySelector(".corpus-sf-canvas");
+    if (!cv) return;
+    var ctx = cv.getContext("2d"), dots = [], raf = null, W = 0, H = 0;
+    function size() {
+      var r = cv.parentElement.getBoundingClientRect();
+      W = cv.width = Math.max(50, r.width); H = cv.height = Math.max(30, r.height - 42);
+    }
+    size(); addEventListener("resize", size);
+    for (var i = 0; i < 42; i++) dots.push({ x: Math.random(), y: 0.15 + Math.random() * 0.7, s: 0.0006 + Math.random() * 0.0016, r: 1 + Math.random() * 1.8, o: Math.random() < 0.25 });
+    function draw() {
+      ctx.clearRect(0, 0, W, H);
+      dots.forEach(function (d) {
+        ctx.beginPath(); ctx.arc(d.x * W, d.y * H, d.r, 0, 7);
+        ctx.fillStyle = d.o ? "rgba(247,148,29,.75)" : "rgba(0,108,163,.55)"; ctx.fill();
+      });
+    }
+    function tick() {
+      dots.forEach(function (d) { d.x += d.s; if (d.x > 1) { d.x = 0; d.y = 0.15 + Math.random() * 0.7; } });
+      draw(); raf = requestAnimationFrame(tick);
+    }
+    if (reduce) { draw(); return; }
+    var io2 = new IntersectionObserver(function (en) {
+      if (en[0].isIntersecting && !raf) tick();
+      else if (!en[0].isIntersecting && raf) { cancelAnimationFrame(raf); raf = null; }
+    });
+    io2.observe(cv);
+    document.addEventListener("visibilitychange", function () { if (document.hidden && raf) { cancelAnimationFrame(raf); raf = null; } });
+  })();
+  // --- REVE figure: one state (channels, mask, size, play) drives grid, readouts and detail panel ----------
+  (function () {
+    var root = document.getElementById("corpus-reve-root");
+    if (!root) return;
+    var STOPS = [6, 19, 32, 62, 129, 256];
+    var SIZES = [
+      { n: "Small", d: 12, layers: 4, dim: 512, params: "12 M" },
+      { n: "Base", d: 22, layers: 22, dim: 512, params: "69 M" },
+      { n: "Large", d: 34, layers: 22, dim: 1250, params: "408 M" },
+    ];
+    var state = { c: 62, mask: 55, size: 1, seed: 7, playing: false, timer: null };
+    var grid = document.getElementById("corpus-reve-grid"), cIn = document.getElementById("corpus-reve-c"),
+        mIn = document.getElementById("corpus-reve-m"), ticks = document.getElementById("corpus-reve-c-ticks"),
+        sizesEl = document.getElementById("corpus-reve-sizes"), play = document.getElementById("corpus-reve-play");
+    function rng(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; var t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+    STOPS.forEach(function (c, i) {
+      var b = document.createElement("button"); b.type = "button"; b.textContent = c;
+      b.style.left = (2 + i * 19.2) + "%"; b.setAttribute("aria-label", c + " channels");
+      b.addEventListener("click", function () { cIn.value = i; state.c = c; render(); });
+      ticks.appendChild(b);
+    });
+    SIZES.forEach(function (s, i) {
+      var b = document.createElement("button"); b.type = "button"; b.className = "corpus-reve-size";
+      b.innerHTML = '<span style="height:36px;display:flex;align-items:center"><i style="width:' + s.d + 'px;height:' + s.d + 'px"></i></span><b>' + s.n + "</b><span>" + s.params + "</span>";
+      b.addEventListener("click", function () { state.size = i; render(); });
+      sizesEl.appendChild(b);
+    });
+    function render() {
+      var C = state.c, rows = Math.min(C, 10), p = 11, rand = rng(state.seed * 997 + C);
+      var cells = [], dropped = {};
+      var nDrop = Math.max(1, Math.round(rows * 0.1));
+      while (Object.keys(dropped).length < nDrop) dropped[Math.floor(rand() * rows)] = 1;
+      var masked = {};
+      var target = Math.round(rows * p * state.mask / 100), have = 0;
+      for (var k = 0; k < 60 && have < target; k++) {
+        var r0 = Math.floor(rand() * rows), c0 = Math.floor(rand() * 8), h = 2 + Math.floor(rand() * 2), w = 2 + Math.floor(rand() * 3);
+        for (var r = r0; r < Math.min(rows, r0 + h); r++) for (var c = c0; c < Math.min(p, c0 + w); c++) {
+          var key = r + ":" + c; if (have < target && !masked[key] && !dropped[r]) { masked[key] = 1; have++; }
+        }
+      }
+      for (var r = 0; r < rows; r++) for (var c = 0; c < p; c++)
+        cells.push('<span class="corpus-reve-cell' + (dropped[r] ? " d" : masked[r + ":" + c] ? " m" : "") + '"></span>');
+      grid.innerHTML = cells.join("");
+      var labEl = root.querySelector(".corpus-reve-gridlab");
+      if (!labEl) { labEl = document.createElement("div"); labEl.className = "corpus-reve-gridlab"; grid.after(labEl); }
+      labEl.textContent = C > rows ? "Showing " + rows + " of " + C + " channels x 11 patches" : C + " channels x 11 patches";
+      var N = C * p, nm = Math.round(N * state.mask / 100);
+      document.getElementById("corpus-reve-c-out").textContent = C;
+      document.getElementById("corpus-reve-m-out").textContent = state.mask + "%" + (state.mask === 55 ? " (REVE)" : "");
+      document.getElementById("corpus-reve-tok").textContent = N.toLocaleString("en-US");
+      document.getElementById("corpus-reve-vis").textContent = (N - nm).toLocaleString("en-US");
+      document.getElementById("corpus-reve-mask").textContent = nm.toLocaleString("en-US");
+      var s = SIZES[state.size];
+      document.getElementById("corpus-reve-enc").textContent = s.layers + " layers \u00B7 dim " + s.dim + " \u00B7 " + s.params;
+      all(".corpus-reve-ticks button", ticks.parentNode).forEach(function (b, i) { b.classList.toggle("on", STOPS[i] === C); });
+      all(".corpus-reve-size", sizesEl).forEach(function (b, i) { b.classList.toggle("dim", i !== state.size); });
+    }
+    cIn.addEventListener("input", function () { state.c = STOPS[+cIn.value]; render(); });
+    mIn.addEventListener("input", function () { state.mask = +mIn.value; render(); });
+    function stopPlay() { state.playing = false; play.setAttribute("aria-pressed", "false"); play.innerHTML = "&#9654;"; if (state.timer) clearInterval(state.timer); state.timer = null; }
+    play.addEventListener("click", function () {
+      if (reduce) { state.seed++; render(); return; }
+      if (state.playing) { stopPlay(); return; }
+      state.playing = true; play.setAttribute("aria-pressed", "true"); play.innerHTML = "&#10073;&#10073;";
+      state.timer = setInterval(function () { state.seed++; render(); }, 2800);
+    });
+    document.addEventListener("visibilitychange", function () { if (document.hidden) stopPlay(); });
+    var main = root.querySelector(".corpus-reve-main"), dT = document.getElementById("corpus-reve-detail-t"),
+        dB = document.getElementById("corpus-reve-detail-b"), dK = document.getElementById("corpus-reve-detail-kv");
+    all(".corpus-reve-block", root).forEach(function (b) {
+      function on() {
+        all(".corpus-reve-block", root).forEach(function (x) { x.classList.remove("on"); });
+        b.classList.add("on"); main.classList.add("has-active");
+        dT.textContent = b.querySelector(".corpus-reve-bt").textContent;
+        dB.textContent = b.getAttribute("data-detail"); dK.textContent = b.getAttribute("data-kv");
+      }
+      b.addEventListener("mouseenter", on); b.addEventListener("focus", on); b.addEventListener("click", on);
+    });
+    main.addEventListener("mouseleave", function () { main.classList.remove("has-active"); all(".corpus-reve-block", root).forEach(function (x) { x.classList.remove("on"); }); });
+    render();
+  })();
   var nav = document.querySelector(".corpus-subnav");
   if (nav && "IntersectionObserver" in window) {
     var links = all("a[href^='#']", nav), byId = {};

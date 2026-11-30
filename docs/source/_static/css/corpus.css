@@ -656,3 +656,6 @@ table.corpus-results { width: 100%; border-collapse: collapse; font-size: 0.88re
 .corpus-display { text-align: center; font-family: var(--pst-font-family-heading, "Space Grotesk", sans-serif); font-weight: 700; font-size: clamp(1.7rem, 3.6vw, 2.6rem); line-height: 1.18; letter-spacing: -.02em; max-width: 52rem; margin: 0 auto 14px; }
 .corpus-affils { text-align: center; font-size: 0.82rem; color: var(--corpus-mute); max-width: 44rem; margin: 4px auto 0; line-height: 1.55; }
 .corpus-paper-wide { max-width: 1180px; width: 100%; }
+.corpus-tk-card:nth-child(3) .corpus-tk-score:nth-child(1) .corpus-tk-score-t span { background: var(--corpus-accent); }
+.corpus-tk-card:nth-child(3) .corpus-tk-score:nth-child(2) .corpus-tk-score-t span { background: #6b9db8; }
+.corpus-tk-card:nth-child(3) .corpus-tk-score:nth-child(4) .corpus-tk-score-t span { background: #9aa0a8; }

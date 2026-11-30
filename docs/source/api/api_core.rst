@@ -173,6 +173,8 @@ The API is organized into focused modules that handle specific aspects of EEG da
 * :mod:`~eegdash.http_api_client` - HTTP REST API client for database operations
 * :mod:`~eegdash.downloader` - S3 and HTTPS download utilities
 * :mod:`~eegdash.corpus` - ``EEGDashCorpus``: plan, download, verify and report a list of datasets
+* :mod:`~eegdash.corpus_shards` - Plan conversion shards from recording headers
+* :mod:`~eegdash.corpus_convert` - Convert one subject shard to a REVE Zarr part
 * :mod:`~eegdash.corpus_merge` - Publish finished Zarr parts as a new release
 * :mod:`~eegdash.to_bids` - Bring a dataset that is not in BIDS to a BIDS tree the corpus reads, one adapter per dataset
 * :mod:`~eegdash.to_bids.tueg` - The TUH EEG Corpus (TUEG) 2.0.1, obtained from NEDC, as BIDS: the adapter ``tueg``
@@ -208,6 +210,8 @@ API Reference
    http_api_client
    downloader
    corpus
+   corpus_shards
+   corpus_convert
    corpus_merge
    to_bids
    bids_metadata

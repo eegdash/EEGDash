@@ -296,6 +296,50 @@ def test_a_removed_view_is_not_left_behind(data_dir, built):
     assert not (out / "old-view.html").exists() and not (out / "atlas-old.csv").exists()
 
 
+def test_takeaways_and_pipeline_come_from_rows(rows, buckets, electrodes):
+    """The landing takeaways and build flow derive every count from the rows and buckets, never literals."""
+    frags = build_fragments(rows, buckets, electrodes, "x")
+    tk, pipe = frags["takeaways"][0], frags["pipeline"][0]
+    assert '<span class="corpus-tk-big">2<' in tk  # 2 converted in the fixture universe
+    assert "Of the 6 datasets" in tk and "0.331" in tk and "corpus-tk-legend" in tk
+    assert "corpus-bg-converted" in tk and "corpus-bg-blocked" in tk
+    assert pipe.count("corpus-flow-step") == 5 and "6 datasets" in pipe
+    flow, arch = frags["dataset-flow"][0], frags["store-arch"][0]
+    assert (
+        "corpus-sf-svg" in flow
+        and "blocked (ND licence)" in flow
+        and 'id="corpus-win"' in arch
+    )
+    assert flow.count("corpus-sf-band") >= 3 and "One Zarr store" in flow
+    assert arch.count("corpus-arch-block") == 8 and "2,000 points" in arch
+    concept = frags["concept"][0]
+    assert (
+        concept.count("corpus-concept-row") == 5
+        and "corpus-concept-head" in concept
+        and "corpus-pours" in concept
+    )
+    assert "the same seven public OpenEEGBench tasks" in concept
+    reve = frags["reve-arch"][0]
+    assert (
+        'id="corpus-reve-grid"' in reve and "Transformer x22" in reve and "55%" in reve
+    )
+    assert "corpus-reve-dot" in reve and "23.5 h on 16 A40" in reve
+    wave = build_fragments(
+        rows,
+        buckets,
+        electrodes,
+        "x",
+        traces={"converted": {"A": [[0, 0], [500, 10], [1000, -5]]}},
+    )["hero-wave"][0]
+    assert (
+        "corpus-hero-wave" in wave and "corpus-trace-hot" not in wave
+    )  # one channel only: no highlight lane
+    assert "Real traces, not a drawing" in wave
+    assert "pretraining_reve.html" in tk and frags["takeaways"][1].startswith(
+        "EEGDash Corpus v0: 2 datasets"
+    )
+
+
 def test_kpis_and_summary(rows, buckets, electrodes):
     """The universe's KPI boxes and the one-sentence summary, the full table's caption and the status legend."""
     frags = build_fragments(rows, buckets, electrodes, "x")
@@ -321,3 +365,17 @@ def test_kpis_and_summary(rows, buckets, electrodes):
     ).group(1)
     assert re.findall(r"</i>([^<]+)</span>", legend) == [
         "converted (v0)", "blocked (ND licence)", "gated (distribution forbidden)", "excluded"]  # fmt: skip
+
+
+def test_countup_settles_once_and_headlines_keep_ink():
+    """Regression (owner screenshot): numerals read 18 / 3,233h / 0.076 mid-animation and restart, because the
+    figure and its cards both triggered countUp; card headlines took the theme's visited-link violet.
+    """
+    from .conftest import DOCS
+
+    js = (DOCS / "source/_static/js/corpus.js").read_text()
+    css = (DOCS / "source/_static/css/corpus.css").read_text()
+    assert "el.dataset.counted" in js  # one settle per numeral, ever
+    assert (
+        ".corpus-tk-card:visited" in css
+    )  # visited cards keep EEGDash ink, not theme violet

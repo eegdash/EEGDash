@@ -404,7 +404,10 @@ html[data-theme="dark"] .corpus-hero { background: linear-gradient(135deg, rgba(
 .corpus .corpus-figure[data-corpus-key="hero-wave"] { border: 0; padding: 0; background: transparent; margin: 2px 0 10px; }
 .corpus .corpus-figure[data-corpus-key="hero-wave"] figcaption { text-align: center; font-size: 0.8rem; }
 .corpus-hero-wave { display: block; width: 100%; height: auto; }
-.corpus-trace { fill: none; stroke: var(--corpus-accent); stroke-width: 1.1; stroke-linejoin: round; stroke-linecap: round; opacity: .82; stroke-dasharray: 100; stroke-dashoffset: 100; animation: corpus-draw 2.8s ease forwards; }
+.corpus-trace { fill: none; stroke: var(--corpus-accent); stroke-width: 1.1; stroke-linejoin: round; stroke-linecap: round; opacity: .82; }
+/* a real EEG monitor: the 10 s window scrolls left and loops (the trace data repeats seamlessly) */
+.corpus-wave-scroll { animation: corpus-scroll 16s linear infinite; }
+@keyframes corpus-scroll { to { transform: translateX(-1200px); } }
 .corpus-trace-hot { stroke: var(--corpus-orange); opacity: 1; stroke-width: 1.4; }
 @keyframes corpus-draw { to { stroke-dashoffset: 0; } }
 .corpus-tk-kick { color: var(--corpus-orange); }
@@ -446,7 +449,7 @@ html[data-theme="dark"] .corpus-punch-b { color: #3aa3d9; }
 .corpus-paper-img { width: 100%; height: auto; border: 1px solid var(--corpus-line); border-radius: 10px; background: #fff; }
 @media (max-width: 700px) { .corpus-concept-row { grid-template-columns: 1rem 5.4rem minmax(0, 1fr); } .corpus-concept-row span:nth-child(n+5) { display: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .corpus-trace { animation: none; stroke-dashoffset: 0; }
+  .corpus-trace, .corpus-wave-scroll { animation: none; }
   .corpus .corpus-reveal { opacity: 1; transform: none; transition: none; }
   .corpus .corpus-bar-anim { transform: none; transition: none; }
 }
@@ -648,3 +651,6 @@ table.corpus-results { width: 100%; border-collapse: collapse; font-size: 0.88re
 .corpus-arch-g8 { background: repeating-linear-gradient(90deg, var(--corpus-accent) 0 4px, transparent 4px 8px); opacity: .85; }
 .corpus-kicker { text-align: center; font-size: 0.78rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--corpus-orange); margin: 0 0 10px; }
 .corpus-authors { text-align: center; font-size: 0.92rem; color: var(--corpus-mute); margin-top: 12px; }
+.corpus-display { text-align: center; font-family: var(--pst-font-family-heading, "Space Grotesk", sans-serif); font-weight: 700; font-size: clamp(1.7rem, 3.6vw, 2.6rem); line-height: 1.18; letter-spacing: -.02em; max-width: 52rem; margin: 0 auto 14px; }
+.corpus-affils { text-align: center; font-size: 0.82rem; color: var(--corpus-mute); max-width: 44rem; margin: 4px auto 0; line-height: 1.55; }
+.corpus-paper-wide { max-width: 1180px; width: 100%; }

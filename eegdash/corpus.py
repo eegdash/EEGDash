@@ -738,6 +738,67 @@ class EEGDashCorpus:
             "status", [self._from_disk(d) for d in self.ids], time.monotonic() - t0
         )
 
+    def shards(
+        self,
+        out: str | Path,
+        *,
+        max_hours: float = 200.0,
+        max_records: int = 400,
+        workers: int = 8,
+    ) -> list[dict]:
+        """Plan conversion shards for this corpus's datasets (headers only, no data read).
+
+        Writes ``records_<dsid>.csv``, ``shards.tsv`` and ``plan_summary.json`` under
+        *out* (see :func:`eegdash.corpus_shards.plan_shards`) and returns the shard rows.
+        """
+        from .corpus_shards import plan_shards  # noqa: PLC0415
+
+        rows, _ = plan_shards(
+            self.cache_dir,
+            out,
+            offline_ids=self.ids,
+            max_hours=max_hours,
+            max_records=max_records,
+            workers=workers,
+        )
+        return rows
+
+    def convert(
+        self,
+        parts: str | Path,
+        *,
+        shards_tsv: str | Path | None = None,
+        n_jobs: int = 1,
+    ) -> list[dict]:
+        """Convert every planned shard of this corpus into finished Zarr parts under *parts*.
+
+        With no *shards_tsv*, the plan in ``<parts>/plan`` is used (call :meth:`shards`
+        first, or pass a plan written by it). Each shard converts through
+        :func:`eegdash.corpus_convert.convert_shard`; publish the parts with
+        :func:`eegdash.corpus_merge.merge_parts`. Returns the parts' summaries.
+        """
+        from .corpus_convert import convert_shard  # noqa: PLC0415
+
+        parts = Path(parts)
+        plan = Path(shards_tsv) if shards_tsv else parts / "plan" / "shards.tsv"
+        rows = list(csv.DictReader(plan.open(newline=""), delimiter="\t"))
+        summaries = []
+        for row in rows:
+            subjects = (
+                row["subjects"].split() if row["subjects"] not in ("", "all") else None
+            )
+            summaries.append(
+                convert_shard(
+                    row["dataset"],
+                    subjects,
+                    Path(self.cache_dir),
+                    parts / row["shard_id"],
+                    offline=row["mode"] == "offline",
+                    n_jobs=n_jobs,
+                )
+            )
+        return summaries
+
     def records(self) -> Iterator[Any]:
         """Every recording (:class:`EEGDashRaw`) of every dataset, offline."""
         from .dataset import EEGDashDataset  # noqa: PLC0415 (heavy import)
@@ -763,6 +824,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "download",
             "verify",
             "status",
+            "shards",
+            "convert",
             "files",
             "bids",
         ),
@@ -857,6 +920,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"files: {n} files, {size / 1e9:.2f} GB -> {args.out}")
         return 0
     corpus = EEGDashCorpus(args.corpus, cache_dir=args.cache_dir)
+    if command == "shards":
+        if not args.out:
+            parser.error("shards needs --out (the plan directory)")
+        rows = corpus.shards(args.out, workers=args.n_jobs)
+        print(f"shards: {len(rows)} shard(s) -> {args.out}/shards.tsv")
+        return 0
+    if command == "convert":
+        if not args.out:
+            parser.error("convert needs --out (the parts directory)")
+        summaries = corpus.convert(args.out, n_jobs=args.n_jobs)
+        done = sum(s.get("n_sessions", 0) for s in summaries)
+        print(f"convert: {len(summaries)} part(s), {done} sessions -> {args.out}")
+        return 0
     if command == "plan":
         report = corpus.plan()
     elif command == "download":

@@ -19,6 +19,10 @@ EEGDash Corpus
 
    MLESP 2026 · with IEEE BIBM 2026
 
+   .. rst-class:: corpus-display
+
+   EEGDash Corpus: a training-ready public corpus for EEG foundation models
+
    .. rst-class:: corpus-lead
 
    A training-ready collection of public EEG datasets for pretraining EEG
@@ -32,7 +36,12 @@ EEGDash Corpus
 
    .. rst-class:: corpus-authors
 
-   Kuber Shahi · Bruno Aristimunha · Arnaud Delorme — the paper:
+   Kuber Shahi¹ · Bruno Aristimunha²˒¹ · Arnaud Delorme¹
+
+   .. rst-class:: corpus-affils
+
+   ¹ Swartz Center for Computational Neuroscience, University of California
+   San Diego, USA · ² Yneuro, Paris, France — the paper:
    `arXiv:2611.06356 <https://arxiv.org/abs/2611.06356>`__
 
    .. corpus-figure:: hero-wave
@@ -70,21 +79,7 @@ Start in minutes
 
    .. container:: corpus-qcard
 
-      Start in 8 lines
-
-      .. code-block:: python
-
-         import zarr  # zarr >= 3
-
-         root = zarr.open_group("eegdash-corpus-v0/eegdash-corpus-v0.zarr", mode="r")
-         b = root["0"]
-         x = b["data"][0]  # (2000, C) float32, µV: one 10-s sample
-         mean, sd = b["stats"][int(b["session"][0])]
-         pos = b["positions"][:]  # (C, 3), metres
-
-   .. container:: corpus-qcard
-
-      Need the raw datasets? Swap the entry point
+      The official interface: EEGDash
 
       .. code-block:: python
 
@@ -93,12 +88,32 @@ Start in minutes
          corpus = EEGDashCorpus(
              "eegdash-corpus-v0", cache_dir="eegdash-cache"
          )
+         print(corpus.plan())                    # files, bytes, from the catalogue
          corpus.download(n_jobs=16, n_datasets=4)
-         print(corpus.status())  # offline, from the manifests
+         print(corpus.verify(level="hash"))      # every file, size then checksum
+         print(corpus.status())                  # offline, from the manifests
+         shards = corpus.shards("parts/plan")    # plan the conversion
+         corpus.convert("parts")                 # shards -> Zarr parts, in EEGDash
+         # publish with eegdash.corpus_merge.merge_parts(parts, ...)
 
-One name, two forms: ``EEGDashCorpus("eegdash-corpus-v0")`` plans, downloads,
-verifies and reports the raw archives; the Zarr store above is what those
-archives were converted into. :ref:`corpus-download` gives both, with licences.
+   .. container:: corpus-qcard
+
+      Inside the store (only when you need the samples directly)
+
+      .. code-block:: python
+
+         import zarr  # zarr >= 3; EEGDashCorpus above is the front door
+
+         root = zarr.open_group("eegdash-corpus-v0/eegdash-corpus-v0.zarr", mode="r")
+         b = root["0"]
+         x = b["data"][0]  # (2000, C) float32, µV: one 10-s sample
+         pos = b["positions"][:]  # (C, 3), metres
+
+One object, the whole path: ``EEGDashCorpus`` plans, downloads, verifies,
+shards, converts and reports the corpus; EEGDash does the multi-dataset work
+(download → sharding → conversion → merge into the Zarr store) and
+braindecode takes over from the store. :ref:`corpus-download` gives the
+details, with licences.
 
 1 The corpus
 ============
@@ -143,7 +158,7 @@ Who is in it
 
 .. figure:: /_static/corpus_paper/corpus_bubbles.png
    :alt: Share of datasets, subjects, hours and tokens per paradigm, and hours against mean channels per dataset
-   :class: corpus-paper-img
+   :class: corpus-paper-img corpus-paper-wide
    :target: /_static/corpus_paper/corpus_bubbles.png
 
    One dataset, PEERS, holds 65% of the hours and 73% of the tokens; NMT and
@@ -211,7 +226,7 @@ the honest price of 14,074 public hours against REVE's 61,415.
 
 .. figure:: /_static/corpus_paper/results_grid.png
    :alt: Chance-adjusted balanced accuracy per OpenEEGBench task for published, rerun, retrained and untrained models
-   :class: corpus-paper-img
+   :class: corpus-paper-img corpus-paper-wide
    :target: /_static/corpus_paper/results_grid.png
 
    Frozen, the retrained encoder matches the released one within its
@@ -289,7 +304,21 @@ each in a few lines.
 
    .. tab-set::
 
-      .. tab-item:: Converted store
+      .. tab-item:: Via EEGDash (official)
+
+         .. code-block:: python
+
+            from eegdash import EEGDashCorpus
+
+            corpus = EEGDashCorpus("eegdash-corpus-v0", cache_dir="eegdash-cache")
+            print(corpus.plan())
+            corpus.download(n_jobs=16, n_datasets=4)
+            print(corpus.verify(level="hash"))
+            print(corpus.status())
+            for rec in corpus.records():  # every recording, offline
+                raw = rec.raw              # an MNE Raw, read on access
+
+      .. tab-item:: Converted store (zarr, direct)
 
          Accept the dataset licences on Hugging Face, log in, then download
          all 3.6 TB or just the root and one bucket. Zarr 3 opens it directly.

@@ -53,11 +53,11 @@ classifiers = [
 ]
 
 dependencies = [
-  "braindecode[hub]>=1.8.0",
+  "braindecode[hub]>=2.1.0",
   "eeglabio",
   # 1.13: read_raw_mef with session reuse (mne-python#13610, #14254);
   # mne_bids 0.20 maps .mefd to it. Floors = the versions tested.
-  "mne>=1.13.0",
+  "mne>=1.13.2",
   "mne_bids>=0.20.0",
   # mne.io.read_raw_mef imports it lazily and mne does not depend on it.
   # Wheels for cp311+ on linux x86_64, macOS universal2 and win_amd64.

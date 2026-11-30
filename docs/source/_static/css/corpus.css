@@ -659,3 +659,5 @@ table.corpus-results { width: 100%; border-collapse: collapse; font-size: 0.88re
 .corpus-tk-card:nth-child(3) .corpus-tk-score:nth-child(1) .corpus-tk-score-t span { background: var(--corpus-accent); }
 .corpus-tk-card:nth-child(3) .corpus-tk-score:nth-child(2) .corpus-tk-score-t span { background: #6b9db8; }
 .corpus-tk-card:nth-child(3) .corpus-tk-score:nth-child(4) .corpus-tk-score-t span { background: #9aa0a8; }
+/* the landing page carries its own display title; the RST page title would duplicate it */
+.bd-article section:has(.corpus-display) > h1 { display: none; }

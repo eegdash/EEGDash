@@ -278,6 +278,16 @@ weights, orange is the corpus. `EEGDash Corpus (arXiv:2611.06356)
    Frozen, the retrained encoder matches the released one within its
    two-seed spread (paper Fig. 6).
 
+Results in depth
+================
+
+Both ways the field scores a foundation model: frozen with a linear probe,
+and fully fine-tuned. The corpus-trained encoder matches the released one
+frozen, and trails it fine-tuned, exactly as the paper reports; that gap is
+the honest price of 14,074 public hours against REVE's 61,415.
+
+.. corpus-figure:: results
+
 In numbers
 ==========
 

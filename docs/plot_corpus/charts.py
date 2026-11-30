@@ -535,7 +535,11 @@ def hero_wave(traces: dict) -> tuple[str, str]:
     w, lane, amp = 1200, 27, 11.0
     lines = []
     for i, ch in enumerate(chans):
-        pts = conv[ch]
+        raw_pts = conv[ch]
+        pts = [
+            (x, (raw_pts[max(j - 1, 0)][1] + y + raw_pts[min(j + 1, len(raw_pts) - 1)][1]) / 3)
+            for j, (x, y) in enumerate(raw_pts)
+        ]  # 3-point display smoothing only; the stored samples are untouched
         ymax = max([abs(y) for _, y in pts] + [1])
         cy = lane * i + lane / 2 + 4
         d = " ".join(
@@ -645,6 +649,44 @@ def reve_arch(electrodes) -> tuple[str, str]:
     return body, (
         "REVE on one corpus sample: 11 patches per channel, 55% hidden in spatio-temporal blocks, the encoder "
         "reads the visible tokens with their 4D positions, and the decoder rebuilds the raw EEG (L1)."
+    )
+
+
+def results_table() -> tuple[str, str]:
+    """Results in depth (LAION benchmark chapter): both scoring modes, every task, with the mean bar.
+
+    Values are the paper's (its Fig. 6 and the tutorial's tables): chance-adjusted balanced accuracy,
+    0 = chance. Released scores are the OpenEEGBench leaderboard's; CHB-MIT is the released weights run
+    through the same scoring, as the tutorial states.
+    """
+    tasks = ["PhysioNet-MI", "BCIC-IV-2a", "BCIC-2020-3", "FACED", "Mumtaz", "Zyma", "CHB-MIT"]
+    modes = [
+        ("Linear probe", [0.377, 0.191, 0.088, 0.167, 0.681, 0.295, 0.529],
+         [0.373, 0.230, 0.095, 0.159, 0.694, 0.340, 0.423]),
+        ("Full fine-tuning", [0.436, 0.352, 0.041, 0.183, 0.675, 0.323, 0.264],
+         [0.379, 0.296, 0.041, 0.160, 0.667, 0.226, 0.144]),
+    ]
+    out = ['<div class="corpus-results-wrap"><table class="corpus-results"><thead><tr><th>Model</th>']
+    out += [f"<th>{e(t)}</th>" for t in tasks] + ["<th>mean</th></tr></thead><tbody>"]
+    for mode, rel, ours in modes:
+        out.append(f'<tr class="corpus-results-grp"><td colspan="{len(tasks) + 2}">{e(mode)}</td></tr>')
+        for lab, vals, cls in (("released REVE-Base", rel, ""), ("pretrained on the corpus", ours, " corpus-results-ours")):
+            mean = sum(vals) / len(vals)
+            cells = "".join(
+                f'<td class="{"corpus-results-best" if o >= r else ""}">{o:.3f}</td>' if cls else f"<td>{r:.3f}</td>"
+                for r, o in zip(rel, ours)
+            ) if cls else "".join(f"<td>{v:.3f}</td>" for v in vals)
+            if cls:
+                cells = "".join(
+                    f'<td class="{"corpus-results-best" if o > r else ""}">{o:.3f}</td>'
+                    for r, o in zip(rel, ours)
+                )
+            bar = f'<span class="corpus-results-bar"><span style="width:{mean / 0.4 * 100:.0f}%"></span></span>{mean:.3f}'
+            out.append(f'<tr class="{cls}"><td>{e(lab)}</td>{cells}<td class="corpus-results-mean">{bar}</td></tr>')
+    out.append("</tbody></table></div>")
+    return "".join(out), (
+        "Chance-adjusted balanced accuracy (0 = chance) on seven public OpenEEGBench tasks: frozen, the "
+        "retrained encoder matches the released one; fine-tuned, it trails it, as the paper reports."
     )
 
 

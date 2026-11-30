@@ -580,3 +580,19 @@ figure:has(> .corpus-paper-img) figcaption { text-align: left; }
 }
 @media print { .corpus .corpus-reveal { opacity: 1 !important; transform: none !important; } .corpus .corpus-bar-anim { transform: none !important; } }
 .corpus-card-img { width: 100%; height: 92px; object-fit: cover; object-position: top; border-radius: 8px; border: 1px solid var(--corpus-line); margin-bottom: 8px; background: #fff; }
+
+/* ---------- wide layout + results chapter (review round 3) ---------- */
+.bd-container__inner.bd-page-width, .bd-header__inner.bd-page-width, .bd-footer__inner.bd-page-width { max-width: 1280px; }
+.bd-main .bd-content .bd-article-container { max-width: 1200px; }
+.corpus-results-wrap { overflow-x: auto; }
+table.corpus-results { width: 100%; border-collapse: collapse; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+.corpus-results th { text-align: right; padding: 10px 10px 8px; border-top: 2px solid var(--corpus-fg); border-bottom: 1px solid var(--corpus-fg); font-size: 0.78rem; white-space: nowrap; }
+.corpus-results th:first-child, .corpus-results td:first-child { text-align: left; }
+.corpus-results td { text-align: right; padding: 7px 10px; border-bottom: 1px solid var(--corpus-line); white-space: nowrap; }
+.corpus-results tr.corpus-results-ours td { font-weight: 600; }
+.corpus-results td.corpus-results-best { color: var(--corpus-accent); font-weight: 700; }
+.corpus-results .corpus-results-grp td { text-align: left; font-style: italic; font-weight: 600; padding-top: 16px; border-bottom: 1px solid var(--corpus-line); }
+.corpus-results-mean { min-width: 150px; }
+.corpus-results-bar { display: inline-block; width: 74px; height: 8px; margin-right: 8px; border-radius: 2px; background: var(--corpus-tint); vertical-align: middle; }
+.corpus-results-bar span { display: block; height: 8px; border-radius: 2px; background: var(--corpus-accent); }
+.corpus-results-ours .corpus-results-bar span { background: var(--corpus-orange); }

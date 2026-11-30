@@ -110,6 +110,7 @@ def build_fragments(
     add("store-arch", charts.store_arch())
     add("reve-arch", charts.reve_arch(electrodes))
     add("concept", charts.concept())
+    add("results", charts.results_table())
     add("kpis", charts.kpis_universe(rows))
     add("intro-kpis", charts.kpis_intro(rows))
     add("licences", charts.licences_chart(rows), legend_all)

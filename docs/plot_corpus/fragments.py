@@ -109,6 +109,12 @@ def build_fragments(
     add("dataset-flow", charts.dataset_flow(rows, buckets))
     add("store-arch", charts.store_arch())
     add("reve-arch", charts.reve_arch(electrodes))
+    add("paradigm-hours", charts.paradigm_hours(rows, recordings))
+    add("licence-hours", charts.licence_hours(rows))
+    add("held-out", charts.held_out())
+    add("task-deltas", charts.task_deltas())
+    if traces:
+        add("sample-counted", charts.sample_counted(traces))
     add("concept", charts.concept())
     add("results", charts.results_table())
     add("kpis", charts.kpis_universe(rows))

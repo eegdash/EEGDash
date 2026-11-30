@@ -301,7 +301,7 @@ def test_takeaways_and_pipeline_come_from_rows(rows, buckets, electrodes):
     frags = build_fragments(rows, buckets, electrodes, "x")
     tk, pipe = frags["takeaways"][0], frags["pipeline"][0]
     assert '<span class="corpus-tk-big">2<' in tk  # 2 converted in the fixture universe
-    assert "Of the 6 datasets" in tk and "channel sets (buckets)" in tk
+    assert "Of the 6 datasets" in tk and "0.331" in tk and "corpus-tk-legend" in tk
     assert "corpus-bg-converted" in tk and "corpus-bg-blocked" in tk
     assert pipe.count("corpus-flow-step") == 5 and "6 datasets" in pipe
     flow, arch = frags["dataset-flow"][0], frags["store-arch"][0]

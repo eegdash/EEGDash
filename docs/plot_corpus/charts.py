@@ -32,6 +32,7 @@ from .data import (
     montage_names,
     name_of,
     status_summary,
+    v0_rows,
 )  # fmt: skip
 from .electrodes import view
 from .layout import sankey_flows, sankey_layout, squarify
@@ -205,7 +206,14 @@ def takeaways(rows, buckets, electrodes) -> tuple[str, str]:
             "public datasets, converted once",
             f"Of the {k['datasets']} datasets REVE's paper and release card name, {k['v0_datasets']} are in v0; "
             f"{k[BLOCKED] + k[GATED]} cannot be redistributed and {k[EXCLUDED]} are excluded, each with its reason.",
-            f'<span class="corpus-tk-bar" role="img" aria-label="status mix of tracked datasets">{seg}</span>',
+            f'<span class="corpus-tk-bar" role="img" aria-label="status mix of tracked datasets">{seg}</span>'
+            + '<span class="corpus-tk-legend">'
+            + "".join(
+                f'<span><i class="corpus-bg-{SLUGS[st]}"></i>{k[st]} {e(SHORT[st].split(" (")[0])}</span>'
+                for st in STATUSES
+                if k[st]
+            )
+            + "</span>",
             "introduction",
         ),
         (
@@ -215,25 +223,38 @@ def takeaways(rows, buckets, electrodes) -> tuple[str, str]:
             "of EEG, ready to train on",
             f"{sessions:,} sessions, {STORE['v0_samples']} samples of 10 s at 200 Hz in one Zarr store "
             f"({STORE['v0_size']}); no unpacking, no per-dataset collation.",
-            mini_bars(sorted(by_paradigm.items(), key=lambda p: -p[1])[:4]),
-            "v0",
-        ),
-        (
-            "Coverage",
-            f"{positions}",
-            "",
-            "electrode positions, harmonised",
-            f"{len(buckets):,} channel sets (buckets) placed on one position bank, so a model sees the same "
-            f"scalp geometry across {k['v0_subjects']:,} subjects and {len({r['paradigm'] for r in v0 if r['paradigm']})} paradigms.",
             mini_bars(
-                [
-                    (lab, bands[lab])
-                    for lab in sorted(
-                        bands, key=lambda x: int(re.match(r"\d+", x).group())
+                sorted(by_paradigm.items(), key=lambda p: -p[1])[:4]
+                + [
+                    (
+                        "others",
+                        sum(
+                            v
+                            for _, v in sorted(
+                                by_paradigm.items(), key=lambda p: -p[1]
+                            )[4:]
+                        ),
                     )
                 ]
             ),
             "v0",
+        ),
+        (
+            "Checked by retraining",
+            "0.331",
+            "",
+            "linear probe, REVE-Base retrained on the corpus",
+            "Released weights: 0.333, on the same seven OpenEEGBench tasks "
+            "(chance-adjusted balanced accuracy).",
+            '<span class="corpus-tk-scores">'
+            + "".join(
+                f'<span class="corpus-tk-score"><span>{lab}</span>'
+                f'<span class="corpus-tk-score-t"><span class="corpus-bar-anim" style="width:{v / 0.4 * 100:.0f}%"></span></span>'
+                f"<b>{v:.3f}</b></span>"
+                for lab, v in SCORES_LP.items()
+            )
+            + "</span>",
+            "pretraining_reve",
         ),
     ]
     out = ['<div class="corpus-tk-grid">']
@@ -249,12 +270,6 @@ def takeaways(rows, buckets, electrodes) -> tuple[str, str]:
             + "</a>"
         )
     out.append("</div>")
-    out.append(
-        '<div class="corpus-result"><div class="corpus-result-txt">'
-        "<b>Checked by retraining.</b> REVE-Base trained from scratch on this pipeline scores within "
-        f"{CHECKS['check_bench_gap']} of the released weights on {CHECKS['check_bench_tasks']} public tasks."
-        '</div><a class="corpus-result-link" href="pretraining_reve.html">Pretrain it yourself &rarr;</a></div>'
-    )
     cap = (f"EEGDash Corpus v0: {k['v0_datasets']} datasets, {k['v0_hours']:,.0f} h, {positions} electrode "
            f"positions in {len(buckets):,} channel sets, checked by retraining REVE.")  # fmt: skip
     return "".join(out), cap
@@ -450,10 +465,16 @@ def store_arch() -> tuple[str, str]:
     The window slider is wired in corpus.js: points = sampling rate x window, the recipe's own arithmetic.
     """
 
+    n = [0]
+
     def block(title, sub, tip):
+        n[0] += 1
         return (
             f'<div class="corpus-arch-block" data-tip="{e(tip)}" tabindex="0">'
-            f'<span class="corpus-arch-bt">{e(title)}</span><span class="corpus-arch-bs">{e(sub)}</span></div>'
+            f'<span class="corpus-arch-n">{n[0]:02d}</span>'
+            f'<span class="corpus-arch-bt">{e(title)}</span><span class="corpus-arch-bs">{e(sub)}</span>'
+            f'<span class="corpus-arch-guarantee">{e(tip)}</span>'
+            f'<span class="corpus-arch-glyph corpus-arch-g{n[0]}"></span></div>'
         )
 
     raw = (
@@ -537,7 +558,15 @@ def hero_wave(traces: dict) -> tuple[str, str]:
     for i, ch in enumerate(chans):
         raw_pts = conv[ch]
         pts = [
-            (x, (raw_pts[max(j - 1, 0)][1] + y + raw_pts[min(j + 1, len(raw_pts) - 1)][1]) / 3)
+            (
+                x,
+                (
+                    raw_pts[max(j - 1, 0)][1]
+                    + y
+                    + raw_pts[min(j + 1, len(raw_pts) - 1)][1]
+                )
+                / 3,
+            )
             for j, (x, y) in enumerate(raw_pts)
         ]  # 3-point display smoothing only; the stored samples are untouched
         ymax = max([abs(y) for _, y in pts] + [1])
@@ -652,6 +681,14 @@ def reve_arch(electrodes) -> tuple[str, str]:
     )
 
 
+SCORES_LP = {  # linear-probe means of the paper's Fig. 6: published, our rerun, retrained, untrained
+    "published": 0.333,
+    "rerun": 0.330,
+    "retrained": 0.331,
+    "untrained": 0.200,
+}
+
+
 def results_table() -> tuple[str, str]:
     """Results in depth (LAION benchmark chapter): both scoring modes, every task, with the mean bar.
 
@@ -659,34 +696,220 @@ def results_table() -> tuple[str, str]:
     0 = chance. Released scores are the OpenEEGBench leaderboard's; CHB-MIT is the released weights run
     through the same scoring, as the tutorial states.
     """
-    tasks = ["PhysioNet-MI", "BCIC-IV-2a", "BCIC-2020-3", "FACED", "Mumtaz", "Zyma", "CHB-MIT"]
-    modes = [
-        ("Linear probe", [0.377, 0.191, 0.088, 0.167, 0.681, 0.295, 0.529],
-         [0.373, 0.230, 0.095, 0.159, 0.694, 0.340, 0.423]),
-        ("Full fine-tuning", [0.436, 0.352, 0.041, 0.183, 0.675, 0.323, 0.264],
-         [0.379, 0.296, 0.041, 0.160, 0.667, 0.226, 0.144]),
+    tasks = [
+        "PhysioNet-MI",
+        "BCIC-IV-2a",
+        "BCIC-2020-3",
+        "FACED",
+        "Mumtaz",
+        "Zyma",
+        "CHB-MIT",
     ]
-    out = ['<div class="corpus-results-wrap"><table class="corpus-results"><thead><tr><th>Model</th>']
+    modes = [
+        (
+            "Linear probe",
+            [0.377, 0.191, 0.088, 0.167, 0.681, 0.295, 0.529],
+            [0.373, 0.230, 0.095, 0.159, 0.694, 0.340, 0.423],
+        ),
+        (
+            "Full fine-tuning",
+            [0.436, 0.352, 0.041, 0.183, 0.675, 0.323, 0.264],
+            [0.379, 0.296, 0.041, 0.160, 0.667, 0.226, 0.144],
+        ),
+    ]
+    out = [
+        '<div class="corpus-results-wrap"><table class="corpus-results"><thead><tr><th>Model</th>'
+    ]
     out += [f"<th>{e(t)}</th>" for t in tasks] + ["<th>mean</th></tr></thead><tbody>"]
     for mode, rel, ours in modes:
-        out.append(f'<tr class="corpus-results-grp"><td colspan="{len(tasks) + 2}">{e(mode)}</td></tr>')
-        for lab, vals, cls in (("released REVE-Base", rel, ""), ("pretrained on the corpus", ours, " corpus-results-ours")):
+        out.append(
+            f'<tr class="corpus-results-grp"><td colspan="{len(tasks) + 2}">{e(mode)}</td></tr>'
+        )
+        for lab, vals, cls in (
+            ("released REVE-Base", rel, ""),
+            ("pretrained on the corpus", ours, " corpus-results-ours"),
+        ):
             mean = sum(vals) / len(vals)
-            cells = "".join(
-                f'<td class="{"corpus-results-best" if o >= r else ""}">{o:.3f}</td>' if cls else f"<td>{r:.3f}</td>"
-                for r, o in zip(rel, ours)
-            ) if cls else "".join(f"<td>{v:.3f}</td>" for v in vals)
+            cells = (
+                "".join(
+                    f'<td class="{"corpus-results-best" if o >= r else ""}">{o:.3f}</td>'
+                    if cls
+                    else f"<td>{r:.3f}</td>"
+                    for r, o in zip(rel, ours)
+                )
+                if cls
+                else "".join(f"<td>{v:.3f}</td>" for v in vals)
+            )
             if cls:
                 cells = "".join(
                     f'<td class="{"corpus-results-best" if o > r else ""}">{o:.3f}</td>'
                     for r, o in zip(rel, ours)
                 )
             bar = f'<span class="corpus-results-bar"><span style="width:{mean / 0.4 * 100:.0f}%"></span></span>{mean:.3f}'
-            out.append(f'<tr class="{cls}"><td>{e(lab)}</td>{cells}<td class="corpus-results-mean">{bar}</td></tr>')
+            out.append(
+                f'<tr class="{cls}"><td>{e(lab)}</td>{cells}<td class="corpus-results-mean">{bar}</td></tr>'
+            )
+        delta = "".join(f"<td>{o - r:+.3f}</td>" for r, o in zip(rel, ours))
+        dmean = sum(ours) / len(ours) - sum(rel) / len(rel)
+        out.append(
+            f'<tr class="corpus-results-delta"><td>retrained - released</td>{delta}<td class="corpus-results-mean">{dmean:+.3f}</td></tr>'
+        )
     out.append("</tbody></table></div>")
     return "".join(out), (
         "Chance-adjusted balanced accuracy (0 = chance) on seven public OpenEEGBench tasks: frozen, the "
         "retrained encoder matches the released one; fine-tuned, it trails it, as the paper reports."
+    )
+
+
+def paradigm_hours(rows, recordings) -> tuple[str, str]:
+    """Hours by paradigm, the corpus chapter's table: datasets, hours, and shares of hours and tokens."""
+    v0 = v0_rows(rows)
+    tok: dict[str, float] = {}
+    para_of = {r["dataset_id"]: (r["paradigm"] or "other") for r in v0}
+    for q in recordings or []:
+        if q["dataset_id"] in para_of:
+            tok[para_of[q["dataset_id"]]] = tok.get(para_of[q["dataset_id"]], 0) + (
+                fnum(q["tokens"]) or 0
+            )
+    tot_h = sum(fnum(r["hours"]) or 0 for r in v0) or 1
+    tot_t = sum(tok.values()) or 1
+    groups: dict[str, list] = {}
+    for r in v0:
+        g = groups.setdefault(r["paradigm"] or "other", [0, 0.0])
+        g[0] += 1
+        g[1] += fnum(r["hours"]) or 0
+    body = [
+        '<div class="corpus-results-wrap"><table class="corpus-results corpus-para"><thead><tr>'
+        "<th>paradigm</th><th>datasets</th><th>hours</th><th>% hours</th><th>% tokens</th></tr></thead><tbody>"
+    ]
+    for name, (n, h) in sorted(groups.items(), key=lambda kv: -kv[1][1]):
+        body.append(
+            f"<tr><td>{e(name)}</td><td>{n}</td><td>{h:,.1f}</td><td>{100 * h / tot_h:.1f}%</td>"
+            f"<td>{100 * tok.get(name, 0) / tot_t:.1f}%</td></tr>"
+        )
+    body.append(
+        f'<tr class="corpus-results-total"><td>total</td><td>{len(v0)}</td><td>{tot_h:,.1f}</td><td>100</td><td>100</td></tr></tbody></table></div>'
+    )
+    return "".join(body), (
+        f"Hours and tokens by paradigm over the {len(v0)} datasets of v0; one dataset, PEERS, "
+        "holds most of both."
+    )
+
+
+def licence_hours(rows) -> tuple[str, str]:
+    """Share of the hours under each licence, and the permissive subset (Fable corpus chapter)."""
+    v0 = v0_rows(rows)
+    tot = sum(fnum(r["hours"]) or 0 for r in v0) or 1
+    by: dict[str, list] = {}
+    for r in v0:
+        g = by.setdefault(r["licence"] or "none stated", [0, 0.0])
+        g[0] += 1
+        g[1] += fnum(r["hours"]) or 0
+    perm = {"CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0"}
+    pn = sum(g[0] for lic, g in by.items() if lic in perm)
+    ph = sum(g[1] for lic, g in by.items() if lic in perm)
+    bars = "".join(
+        f'<div class="corpus-lic-row"><span class="corpus-lic-n">{e(lic)}</span>'
+        f'<span class="corpus-lic-t"><span class="corpus-bar-anim" style="width:{100 * g[1] / tot:.1f}%"></span></span>'
+        f'<span class="corpus-lic-v">{g[0]} datasets &middot; {100 * g[1] / tot:.1f}%</span></div>'
+        for lic, g in sorted(by.items(), key=lambda kv: -kv[1][1])
+    )
+    body = (
+        f'<div class="corpus-lic">{bars}<p class="corpus-note">The permissive subset (CC0, CC BY, CC BY-SA) is '
+        f"{pn} datasets and {100 * ph / tot:.1f}% of the hours. Each bucket carries its dataset's licence "
+        "in its Zarr attributes; nothing is relicensed.</p></div>"
+    )
+    return body, (
+        f"Share of the {tot:,.1f} hours by licence; the permissive subset is {pn} datasets, "
+        f"{100 * ph / tot:.1f}% of the hours."
+    )
+
+
+HELD_OUT = [
+    ("BCIC-IV-2a", "nm000139"),
+    ("PhysioNet-MI", "ds004362"),
+    ("BCIC-2020-3", "nm000113"),
+    ("Mumtaz", "nm000114"),
+    ("Zyma", "nm000109"),
+    ("FACED", "nm000112"),
+    ("CHB-MIT", "nm000110"),
+    ("ISRUC", "not in EEGDash"),
+]
+
+
+def held_out() -> tuple[str, str]:
+    """The eight benchmark tasks whose sources the conversion refused by id (the corpus chapter)."""
+    chips = "".join(
+        f'<span class="corpus-held-chip"><b>{e(t)}</b><span>{e(i)}</span></span>'
+        for t, i in HELD_OUT
+    )
+    return f'<div class="corpus-held">{chips}</div>', (
+        "Held out by design: the eight OpenEEGBench task sources, refused by id at conversion; "
+        "ISRUC is not in EEGDash's catalogue and the corpus holds no sleep recordings."
+    )
+
+
+def task_deltas() -> tuple[str, str]:
+    """Per-task released vs retrained (linear probe), with the untrained floor tick and the delta (Fable results)."""
+    tasks = [
+        ("PhysioNet-MI", "motor imagery", 0.377, 0.373, 0.352),
+        ("BCIC-IV-2a", "motor imagery", 0.191, 0.230, 0.150),
+        ("BCIC-2020-3", "imagined speech", 0.088, 0.095, 0.029),
+        ("FACED", "emotion", 0.167, 0.159, 0.162),
+        ("Mumtaz", "resting, clinical", 0.681, 0.694, 0.568),
+        ("Zyma", "mental arithmetic", 0.295, 0.340, 0.111),
+        ("CHB-MIT", "seizure detection", 0.529, 0.423, 0.029),
+    ]
+    rows = []
+    for name, sub, rel, ours, floor in tasks:
+        d = ours - rel
+        rows.append(
+            f'<div class="corpus-delta-row"><span class="corpus-delta-n">{e(name)}<small>{e(sub)}</small></span>'
+            f'<span class="corpus-delta-track">'
+            f'<span class="corpus-delta-bar corpus-delta-rel" style="width:{rel / 0.75 * 100:.0f}%"></span>'
+            f'<span class="corpus-delta-bar corpus-delta-ours" style="width:{ours / 0.75 * 100:.0f}%"></span>'
+            f'<span class="corpus-delta-floor" style="left:{floor / 0.75 * 100:.0f}%" title="untrained {floor:.3f}"></span></span>'
+            f'<span class="corpus-delta-v {"corpus-delta-up" if d >= 0 else "corpus-delta-down"}">{d:+.3f}</span></div>'
+        )
+    body = (
+        '<div class="corpus-delta"><div class="corpus-delta-legend"><span><i class="corpus-delta-sw corpus-delta-rel"></i>released</span>'
+        '<span><i class="corpus-delta-sw corpus-delta-ours"></i>retrained on the corpus</span>'
+        '<span><i class="corpus-delta-floor-s"></i>untrained floor</span></div>'
+        + "".join(rows)
+        + "</div>"
+    )
+    return body, (
+        "Per task, released against retrained (linear probe, chance-adjusted balanced accuracy); "
+        "the grey tick is the untrained floor, the number is retrained minus released."
+    )
+
+
+def sample_counted(traces: dict) -> tuple[str, str]:
+    """One sample, counted (Fable pipeline chapter): formula chips and the 11 staggered patches over a real trace."""
+    conv = traces.get("converted") or {}
+    pts = conv.get("A") or []
+    w, h = 1200, 54
+    ymax = max([abs(y) for _, y in pts] + [1])
+    d = " ".join(
+        f"{'M' if j == 0 else 'L'}{x / 1000 * w:.0f},{h / 2 - y / ymax * (h / 2 - 4):.1f}"
+        for j, (x, y) in enumerate(pts)
+    )
+    rects = "".join(
+        f'<rect class="corpus-sample-p{i % 2}" x="{i * 0.9 / 10 * w:.0f}" y="{i % 2 * 10}" width="{w / 10:.0f}" height="16" rx="3">'
+        f'</rect><text x="{i * 0.9 / 10 * w + w / 20:.0f}" y="{i % 2 * 10 + 12}" class="corpus-sample-n">{i + 1}</text>'
+        for i in range(11)
+    )
+    body = (
+        '<div class="corpus-sample"><div class="corpus-sample-chips"><span>10 s &times; 200 Hz</span><b>=</b>'
+        "<span>2,000 points</span><span>&rarr;</span><span>11 patches / channel</span><span>&rarr;</span>"
+        '<span class="corpus-sample-hot">C &times; 11 tokens</span></div>'
+        f'<svg class="corpus-sample-svg" viewBox="0 0 {w} 92" role="img" aria-label="Eleven overlapping patches over one real channel">'
+        f'<g>{rects}</g><path class="corpus-sample-trace" d="{d}" transform="translate(0,26)"/></svg>'
+        '<div class="corpus-sample-axis"><span>0 s</span><span>10 s &middot; 2,000 points</span></div></div>'
+    )
+    return body, (
+        "One sample, counted: 10 s at 200 Hz is 2,000 points; patches of 1 s every 0.9 s give 11 per channel, "
+        "so C x 11 tokens per sample. The trace is the same real channel as the hero."
     )
 
 
@@ -700,7 +923,7 @@ def concept() -> tuple[str, str]:
         (
             "published",
             "corpus-pref",
-            "92 datasets, 61,415 h",
+            "REVE's pretraining data, 61,415 h",
             "released REVE-Base",
             "leaderboard",
             "the reference",
@@ -726,7 +949,7 @@ def concept() -> tuple[str, str]:
     body = [
         '<div class="corpus-concept">'
         '<div class="corpus-concept-row corpus-concept-head"><span></span><span>model</span>'
-        "<span>pretrained on</span><span>weights</span><span>scored with</span><span>tests</span></div>"
+        "<span>pretraining data</span><span>weights</span><span>scoring</span><span>what it tests</span></div>"
     ]
     for lab, cls, a, b, c, d in rows:
         body.append(

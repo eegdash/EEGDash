@@ -1,4 +1,3 @@
-:html_theme.sidebar_primary.remove: true
 :html_theme.sidebar_secondary.remove: true
 :og:description: EEGDash Corpus: a training-ready collection of public EEG datasets for pretraining EEG foundation models. Release v0, its datasets, licences and download.
 
@@ -45,15 +44,11 @@ EEGDash Corpus
      <a href="pretraining_reve.html">Pretrain REVE</a>
      <a href="#cite">Cite</a>
    </nav>
-   <nav class="corpus-subnav" aria-label="On this page">
-     <a href="#key-takeaways">Takeaways</a>
-     <a href="#start-in-minutes">Start</a>
-     <a href="#the-corpus">Corpus</a>
-     <a href="#from-recording-to-store">Pipeline</a>
-     <a href="#the-model-reve">Model</a>
-     <a href="#results-in-depth">Results</a>
-     <a href="#usage">Usage</a>
-     <a href="#cite">BibTeX</a>
+   <nav class="corpus-subnav" aria-label="Corpus pages">
+     <a href="index.html" aria-current="page">Overview</a>
+     <a href="introduction.html">Introduction</a>
+     <a href="v0.html">Corpus v0</a>
+     <a href="pretraining_reve.html">Pretraining REVE</a>
    </nav></div>
 
 Key Takeaways

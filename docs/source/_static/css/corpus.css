@@ -661,3 +661,10 @@ table.corpus-results { width: 100%; border-collapse: collapse; font-size: 0.88re
 .corpus-tk-card:nth-child(3) .corpus-tk-score:nth-child(4) .corpus-tk-score-t span { background: #9aa0a8; }
 /* the landing page carries its own display title; the RST page title would duplicate it */
 .bd-article section:has(.corpus-display) > h1 { display: none; }
+
+/* integrated corpus nav: one bar, subpage pills; the current page is the filled pill (LAION topbar) */
+.corpus-subnav { gap: 6px; padding: 10px 12px; }
+.corpus-subnav a { padding: 7px 16px 7px 16px; border: 1px solid var(--corpus-line); border-radius: 999px; background: var(--corpus-card); }
+.corpus-subnav a::before { display: none; }
+.corpus-subnav a:hover { border-color: var(--corpus-accent); color: var(--corpus-accent); }
+.corpus-subnav a[aria-current="page"] { background: var(--corpus-accent); border-color: var(--corpus-accent); color: #fff; font-weight: 600; }

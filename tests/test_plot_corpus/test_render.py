@@ -365,3 +365,14 @@ def test_kpis_and_summary(rows, buckets, electrodes):
     ).group(1)
     assert re.findall(r"</i>([^<]+)</span>", legend) == [
         "converted (v0)", "blocked (ND licence)", "gated (distribution forbidden)", "excluded"]  # fmt: skip
+
+
+def test_countup_settles_once_and_headlines_keep_ink():
+    """Regression (owner screenshot): numerals read 18 / 3,233h / 0.076 mid-animation and restart, because the
+    figure and its cards both triggered countUp; card headlines took the theme's visited-link violet."""
+    from .conftest import DOCS
+
+    js = (DOCS / "source/_static/js/corpus.js").read_text()
+    css = (DOCS / "source/_static/css/corpus.css").read_text()
+    assert "el.dataset.counted" in js  # one settle per numeral, ever
+    assert ".corpus-tk-card:visited" in css  # visited cards keep EEGDash ink, not theme violet

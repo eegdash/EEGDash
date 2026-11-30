@@ -245,6 +245,8 @@ html[data-theme="dark"] .corpus { --corpus-tint: #171c22; --corpus-navy: #0f2739
   border: 1px solid var(--corpus-line); border-radius: 12px; background: var(--corpus-card);
   color: var(--corpus-fg); text-decoration: none; transition: border-color .2s, background .2s, transform .25s;
 }
+.corpus-tk-card, .corpus-tk-card:visited { color: var(--corpus-fg); }
+.corpus-tk-head, .corpus-tk-card:visited .corpus-tk-head { color: var(--corpus-fg); }
 .corpus-tk-card:hover { border-color: var(--corpus-mute); background: var(--corpus-tint); transform: translateY(-3px); }
 .corpus-tk-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .corpus-tk-kick { font-size: 0.72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--corpus-accent); }

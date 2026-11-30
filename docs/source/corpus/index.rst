@@ -23,17 +23,6 @@ EEGDash Corpus
 
    EEGDash Corpus: a training-ready public corpus for EEG foundation models
 
-   .. rst-class:: corpus-lead
-
-   A training-ready collection of public EEG datasets for pretraining EEG
-   foundation models, served through EEGDash and converted once with one
-   recipe. Release **EEGDash Corpus v0** holds |v0_datasets| datasets
-   (|v0_hours| hours, |v0_subjects| subjects, |v0_tokens| tokens): of the
-   |universe| datasets REVE's paper and release card name, |v0_datasets| are
-   converted and released, |not_redistributable| cannot be redistributed
-   (|blocked| blocked by their licences, |gated| gated by access agreements)
-   and |excluded| are excluded, each with its reason stated.
-
    .. rst-class:: corpus-authors
 
    Kuber Shahi¹ · Bruno Aristimunha²˒¹ · Arnaud Delorme¹

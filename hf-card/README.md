@@ -77,6 +77,16 @@ pos = b["positions"][:]  # (C, 3), metres
 | 77 datasets in v0 | plan, download, verify | 200 Hz, 0.5–99.5 Hz, 10 s | 632 buckets | REVE from scratch |
 | REVE's paper + release card, each with licence and status | `EEGDashCorpus` over OpenNeuro and NEMAR, checksummed cache | one recipe per recording; drops reported, never silent | ordered parts into one Zarr store with bucket and session CSVs | the same store the tutorial pretrains on, 1 or 16 GPUs |
 
+From the paper (arXiv:2611.06356), in the EEGDash palette — blue is the released weights, orange is the corpus:
+
+![One recording followed through fetch, conversion and storage, with real EEG traces](figures/pipeline.png)
+
+![Share of datasets, subjects, hours and tokens per paradigm](figures/corpus_bubbles.png)
+
+![Pretraining loss for two seeds](figures/training_loss.png)
+
+![Chance-adjusted balanced accuracy per public task](figures/results_grid.png)
+
 From recording to model: Recording (EDF/BDF/EEGLAB/BrainVision) → BIDS + verified cache → Convert (resample, band-pass, window) → Shard parts (electrode-bank fingerprint) → Zarr bucket (`data`, `stats`, `positions`) → `merge_parts()` → Load + normalise (clip to ±15 SD) → REVE. EEGDash does download → conversion → merge; braindecode and REVE take over from the store.
 
 ## At a glance

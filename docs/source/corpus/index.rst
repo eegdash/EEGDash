@@ -28,7 +28,10 @@ EEGDash Corpus
 
 .. raw:: html
 
-   <div class="corpus"><nav class="corpus-pills" aria-label="Corpus links">
+   <div class="corpus"><svg class="corpus-wave" viewBox="0 0 560 54" aria-hidden="true" focusable="false">
+     <path class="w-blue" d="M2,27 L18,27 L24,14 L32,40 L38,27 L70,27 L76,10 L84,44 L90,27 L130,27 L136,18 L144,36 L150,27 L200,27 L206,6 L216,48 L222,27 L280,27 L286,16 L294,38 L300,27 L360,27 L366,12 L374,42 L380,27 L440,27 L446,20 L452,34 L458,27 L510,27 L516,15 L524,39 L530,27 L558,27"/>
+     <path class="w-orange" d="M2,30 L40,30 L46,20 L54,40 L60,30 L110,30 L116,14 L126,46 L132,30 L190,30 L196,22 L202,38 L208,30 L270,30 L276,10 L286,50 L292,30 L350,30 L356,18 L364,42 L370,30 L430,30 L436,22 L442,38 L448,30 L500,30 L506,16 L514,44 L520,30 L558,30"/>
+   </svg><nav class="corpus-pills" aria-label="Corpus links">
      <a class="corpus-pill-main" href="v0.html#corpus-download">Download the store</a>
      <a href="https://arxiv.org/abs/2611.06356">Paper</a>
      <a href="https://github.com/eegdash/eegdash-corpus">Code</a>
@@ -216,6 +219,45 @@ The three pages
          .. rst-class:: corpus-card-find
 
          What you will find: three steps and the two scripts behind them, from an empty machine to a pretrained encoder, and the paper's run times and scores.
+
+From the paper
+==============
+
+The paper's own figures, in the paper's palette: blue is the released
+weights, orange is the corpus. `EEGDash Corpus (arXiv:2611.06356)
+<https://arxiv.org/abs/2611.06356>`__
+
+.. corpus-figure:: concept
+
+.. figure:: /_static/corpus_paper/pipeline.png
+   :alt: One recording followed through fetch, conversion and storage, with real EEG traces
+   :class: corpus-paper-img
+
+   Each recording is fetched as deposited, converted once with REVE's recipe
+   and stored in a bucket that keeps its dataset's channel set and licence
+   (paper Fig. 2, real traces of one example recording).
+
+.. figure:: /_static/corpus_paper/corpus_bubbles.png
+   :alt: Share of datasets, subjects, hours and tokens per paradigm, and hours against mean channels per dataset
+   :class: corpus-paper-img
+
+   One dataset, PEERS, holds 65% of the hours and 73% of the tokens; NMT and
+   the nine Healthy Brain Network releases hold 63% of the subjects
+   (paper Fig. 3).
+
+.. figure:: /_static/corpus_paper/training_loss.png
+   :alt: Pretraining reconstruction loss for two seeds over 17 epochs, log scale
+   :class: corpus-paper-img
+
+   For both seeds, the pretraining loss falls 3–4× within the first epoch and
+   halves again over the next 16 (paper Fig. 5).
+
+.. figure:: /_static/corpus_paper/results_grid.png
+   :alt: Chance-adjusted balanced accuracy per OpenEEGBench task for published, rerun, retrained and untrained models
+   :class: corpus-paper-img
+
+   Frozen, the retrained encoder matches the released one within its
+   two-seed spread (paper Fig. 6).
 
 In numbers
 ==========

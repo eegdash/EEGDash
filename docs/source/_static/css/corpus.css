@@ -384,6 +384,71 @@ table.corpus-table tbody tr:last-child td { border-bottom: 2px solid var(--corpu
 .corpus-share a, .corpus-share button { padding: 7px 14px; border: 1px solid var(--corpus-line); border-radius: 999px; background: var(--corpus-card); color: var(--corpus-fg); font-size: 0.85rem; font-weight: 500; text-decoration: none; cursor: pointer; }
 .corpus-share a:hover, .corpus-share button:hover { background: var(--corpus-tint); }
 
+/* ---------- EEGDash identity layer (docs/_static/custom.css palette; the paper's Figs. 1-2) ----------
+   Blue #006CA3 is EEGDash, orange #F7941D is the corpus store, grey the floor. Headings are the
+   theme's Space Grotesk, display text Fraunces, mono IBM Plex Mono. Nothing here uses LAION's navy/red. */
+.corpus {
+  --corpus-accent: var(--eegdash-primary, #006ca3);
+  --corpus-orange: var(--eegdash-accent, #f7941d);
+  --corpus-navy: var(--eegdash-primary-dark, #004a76);
+  --corpus-display: var(--eegdash-display, "Fraunces", Georgia, serif);
+}
+html[data-theme="dark"] .corpus { --corpus-navy: #0d2f47; }
+.corpus-hero {
+  padding: 30px 22px 20px; border-radius: 24px; border: 1px solid var(--corpus-line);
+  background: linear-gradient(135deg, rgba(0, 108, 163, .06) 0%, rgba(247, 148, 29, .07) 100%);
+}
+html[data-theme="dark"] .corpus-hero { background: linear-gradient(135deg, rgba(0, 108, 163, .18) 0%, rgba(247, 148, 29, .12) 100%); }
+.corpus-wave { display: block; width: min(560px, 90%); height: 54px; margin: 14px auto 2px; }
+.corpus-wave path { fill: none; stroke-width: 2; stroke-linecap: round; }
+.corpus-wave .w-blue { stroke: var(--corpus-accent); stroke-dasharray: 620; stroke-dashoffset: 620; animation: corpus-draw 3.2s ease forwards, corpus-drift 7s ease-in-out 3.2s infinite alternate; }
+.corpus-wave .w-orange { stroke: var(--corpus-orange); opacity: .85; stroke-dasharray: 620; stroke-dashoffset: 620; animation: corpus-draw 3.2s .5s ease forwards, corpus-drift 9s ease-in-out 3.7s infinite alternate-reverse; }
+@keyframes corpus-draw { to { stroke-dashoffset: 0; } }
+@keyframes corpus-drift { from { transform: translateX(0); } to { transform: translateX(-14px); } }
+.corpus-tk-kick { color: var(--corpus-orange); }
+.corpus-tk-card:nth-child(1) .corpus-tk-big { color: var(--corpus-orange); }
+.corpus-tk-card:nth-child(2) .corpus-tk-big { color: var(--corpus-accent); }
+.corpus-tk-card:nth-child(3) .corpus-tk-big { color: var(--corpus-navy); }
+html[data-theme="dark"] .corpus-tk-card:nth-child(3) .corpus-tk-big { color: var(--corpus-accent); }
+.corpus-result { background: linear-gradient(120deg, var(--corpus-navy), var(--corpus-accent)); }
+.corpus-result-link { border-bottom: 2px solid var(--corpus-orange); }
+.corpus-punch-big span { font-family: var(--corpus-display); }
+.corpus-punch-a { color: var(--corpus-orange); }
+.corpus-punch-b { color: var(--corpus-accent); }
+html[data-theme="dark"] .corpus-punch-a { color: var(--corpus-orange); }
+html[data-theme="dark"] .corpus-punch-b { color: #3aa3d9; }
+.corpus-sf-fill { background: linear-gradient(90deg, var(--corpus-accent), var(--corpus-orange)); }
+.corpus-flow-n { color: var(--corpus-orange); }
+
+/* scroll reveal + bar growth (JS adds .corpus-reveal, then .in; transform/opacity only) */
+.corpus .corpus-reveal { opacity: 0; transform: translateY(18px); transition: opacity .6s ease, transform .6s cubic-bezier(.16, 1, .3, 1); }
+.corpus .corpus-reveal.in { opacity: 1; transform: none; }
+.corpus .corpus-bar-anim { transform: scaleX(0); transform-origin: left; transition: transform 1s cubic-bezier(.6, 0, .2, 1) .15s; }
+.corpus .in .corpus-bar-anim { transform: scaleX(1); }
+.corpus-tk-card { transition: opacity .6s ease, transform .6s cubic-bezier(.16, 1, .3, 1), border-color .2s, background .2s; }
+.corpus-tk-card:hover { transform: translateY(-3px); }
+.corpus .corpus-reveal.corpus-tk-card.in:hover { transform: translateY(-3px); }
+
+/* the paper's concept rows (Fig. 1) */
+.corpus-concept { border: 1px solid var(--corpus-line); border-radius: 12px; padding: 10px 14px; }
+.corpus-concept-row { display: grid; grid-template-columns: 1rem 6.2rem repeat(3, minmax(0, 1fr)) 8.5rem; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--corpus-line); font-size: 0.88rem; }
+.corpus-concept-row:last-of-type { border-bottom: 0; }
+.corpus-concept-dot { width: 11px; height: 11px; border-radius: 50%; }
+.corpus-concept-dot.corpus-pref { background: var(--corpus-accent); }
+.corpus-concept-dot.corpus-pref-o { background: var(--corpus-card); border: 2px solid var(--corpus-accent); }
+.corpus-concept-dot.corpus-pours { background: var(--corpus-orange); }
+.corpus-concept-dot.corpus-pfloor { background: #7f7f7f; }
+.corpus-concept-lab { font-weight: 700; }
+.corpus-concept-d { color: var(--corpus-mute); }
+.corpus-concept-foot { margin: 8px 0 2px; font-size: 0.85rem; color: var(--corpus-mute); }
+.corpus-paper-img { width: 100%; height: auto; border: 1px solid var(--corpus-line); border-radius: 10px; background: #fff; }
+@media (max-width: 700px) { .corpus-concept-row { grid-template-columns: 1rem 5.4rem minmax(0, 1fr); } .corpus-concept-row span:nth-child(n+5) { display: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .corpus-wave .w-blue, .corpus-wave .w-orange { animation: none; stroke-dashoffset: 0; }
+  .corpus .corpus-reveal { opacity: 1; transform: none; transition: none; }
+  .corpus .corpus-bar-anim { transform: none; transition: none; }
+}
+
 /* The paradigm summary is not the filterable dataset table. */
 .corpus .corpus-paradigm-table td:nth-child(2) { min-width: 0; white-space: nowrap; }
 .corpus .corpus-paradigm-table th[scope="row"] { position: static; cursor: default; white-space: normal; }

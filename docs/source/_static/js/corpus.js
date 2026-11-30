@@ -120,6 +120,40 @@
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(location.href).then(done, done);
     });
   });
+  // --- animations: scroll reveal with stagger, count-up numerals, bar growth (reduced-motion safe) --------
+  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var revealEls = all(".corpus-figure, .corpus-tk-card, .corpus-result, .corpus-card, .corpus-punch, .corpus-quick .corpus-qcard");
+  revealEls.forEach(function (el, i) {
+    el.classList.add("corpus-reveal");
+    el.style.transitionDelay = (i % 6) * 60 + "ms";
+  });
+  function countUp(el) {
+    var m = el.textContent.match(/^([\d,]+(?:\.\d+)?)(.*)$/);
+    if (!m || reduce) return;
+    var target = parseFloat(m[1].replace(/,/g, "")), suffix = m[2], dec = (m[1].split(".")[1] || "").length, t0 = null;
+    function frame(t) {
+      if (!t0) t0 = t;
+      var p = Math.min((t - t0) / 900, 1), v = target * (1 - Math.pow(1 - p, 3));
+      el.textContent = v.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec }) + suffix;
+      if (p < 1) requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+  if ("IntersectionObserver" in window && !reduce) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (!en.isIntersecting) return;
+        en.target.classList.add("in");
+        all(".corpus-tk-big", en.target).forEach(countUp);
+        io.unobserve(en.target);
+      });
+    }, { threshold: 0.18 });
+    revealEls.forEach(function (el) { io.observe(el); });
+    all(".corpus-figure").forEach(function (f) { io.observe(f); });
+  } else {
+    revealEls.forEach(function (el) { el.classList.add("in"); });
+    all(".corpus-figure").forEach(function (f) { f.classList.add("in"); });
+  }
   var nav = document.querySelector(".corpus-subnav");
   if (nav && "IntersectionObserver" in window) {
     var links = all("a[href^='#']", nav), byId = {};

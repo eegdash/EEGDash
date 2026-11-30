@@ -151,7 +151,7 @@ def takeaways(rows, buckets, electrodes) -> tuple[str, str]:
     sessions = int(sum(fnum(r["n_sessions"]) or 0 for r in v0))
     total = max(k["datasets"], 1)
     seg = "".join(
-        f'<span class="corpus-tk-seg corpus-bg-{SLUGS[st]}" style="width:{100 * k[st] / total:.1f}%" '
+        f'<span class="corpus-tk-seg corpus-bar-anim corpus-bg-{SLUGS[st]}" style="width:{100 * k[st] / total:.1f}%" '
         f'title="{e(SHORT[st])}: {k[st]}"></span>'
         for st in STATUSES
         if k[st]
@@ -164,7 +164,7 @@ def takeaways(rows, buckets, electrodes) -> tuple[str, str]:
             '<span class="corpus-tk-minis">'
             + "".join(
                 f'<span class="corpus-tk-mini"><span class="corpus-tk-mini-n">{e(n)}</span>'
-                f'<span class="corpus-tk-mini-t"><span style="width:{100 * v / top:.0f}%"></span></span>'
+                f'<span class="corpus-tk-mini-t"><span class="corpus-bar-anim" style="width:{100 * v / top:.0f}%"></span></span>'
                 f'<span class="corpus-tk-mini-v">{v:,.0f}</span></span>'
                 for n, v in pairs
             )
@@ -333,7 +333,7 @@ def dataset_flow(rows, buckets) -> tuple[str, str]:
     cols = "".join(
         f'<div class="corpus-sf-col"><span class="corpus-sf-t">{e(t)}</span>'
         f'<span class="corpus-sf-big">{e(b)}</span><span class="corpus-sf-s">{e(s)}</span>'
-        f'<span class="corpus-sf-track"><span class="corpus-sf-fill" style="width:{w:.0f}%"></span></span>'
+        f'<span class="corpus-sf-track"><span class="corpus-sf-fill corpus-bar-anim" style="width:{w:.0f}%"></span></span>'
         + (f'<span class="corpus-sf-drop">{e(d)}</span>' if d else "")
         + "</div>"
         for t, b, s, w, d in stages
@@ -427,6 +427,57 @@ def store_arch() -> tuple[str, str]:
     return body, (
         "From one recording to REVE: EEGDash fetches, verifies and converts; the store carries "
         "samples, per-session statistics and positions; normalisation happens at load."
+    )
+
+
+def concept() -> tuple[str, str]:
+    """The paper's check, as four rows (its Fig. 1): what each scored model changes against the row above.
+
+    Blue is the released weights, orange the corpus (the paper's own palette), grey the floor; a boxed cell is
+    what that row changes. The numbers are the paper's, stated there and in ``CHECKS``; the tasks are held out.
+    """
+    rows = [
+        (
+            "published",
+            "corpus-pref",
+            "92 datasets, 61,415 h",
+            "released REVE-Base",
+            "leaderboard",
+            "the reference",
+        ),
+        (
+            "our rerun",
+            "corpus-pref-o",
+            "same",
+            "same",
+            "benchmark package",
+            "the scoring pipeline",
+        ),
+        (
+            "retrained",
+            "corpus-pours",
+            "the corpus, 14,075 h",
+            "REVE's code, two seeds",
+            "same",
+            "the corpus",
+        ),
+        ("untrained", "corpus-pfloor", "none", "random init.", "same", "the floor"),
+    ]
+    body = ['<div class="corpus-concept">']
+    for lab, cls, a, b, c, d in rows:
+        body.append(
+            f'<div class="corpus-concept-row"><span class="corpus-concept-dot {cls}"></span>'
+            f'<span class="corpus-concept-lab">{e(lab)}</span>'
+            f"<span>{e(a)}</span><span>{e(b)}</span><span>{e(c)}</span>"
+            f'<span class="corpus-concept-d">{e(d)}</span></div>'
+        )
+    body.append(
+        '<p class="corpus-concept-foot">All rows: the same seven public OpenEEGBench tasks, '
+        "none of them in the corpus.</p></div>"
+    )
+    return "".join(body), (
+        "The paper's check (its Fig. 1): rerunning the released weights checks the scoring pipeline; "
+        "retraining REVE-Base on the corpus tests the corpus."
     )
 
 

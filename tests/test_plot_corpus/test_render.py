@@ -307,6 +307,9 @@ def test_takeaways_and_pipeline_come_from_rows(rows, buckets, electrodes):
     flow, arch = frags["dataset-flow"][0], frags["store-arch"][0]
     assert "corpus-sf-big" in flow and "not in v0" in flow and 'id="corpus-win"' in arch
     assert arch.count("corpus-arch-block") == 8 and "2,000 points" in arch
+    concept = frags["concept"][0]
+    assert concept.count("corpus-concept-row") == 4 and "corpus-pours" in concept
+    assert "the same seven public OpenEEGBench tasks" in concept
     assert "pretraining_reve.html" in tk and frags["takeaways"][1].startswith(
         "EEGDash Corpus v0: 2 datasets"
     )

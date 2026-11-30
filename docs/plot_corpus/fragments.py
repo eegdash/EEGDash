@@ -104,6 +104,7 @@ def build_fragments(
     add("pipeline", charts.pipeline(rows, buckets))
     add("dataset-flow", charts.dataset_flow(rows, buckets))
     add("store-arch", charts.store_arch())
+    add("concept", charts.concept())
     add("kpis", charts.kpis_universe(rows))
     add("intro-kpis", charts.kpis_intro(rows))
     add("licences", charts.licences_chart(rows), legend_all)

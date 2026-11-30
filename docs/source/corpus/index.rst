@@ -13,17 +13,152 @@
 EEGDash Corpus
 ##############
 
-EEGDash Corpus is a training-ready collection of public EEG datasets for pretraining
-EEG foundation models, served through EEGDash and converted once with one recipe. Its
-release, **EEGDash Corpus v0**, holds |v0_datasets| datasets (|v0_hours| hours,
-|v0_subjects| subjects): of the |universe| datasets REVE's paper and release card
-name, |v0_datasets| are converted and released, |not_redistributable| cannot be
-redistributed (|blocked| blocked by their licences, |gated| gated by access
-agreements) and |excluded| are excluded.
+.. container:: corpus corpus-hero
 
-.. corpus-figure:: kpis
+   .. rst-class:: corpus-lead
 
-.. container:: corpus
+   A training-ready collection of public EEG datasets for pretraining EEG
+   foundation models, served through EEGDash and converted once with one
+   recipe. Release **EEGDash Corpus v0** holds |v0_datasets| datasets
+   (|v0_hours| hours, |v0_subjects| subjects, |v0_tokens| tokens): of the
+   |universe| datasets REVE's paper and release card name, |v0_datasets| are
+   converted and released, |not_redistributable| cannot be redistributed
+   (|blocked| blocked by their licences, |gated| gated by access agreements)
+   and |excluded| are excluded, each with its reason stated.
+
+.. raw:: html
+
+   <div class="corpus"><nav class="corpus-pills" aria-label="Corpus links">
+     <a class="corpus-pill-main" href="v0.html#corpus-download">Download the store</a>
+     <a href="https://arxiv.org/abs/2611.06356">Paper</a>
+     <a href="https://github.com/eegdash/eegdash-corpus">Code</a>
+     <a href="v0.html">Dataset</a>
+     <a href="pretraining_reve.html">Pretrain REVE</a>
+     <a href="#cite">Cite</a>
+   </nav>
+   <nav class="corpus-subnav" aria-label="On this page">
+     <a href="#key-takeaways">Takeaways</a>
+     <a href="#start-in-minutes">Start</a>
+     <a href="#how-it-was-built">Build</a>
+     <a href="#the-three-pages">Pages</a>
+     <a href="#in-numbers">Numbers</a>
+     <a href="#cite">Cite</a>
+   </nav></div>
+
+Key Takeaways
+=============
+
+.. corpus-figure:: takeaways
+
+Start in minutes
+================
+
+.. container:: corpus corpus-quick
+
+   .. container:: corpus-qcard
+
+      Load the converted store
+
+      .. code-block:: python
+
+         import os
+         import zarr  # zarr >= 3
+
+         root = zarr.open_group(os.environ["DATA"], mode="r")
+         b = root["0"]
+         x = b["data"][0]  # (2000, C) float32, µV: one 10-s sample
+         pos = b["positions"][:]  # (C, 3), metres
+
+   .. container:: corpus-qcard
+
+      Or fetch the raw datasets instead
+
+      .. code-block:: python
+
+         from eegdash import EEGDashCorpus
+
+         corpus = EEGDashCorpus(
+             "eegdash-corpus-v0", cache_dir="eegdash-cache"
+         )
+         corpus.download(n_jobs=16, n_datasets=4)
+         print(corpus.status())  # offline, from the manifests
+
+One name, two forms: ``EEGDashCorpus("eegdash-corpus-v0")`` plans, downloads,
+verifies and reports the raw archives; the Zarr store above is what those
+archives were converted into. :ref:`corpus-download` gives both, with licences.
+
+How it was built
+================
+
+.. corpus-figure:: pipeline
+
+EEGDash does the multi-dataset work, download, conversion and merge into the
+Zarr store; braindecode and REVE take over from the store. Every step reports
+what it dropped and why, and the retrained-model check above is the proof the
+conversion kept the signal.
+
+.. corpus-figure:: dataset-flow
+
+From recording to model
+=======================
+
+Hover or tap a block for what it guarantees. Drag the window: the sample
+length follows the recipe's arithmetic, 200 points per second.
+
+.. corpus-figure:: store-arch
+
+Use it
+======
+
+.. container:: corpus corpus-usage
+
+   .. tab-set::
+
+      .. tab-item:: Converted store
+
+         .. code-block:: python
+
+            import os
+            import zarr  # zarr >= 3
+
+            root = zarr.open_group(os.environ["DATA"], mode="r")
+            b = root["0"]
+            x = b["data"][0]  # (2000, C) float32, µV
+
+      .. tab-item:: Raw datasets
+
+         .. code-block:: python
+
+            from eegdash import EEGDashCorpus
+
+            corpus = EEGDashCorpus("eegdash-corpus-v0", cache_dir="eegdash-cache")
+            corpus.download(n_jobs=16, n_datasets=4)
+
+      .. tab-item:: Pretrain REVE
+
+         .. code-block:: bash
+
+            CKPT=/ckpt/reve-base-v0 bash pretrain.sh
+
+.. raw:: html
+
+   <div class="corpus"><div class="corpus-punch">
+     <div class="corpus-punch-k">EEGDash Corpus v0</div>
+     <div class="corpus-punch-big">
+       <span class="corpus-punch-a">Converted once.<i>one recipe, every dataset</i></span>
+       <span class="corpus-punch-b">Open.<i>data, code and checks</i></span>
+     </div>
+     <div class="corpus-share">
+       <a href="https://twitter.com/intent/tweet?text=EEGDash%20Corpus%3A%20public%20EEG%20datasets%2C%20converted%20once%20into%20one%20Zarr%20store&url=https://eegdash.org/corpus/">Share on X</a>
+       <a href="https://www.linkedin.com/sharing/share-offsite/?url=https://eegdash.org/corpus/">Share on LinkedIn</a>
+       <button type="button" class="corpus-share-copy">Copy link</button>
+     </div>
+   </div></div>
+
+The three pages
+===============
+
+.. container:: corpus corpus-cards-wrap
 
    .. grid:: 1 1 3 3
       :gutter: 4
@@ -81,6 +216,31 @@ agreements) and |excluded| are excluded.
          .. rst-class:: corpus-card-find
 
          What you will find: three steps and the two scripts behind them, from an empty machine to a pretrained encoder, and the paper's run times and scores.
+
+In numbers
+==========
+
+.. corpus-figure:: kpis
+
+.. _cite:
+
+Cite
+====
+
+.. container:: corpus corpus-bib
+
+   .. code-block:: bibtex
+
+      @inproceedings{eegdash_corpus_v0,
+        title     = {{EEGDash Corpus}: A Training-Ready Public Corpus for {EEG} Foundation Models},
+        author    = {Shahi, Kuber and Aristimunha, Bruno and Delorme, Arnaud},
+        booktitle = {7th International Workshop on Machine Learning for EEG Signal Processing (MLESP 2026), with IEEE BIBM 2026},
+        year      = {2026},
+        note      = {arXiv:2611.06356. Dataset: EEGDash/eegdash-corpus-v0 on Hugging Face}
+      }
+
+Cite every dataset whose buckets you use as well: the release's
+``LICENSES.csv`` and ``CITATION.bib`` key one entry per dataset.
 
 .. toctree::
    :hidden:

@@ -100,6 +100,10 @@ def build_fragments(
     out = _Fragments()
     add = out.add
     # the universe: landing page and introduction
+    add("takeaways", charts.takeaways(rows, buckets, electrodes))
+    add("pipeline", charts.pipeline(rows, buckets))
+    add("dataset-flow", charts.dataset_flow(rows, buckets))
+    add("store-arch", charts.store_arch())
     add("kpis", charts.kpis_universe(rows))
     add("intro-kpis", charts.kpis_intro(rows))
     add("licences", charts.licences_chart(rows), legend_all)

@@ -12,6 +12,7 @@ import re
 
 from .data import (
     BLOCKED,
+    CHECKS,
     CONVERTED,
     EXCLUDED,
     GATED,
@@ -19,6 +20,7 @@ from .data import (
     SHORT,
     SLUGS,
     STATUSES,
+    STORE,
     TENTEN,
     WORDS,
     by_id,
@@ -135,6 +137,297 @@ def store_kpis(
     cap = (f"Measured in the converted Zarr store: {len(rows)} datasets, {hours:,.0f} h from {subjects:,} subjects, "
            f"in {len(buckets):,} channel sets.")  # fmt: skip
     return kpi_html(boxes), cap
+
+
+def takeaways(rows, buckets, electrodes) -> tuple[str, str]:
+    """Key-takeaway cards for the landing page (LAION-style): one big number, one claim, one line, one mini bar.
+
+    Every value comes from the rows, buckets and electrodes the page already measures; the dark card is the
+    retraining check (``CHECKS`` in data.py, the one stated fact the tables do not carry).
+    """
+    k = kpis(rows)
+    v0 = [r for r in rows if r["status"] == CONVERTED]
+    positions = sum(view(e)[0] > 0 for e in electrodes)
+    sessions = int(sum(fnum(r["n_sessions"]) or 0 for r in v0))
+    total = max(k["datasets"], 1)
+    seg = "".join(
+        f'<span class="corpus-tk-seg corpus-bg-{SLUGS[st]}" style="width:{100 * k[st] / total:.1f}%" '
+        f'title="{e(SHORT[st])}: {k[st]}"></span>'
+        for st in STATUSES
+        if k[st]
+    )
+
+    def mini_bars(pairs):
+        """A card's mini chart: labelled bars on one shared scale, LAION takeaway style."""
+        top = max([v for _, v in pairs] + [0]) or 1
+        return (
+            '<span class="corpus-tk-minis">'
+            + "".join(
+                f'<span class="corpus-tk-mini"><span class="corpus-tk-mini-n">{e(n)}</span>'
+                f'<span class="corpus-tk-mini-t"><span style="width:{100 * v / top:.0f}%"></span></span>'
+                f'<span class="corpus-tk-mini-v">{v:,.0f}</span></span>'
+                for n, v in pairs
+            )
+            + "</span>"
+        )
+
+    by_paradigm: dict[str, float] = {}
+    for r in v0:
+        by_paradigm[r["paradigm"] or "other"] = by_paradigm.get(
+            r["paradigm"] or "other", 0
+        ) + (fnum(r["hours"]) or 0)
+    bands: dict[str, int] = {}
+    for b in buckets:
+        n = fnum(b["n_chans"]) or 0
+        lab = next(
+            (
+                f"{lo}-{hi}" if hi else f"{lo}+"
+                for lo, hi in CHANNEL_BANDS
+                if lo <= n <= (hi or 10**9)
+            ),
+            "other",
+        )
+        bands[lab] = bands.get(lab, 0) + 1
+    cards = [
+        (
+            "The release",
+            f"{k['v0_datasets']}",
+            "",
+            "public datasets, converted once",
+            f"Of the {k['datasets']} datasets REVE's paper and release card name, {k['v0_datasets']} are in v0; "
+            f"{k[BLOCKED] + k[GATED]} cannot be redistributed and {k[EXCLUDED]} are excluded, each with its reason.",
+            f'<span class="corpus-tk-bar" role="img" aria-label="status mix of tracked datasets">{seg}</span>',
+            "introduction",
+        ),
+        (
+            "The store",
+            f"{k['v0_hours']:,.0f}",
+            "h",
+            "of EEG, ready to train on",
+            f"{sessions:,} sessions, {STORE['v0_samples']} samples of 10 s at 200 Hz in one Zarr store "
+            f"({STORE['v0_size']}); no unpacking, no per-dataset collation.",
+            mini_bars(sorted(by_paradigm.items(), key=lambda p: -p[1])[:4]),
+            "v0",
+        ),
+        (
+            "Coverage",
+            f"{positions}",
+            "",
+            "electrode positions, harmonised",
+            f"{len(buckets):,} channel sets (buckets) placed on one position bank, so a model sees the same "
+            f"scalp geometry across {k['v0_subjects']:,} subjects and {len({r['paradigm'] for r in v0 if r['paradigm']})} paradigms.",
+            mini_bars(
+                [
+                    (lab, bands[lab])
+                    for lab in sorted(
+                        bands, key=lambda x: int(re.match(r"\d+", x).group())
+                    )
+                ]
+            ),
+            "v0",
+        ),
+    ]
+    out = ['<div class="corpus-tk-grid">']
+    for kick, big, unit, head, line, fig, href in cards:
+        out.append(
+            f'<a class="corpus-tk-card" href="{href}.html">'
+            f'<span class="corpus-tk-top"><span class="corpus-tk-kick">{e(kick)}</span>'
+            f'<span class="corpus-tk-go" aria-hidden="true">&rarr;</span></span>'
+            f'<span class="corpus-tk-big">{e(big)}<small>{e(unit)}</small></span>'
+            f'<span class="corpus-tk-head">{e(head)}</span>'
+            f'<span class="corpus-tk-line">{e(line)}</span>'
+            + (fig if fig else "")
+            + "</a>"
+        )
+    out.append("</div>")
+    out.append(
+        '<div class="corpus-result"><div class="corpus-result-txt">'
+        "<b>Checked by retraining.</b> REVE-Base trained from scratch on this pipeline scores within "
+        f"{CHECKS['check_bench_gap']} of the released weights on {CHECKS['check_bench_tasks']} public tasks."
+        '</div><a class="corpus-result-link" href="pretraining_reve.html">Pretrain it yourself &rarr;</a></div>'
+    )
+    cap = (f"EEGDash Corpus v0: {k['v0_datasets']} datasets, {k['v0_hours']:,.0f} h, {positions} electrode "
+           f"positions in {len(buckets):,} channel sets, checked by retraining REVE.")  # fmt: skip
+    return "".join(out), cap
+
+
+def pipeline(rows, buckets) -> tuple[str, str]:
+    """The build as one flow (Fetch, Convert, Merge, Train), each step with the count it passes on."""
+    k = kpis(rows)
+    steps = [
+        (
+            "Track",
+            f"{k['datasets']} datasets",
+            "REVE's paper + release card, each with licence and status",
+        ),
+        (
+            "Fetch",
+            "plan, download, verify",
+            "EEGDashCorpus over OpenNeuro and NEMAR, checksummed cache",
+        ),
+        (
+            "Convert",
+            "200 Hz, 0.5-99.5 Hz, 10 s",
+            "one recipe per recording; drops reported, never silent",
+        ),
+        (
+            "Merge",
+            f"{len(buckets):,} buckets",
+            "ordered parts into one Zarr store with bucket and session CSVs",
+        ),
+        (
+            "Train",
+            "REVE from scratch",
+            "the same store the tutorial pretrains on, 1 or 16 GPUs",
+        ),
+    ]
+    items = "".join(
+        f'<li class="corpus-flow-step"><span class="corpus-flow-n">{i}</span>'
+        f'<span class="corpus-flow-t">{e(t)}</span><span class="corpus-flow-big">{e(b)}</span>'
+        f'<span class="corpus-flow-s">{e(s)}</span></li>'
+        for i, (t, b, s) in enumerate(steps, 1)
+    )
+    cap = (f"From {k['datasets']} tracked datasets to one Zarr store of {len(buckets):,} channel sets: "
+           "EEGDash fetches and verifies, one recipe converts, EEGDash merges, REVE trains.")  # fmt: skip
+    return f'<ol class="corpus-flow">{items}</ol>', cap
+
+
+def dataset_flow(rows, buckets) -> tuple[str, str]:
+    """Sankey-style dataset flow (LAION Image 2, adapted): archives on the left, stages with big counts,
+    drops named below each stage, the status mix on the right. Widths share one scale (datasets tracked).
+    """
+    k = kpis(rows)
+    v0 = [r for r in rows if r["status"] == CONVERTED]
+    total = max(k["datasets"], 1)
+    archives: dict[str, int] = {}
+    for r in v0:
+        archives[r["archive"] or "other"] = archives.get(r["archive"] or "other", 0) + 1
+    src = "".join(
+        f'<li><span class="corpus-sf-src-n">{e(a)}</span><span class="corpus-sf-src-v">{n} in v0</span></li>'
+        for a, n in sorted(archives.items(), key=lambda p: -p[1])
+    )
+    stages = [
+        ("Tracked", f"{k['datasets']}", "REVE's paper + release card", 100.0, ""),
+        (
+            "Fetched + verified",
+            f"{k['datasets']}",
+            "EEGDash cache, size + checksum",
+            100.0,
+            "",
+        ),
+        (
+            "Converted (v0)",
+            f"{k['v0_datasets']}",
+            f"{k['v0_hours']:,.0f} h, {STORE['v0_samples']} samples",
+            100 * k["v0_datasets"] / total,
+            f"-{k[BLOCKED] + k[GATED] + k[EXCLUDED]} not in v0",
+        ),
+        (
+            "Merged",
+            f"{len(buckets):,}",
+            "buckets in one Zarr store",
+            100 * k["v0_datasets"] / total,
+            "",
+        ),
+    ]
+    cols = "".join(
+        f'<div class="corpus-sf-col"><span class="corpus-sf-t">{e(t)}</span>'
+        f'<span class="corpus-sf-big">{e(b)}</span><span class="corpus-sf-s">{e(s)}</span>'
+        f'<span class="corpus-sf-track"><span class="corpus-sf-fill" style="width:{w:.0f}%"></span></span>'
+        + (f'<span class="corpus-sf-drop">{e(d)}</span>' if d else "")
+        + "</div>"
+        for t, b, s, w, d in stages
+    )
+    mix = "".join(
+        f'<li><i class="corpus-bg-{SLUGS[st]}"></i>{e(SHORT[st])}<b>{k[st]}</b></li>'
+        for st in STATUSES
+    )
+    body = (
+        f'<div class="corpus-sf"><ul class="corpus-sf-srcs">{src}</ul>'
+        f'<div class="corpus-sf-cols">{cols}</div>'
+        f'<ul class="corpus-sf-mix"><li class="corpus-sf-mix-h">Of the tracked datasets</li>{mix}</ul></div>'
+    )
+    cap = (f"{k['datasets']} datasets tracked from {len(archives)} archives; {k['v0_datasets']} converted into "
+           f"{len(buckets):,} buckets, {k[BLOCKED] + k[GATED]} not redistributable and {k[EXCLUDED]} excluded.")  # fmt: skip
+    return body, cap
+
+
+def store_arch() -> tuple[str, str]:
+    """From-recording-to-model diagram (LAION Image 1, adapted): two lanes, hover a block for its detail.
+
+    The window slider is wired in corpus.js: points = sampling rate x window, the recipe's own arithmetic.
+    """
+
+    def block(title, sub, tip):
+        return (
+            f'<div class="corpus-arch-block" data-tip="{e(tip)}" tabindex="0">'
+            f'<span class="corpus-arch-bt">{e(title)}</span><span class="corpus-arch-bs">{e(sub)}</span></div>'
+        )
+
+    raw = (
+        block(
+            "Recording",
+            "EDF, BDF, EEGLAB, BrainVision",
+            "The archive's own file, read through EEGDash/MNE; nothing is re-exported by hand.",
+        )
+        + '<span class="corpus-arch-arrow">&rarr;</span>'
+        + block(
+            "BIDS + cache",
+            "plan, download, verify",
+            "EEGDashCorpus plans from the catalogue, downloads a few datasets at a time, verifies size or checksum.",
+        )
+        + '<span class="corpus-arch-arrow">&rarr;</span>'
+        + block(
+            "Convert",
+            "200 Hz, 0.5-99.5 Hz",
+            "One recipe per recording: resample, band-pass, 10-s windows in microvolts, unnormalised; drops reported.",
+        )
+        + '<span class="corpus-arch-arrow">&rarr;</span>'
+        + block(
+            "Shard parts",
+            "ordered, fingerprinted",
+            "Finished parts carry the electrode-bank fingerprint; parts that disagree are refused at merge.",
+        )
+    )
+    store = (
+        block(
+            "Zarr bucket",
+            "data, stats, positions",
+            "One bucket per dataset and exact channel set: samples (2000, C), per-session mean/SD, positions in metres.",
+        )
+        + '<span class="corpus-arch-arrow">&rarr;</span>'
+        + block(
+            "Merge",
+            "merge_parts()",
+            "Ordered parts become one store with bucket and session CSVs, staged together or not at all.",
+        )
+        + '<span class="corpus-arch-arrow">&rarr;</span>'
+        + block(
+            "Load + normalise",
+            "clip to +/-15 SD",
+            "REVE's normalisation at load: per-session mean/SD from the store, clipped; nothing baked in.",
+        )
+        + '<span class="corpus-arch-arrow">&rarr;</span>'
+        + block(
+            "REVE",
+            "pretrain from scratch",
+            "The tutorial trains REVE-Base on this store, 1 machine or 16 GPUs; scores within the stated gap.",
+        )
+    )
+    body = (
+        '<div class="corpus-arch">'
+        '<div class="corpus-arch-lane"><span class="corpus-arch-lane-t">Raw lane, EEGDash</span>'
+        f'<div class="corpus-arch-row">{raw}</div></div>'
+        '<div class="corpus-arch-lane"><span class="corpus-arch-lane-t">Store lane, one Zarr store</span>'
+        f'<div class="corpus-arch-row">{store}</div></div>'
+        '<label class="corpus-arch-slider">Window <output id="corpus-win-out">10 s, 2,000 points</output>'
+        '<input type="range" id="corpus-win" min="1" max="30" step="1" value="10" '
+        'aria-label="Window length in seconds"></label></div>'
+    )
+    return body, (
+        "From one recording to REVE: EEGDash fetches, verifies and converts; the store carries "
+        "samples, per-session statistics and positions; normalisation happens at load."
+    )
 
 
 # ------------------------------------------------------------------------------------------- per-dataset bar lists

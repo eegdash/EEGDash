@@ -30,7 +30,7 @@ EEGDash Corpus
 
 .. raw:: html
 
-   <div class="corpus"><nav class="corpus-pills" aria-label="Corpus links">
+   <div class="corpus corpus-subwrap"><nav class="corpus-pills" aria-label="Corpus links">
      <a class="corpus-pill-main" href="v0.html#corpus-download">Download the store</a>
      <a href="https://arxiv.org/abs/2611.06356">Paper</a>
      <a href="https://github.com/eegdash/eegdash-corpus">Code</a>
@@ -148,24 +148,18 @@ Use it
 
       .. tab-item:: Pretrain REVE
 
+         From an empty machine to a pretrained encoder (the
+         :ref:`tutorial <corpus-pretraining-reve>` has the multi-machine form):
+
          .. code-block:: bash
 
-            CKPT=/ckpt/reve-base-v0 bash pretrain.sh
+            git clone https://github.com/eegdash/eegdash-corpus.git && cd eegdash-corpus
+            python3.11 -m venv ../reve-env && source ../reve-env/bin/activate
+            pip install -r requirements-pretraining.txt
+            git clone https://github.com/elouayas/reve_eeg.git ../reve_eeg
+            bash patches/apply_patches.sh ../reve_eeg
+            CKPT=/ckpt/reve-base-v0 bash pretrain.sh  # every GPU on this machine
 
-.. raw:: html
-
-   <div class="corpus"><div class="corpus-punch">
-     <div class="corpus-punch-k">EEGDash Corpus v0</div>
-     <div class="corpus-punch-big">
-       <span class="corpus-punch-a">Converted once.<i>one recipe, every dataset</i></span>
-       <span class="corpus-punch-b">Open.<i>data, code and checks</i></span>
-     </div>
-     <div class="corpus-share">
-       <a href="https://twitter.com/intent/tweet?text=EEGDash%20Corpus%3A%20public%20EEG%20datasets%2C%20converted%20once%20into%20one%20Zarr%20store&url=https://eegdash.org/corpus/">Share on X</a>
-       <a href="https://www.linkedin.com/sharing/share-offsite/?url=https://eegdash.org/corpus/">Share on LinkedIn</a>
-       <button type="button" class="corpus-share-copy">Copy link</button>
-     </div>
-   </div></div>
 
 The three pages
 ===============
@@ -179,6 +173,10 @@ The three pages
          :link: introduction
          :link-type: doc
          :class-card: corpus-card
+
+         .. image:: /_static/corpus_paper/pipeline.png
+            :alt: One recording through fetch, conversion and storage
+            :class: corpus-card-img
 
          .. rst-class:: corpus-card-label
 
@@ -198,6 +196,10 @@ The three pages
          :link-type: doc
          :class-card: corpus-card
 
+         .. image:: /_static/corpus_paper/corpus_bubbles.png
+            :alt: Datasets, subjects, hours and tokens per paradigm
+            :class: corpus-card-img
+
          .. rst-class:: corpus-card-label
 
          The release
@@ -215,6 +217,10 @@ The three pages
          :link: pretraining_reve
          :link-type: doc
          :class-card: corpus-card
+
+         .. image:: /_static/corpus_paper/training_loss.png
+            :alt: Pretraining loss over 17 epochs for two seeds
+            :class: corpus-card-img
 
          .. rst-class:: corpus-card-label
 
@@ -241,6 +247,7 @@ weights, orange is the corpus. `EEGDash Corpus (arXiv:2611.06356)
 .. figure:: /_static/corpus_paper/pipeline.png
    :alt: One recording followed through fetch, conversion and storage, with real EEG traces
    :class: corpus-paper-img
+   :target: /_static/corpus_paper/pipeline.png
 
    Each recording is fetched as deposited, converted once with REVE's recipe
    and stored in a bucket that keeps its dataset's channel set and licence
@@ -249,6 +256,7 @@ weights, orange is the corpus. `EEGDash Corpus (arXiv:2611.06356)
 .. figure:: /_static/corpus_paper/corpus_bubbles.png
    :alt: Share of datasets, subjects, hours and tokens per paradigm, and hours against mean channels per dataset
    :class: corpus-paper-img
+   :target: /_static/corpus_paper/corpus_bubbles.png
 
    One dataset, PEERS, holds 65% of the hours and 73% of the tokens; NMT and
    the nine Healthy Brain Network releases hold 63% of the subjects
@@ -257,6 +265,7 @@ weights, orange is the corpus. `EEGDash Corpus (arXiv:2611.06356)
 .. figure:: /_static/corpus_paper/training_loss.png
    :alt: Pretraining reconstruction loss for two seeds over 17 epochs, log scale
    :class: corpus-paper-img
+   :target: /_static/corpus_paper/training_loss.png
 
    For both seeds, the pretraining loss falls 3–4× within the first epoch and
    halves again over the next 16 (paper Fig. 5).
@@ -264,6 +273,7 @@ weights, orange is the corpus. `EEGDash Corpus (arXiv:2611.06356)
 .. figure:: /_static/corpus_paper/results_grid.png
    :alt: Chance-adjusted balanced accuracy per OpenEEGBench task for published, rerun, retrained and untrained models
    :class: corpus-paper-img
+   :target: /_static/corpus_paper/results_grid.png
 
    Frozen, the retrained encoder matches the released one within its
    two-seed spread (paper Fig. 6).
@@ -272,6 +282,21 @@ In numbers
 ==========
 
 .. corpus-figure:: kpis
+
+.. raw:: html
+
+   <div class="corpus"><div class="corpus-punch">
+     <div class="corpus-punch-k">EEGDash Corpus v0</div>
+     <div class="corpus-punch-big">
+       <span class="corpus-punch-a">Converted once.<i>one recipe, every dataset</i></span>
+       <span class="corpus-punch-b">Open.<i>data, code and checks</i></span>
+     </div>
+     <div class="corpus-share">
+       <a href="https://x.com/intent/post?text=EEGDash%20Corpus%3A%20public%20EEG%20datasets%2C%20converted%20once%20into%20one%20Zarr%20store&url=https://eegdash.org/corpus/">Share on X</a>
+       <a href="https://www.linkedin.com/sharing/share-offsite/?url=https://eegdash.org/corpus/">Share on LinkedIn</a>
+       <button type="button" class="corpus-share-copy">Copy link</button>
+     </div>
+   </div></div>
 
 .. _cite:
 

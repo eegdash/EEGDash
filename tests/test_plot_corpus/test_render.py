@@ -305,10 +305,19 @@ def test_takeaways_and_pipeline_come_from_rows(rows, buckets, electrodes):
     assert "corpus-bg-converted" in tk and "corpus-bg-blocked" in tk
     assert pipe.count("corpus-flow-step") == 5 and "6 datasets" in pipe
     flow, arch = frags["dataset-flow"][0], frags["store-arch"][0]
-    assert "corpus-sf-big" in flow and "not in v0" in flow and 'id="corpus-win"' in arch
+    assert (
+        "corpus-sf-svg" in flow
+        and "blocked (ND licence)" in flow
+        and 'id="corpus-win"' in arch
+    )
+    assert flow.count("corpus-sf-band") >= 3 and "One Zarr store" in flow
     assert arch.count("corpus-arch-block") == 8 and "2,000 points" in arch
     concept = frags["concept"][0]
-    assert concept.count("corpus-concept-row") == 4 and "corpus-pours" in concept
+    assert (
+        concept.count("corpus-concept-row") == 5
+        and "corpus-concept-head" in concept
+        and "corpus-pours" in concept
+    )
     assert "the same seven public OpenEEGBench tasks" in concept
     reve = frags["reve-arch"][0]
     assert (

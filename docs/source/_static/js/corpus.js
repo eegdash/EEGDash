@@ -24,6 +24,11 @@
     else if (!ev.target.closest || !ev.target.closest(".corpus-3d-canvas")) tip.hidden = true;
   }
   document.addEventListener("mouseover", fromEvent);
+  document.addEventListener("focusin", function (ev) {
+    var t = ev.target.closest && ev.target.closest(".corpus [data-tip]");
+    if (t) { var r = t.getBoundingClientRect(); window.corpusTip(t.getAttribute("data-tip"), r.left + r.width / 2, r.bottom); }
+  });
+  document.addEventListener("focusout", function () { tip.hidden = true; });
   document.addEventListener("pointerdown", fromEvent);
   document.addEventListener("mousemove", function (ev) { if (!tip.hidden) place(ev.clientX, ev.clientY); });
   document.addEventListener("scroll", function () { tip.hidden = true; }, true);
@@ -117,7 +122,7 @@
   all(".corpus-share-copy").forEach(function (btn) {
     btn.addEventListener("click", function () {
       function done() { btn.textContent = "Link copied \u2713"; setTimeout(function () { btn.textContent = "Copy link"; }, 1600); }
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(location.href).then(done, done);
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText("https://eegdash.org/corpus/").then(done, done);
     });
   });
   // --- animations: scroll reveal with stagger, count-up numerals, bar growth (reduced-motion safe) --------
@@ -161,10 +166,10 @@
     var ctx = cv.getContext("2d"), dots = [], raf = null, W = 0, H = 0;
     function size() {
       var r = cv.parentElement.getBoundingClientRect();
-      W = cv.width = Math.max(50, r.width); H = cv.height = Math.max(30, r.height - 42);
+      W = cv.width = Math.max(50, r.width); H = cv.height = Math.max(30, r.height);
     }
     size(); addEventListener("resize", size);
-    for (var i = 0; i < 42; i++) dots.push({ x: Math.random(), y: 0.15 + Math.random() * 0.7, s: 0.0006 + Math.random() * 0.0016, r: 1 + Math.random() * 1.8, o: Math.random() < 0.25 });
+    for (var i = 0; i < 42; i++) dots.push({ x: 0.18 + Math.random() * 0.8, y: 0.28 + Math.random() * 0.4, s: 0.0006 + Math.random() * 0.0016, r: 1 + Math.random() * 1.8, o: Math.random() < 0.25 });
     function draw() {
       ctx.clearRect(0, 0, W, H);
       dots.forEach(function (d) {
@@ -173,7 +178,7 @@
       });
     }
     function tick() {
-      dots.forEach(function (d) { d.x += d.s; if (d.x > 1) { d.x = 0; d.y = 0.15 + Math.random() * 0.7; } });
+      dots.forEach(function (d) { d.x += d.s; if (d.x > 0.99) { d.x = 0.18; d.y = 0.28 + Math.random() * 0.4; } });
       draw(); raf = requestAnimationFrame(tick);
     }
     if (reduce) { draw(); return; }
@@ -237,6 +242,15 @@
       document.getElementById("corpus-reve-vis").textContent = (N - nm).toLocaleString("en-US");
       document.getElementById("corpus-reve-mask").textContent = nm.toLocaleString("en-US");
       var s = SIZES[state.size];
+      var encB = root.querySelector('[data-block="enc"]');
+      if (encB) {
+        encB.querySelector(".corpus-reve-bt").textContent = "Transformer x" + s.layers;
+        encB.setAttribute("data-kv", "depth " + s.layers + " | dim " + s.dim + " | " + s.params);
+        encB.setAttribute("data-detail", s.layers + " pre-norm blocks (RMSNorm, GEGLU, FlashAttention-2) mix all channels and patches at once. The encoder never sees masked patches.");
+        if (encB.classList.contains("on")) { document.getElementById("corpus-reve-detail-kv").textContent = encB.getAttribute("data-kv"); }
+      }
+      var laneT = root.querySelectorAll(".corpus-reve-lane-t")[1];
+      if (laneT) laneT.textContent = "Encoder \u00B7 REVE-" + s.n;
       document.getElementById("corpus-reve-enc").textContent = s.layers + " layers \u00B7 dim " + s.dim + " \u00B7 " + s.params;
       all(".corpus-reve-ticks button", ticks.parentNode).forEach(function (b, i) { b.classList.toggle("on", STOPS[i] === C); });
       all(".corpus-reve-size", sizesEl).forEach(function (b, i) { b.classList.toggle("dim", i !== state.size); });
@@ -262,7 +276,13 @@
       }
       b.addEventListener("mouseenter", on); b.addEventListener("focus", on); b.addEventListener("click", on);
     });
-    main.addEventListener("mouseleave", function () { main.classList.remove("has-active"); all(".corpus-reve-block", root).forEach(function (x) { x.classList.remove("on"); }); });
+    main.addEventListener("mouseleave", function () {
+      main.classList.remove("has-active");
+      all(".corpus-reve-block", root).forEach(function (x) { x.classList.remove("on"); });
+      dT.textContent = "One encoder, any cap";
+      dB.textContent = "Hover or tap a block: positions, not a fixed channel list, let one model read all 632 channel sets of the corpus.";
+      dK.textContent = "";
+    });
     render();
   })();
   var nav = document.querySelector(".corpus-subnav");

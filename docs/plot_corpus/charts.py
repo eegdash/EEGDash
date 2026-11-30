@@ -171,11 +171,20 @@ def takeaways(rows, buckets, electrodes) -> tuple[str, str]:
             + "</span>"
         )
 
+    short_para = {
+        "memory & cognition": "memory",
+        "development (rest & tasks)": "development",
+        "perception & emotion": "perception",
+        "BCI (MI & P300)": "BCI",
+        "clinical routine EEG": "clinical",
+        "resting & consciousness": "resting",
+        "auditory & language": "auditory",
+        "learning & reward": "learning",
+    }
     by_paradigm: dict[str, float] = {}
     for r in v0:
-        by_paradigm[r["paradigm"] or "other"] = by_paradigm.get(
-            r["paradigm"] or "other", 0
-        ) + (fnum(r["hours"]) or 0)
+        lab = short_para.get(r["paradigm"], (r["paradigm"] or "other").split(" ")[0])
+        by_paradigm[lab] = by_paradigm.get(lab, 0) + (fnum(r["hours"]) or 0)
     bands: dict[str, int] = {}
     for b in buckets:
         n = fnum(b["n_chans"]) or 0
@@ -297,64 +306,141 @@ def dataset_flow(rows, buckets) -> tuple[str, str]:
     drops named below each stage, the status mix on the right. Widths share one scale (datasets tracked).
     """
     k = kpis(rows)
-    v0 = [r for r in rows if r["status"] == CONVERTED]
     total = max(k["datasets"], 1)
     archives: dict[str, int] = {}
-    for r in v0:
-        archives[r["archive"] or "other"] = archives.get(r["archive"] or "other", 0) + 1
-    src = "".join(
-        f'<li><span class="corpus-sf-src-n">{e(a)}</span><span class="corpus-sf-src-v">{n} in v0</span></li>'
-        for a, n in sorted(archives.items(), key=lambda p: -p[1])
-    )
-    stages = [
-        ("Tracked", f"{k['datasets']}", "REVE's paper + release card", 100.0, ""),
-        (
+    for r in rows:
+        if r["status"] == CONVERTED:
+            archives[r["archive"] or "other"] = (
+                archives.get(r["archive"] or "other", 0) + 1
+            )
+    # a true ribbon Sankey (LAION pipeline-flow geometry): band thickness is the count, sinks leave downwards
+    sc = 150.0 / total  # px per dataset, the tracked band is 150 px thick
+    top, x_src, x_trk, x_fet, x_con, x_store = 78.0, 205, 350, 585, 815, 1015
+
+    def rib(x0, y0, h0, x1, y1, h1, cls):
+        m = (x0 + x1) / 2
+        return (
+            f'<path class="{cls}" d="M{x0},{y0:.1f} C{m},{y0:.1f} {m},{y1:.1f} {x1},{y1:.1f} '
+            f'L{x1},{y1 + h1:.1f} C{m},{y1 + h1:.1f} {m},{y0 + h0:.1f} {x0},{y0 + h0:.1f} Z"/>'
+        )
+
+    def node(x, name, big, sub):
+        return (
+            f'<text class="corpus-sf-nt" x="{x}" y="16">{e(name)}</text>'
+            f'<text class="corpus-sf-nb" x="{x}" y="48">{e(big)}</text>'
+            f'<text class="corpus-sf-ns" x="{x}" y="64">{e(sub)}</text>'
+            f'<rect class="corpus-sf-node" x="{x}" y="{top:.0f}" width="6" height="{total * sc:.0f}"/>'
+        )
+
+    out_n = k[BLOCKED] + k[GATED] + k[EXCLUDED]
+    y = top
+    sinks, sy = [], top + k["v0_datasets"] * sc
+    for j, st in enumerate((BLOCKED, GATED, EXCLUDED)):
+        h = max(k[st] * sc, 2.5)
+        ey = 246 + j * 27
+        sinks.append(
+            rib(
+                x_trk,
+                sy,
+                h,
+                x_trk + 120,
+                ey,
+                h,
+                f"corpus-fill-{SLUGS[st]} corpus-sf-sink",
+            )
+        )
+        sinks.append(
+            f'<text class="corpus-sf-sinkt" x="{x_trk + 128}" y="{ey + h + 4:.0f}">-{k[st]} {e(SHORT[st])}</text>'
+        )
+        sy += h
+    svg = (
+        f'<svg class="corpus-sf-svg" viewBox="0 0 1120 330" role="img" aria-label="Dataset flow from tracked to converted">'
+        f'<text class="corpus-sf-src-t" x="0" y="{top + 40:.0f}">REVE&#x27;s paper</text>'
+        f'<text class="corpus-sf-src-v" x="0" y="{top + 58:.0f}">{k["paper"]} datasets</text>'
+        f'<text class="corpus-sf-src-t" x="0" y="{top + 118:.0f}">release card only</text>'
+        f'<text class="corpus-sf-src-v" x="0" y="{top + 136:.0f}">{k["card_only"]} more</text>'
+        + rib(
+            x_src, top, k["paper"] * sc, x_trk, top, k["paper"] * sc, "corpus-sf-band"
+        )
+        + rib(
+            x_src,
+            top + (k["paper"] + 2) * sc,
+            max(k["card_only"] * sc, 3),
+            x_trk,
+            top + k["paper"] * sc,
+            max(k["card_only"] * sc, 3),
+            "corpus-sf-band",
+        )
+        + rib(x_trk + 6, top, total * sc, x_fet, top, total * sc, "corpus-sf-band")
+        + rib(
+            x_fet + 6,
+            top,
+            k["v0_datasets"] * sc,
+            x_con,
+            top,
+            k["v0_datasets"] * sc,
+            "corpus-sf-band-o",
+        )
+        + rib(
+            x_con + 6,
+            top,
+            k["v0_datasets"] * sc,
+            x_store - 60,
+            top,
+            k["v0_datasets"] * sc,
+            "corpus-sf-band-o",
+        )
+        + f'<line class="corpus-sf-break" x1="{x_store - 52}" y1="{top + 10:.0f}" x2="{x_store - 8}" y2="{top + 10:.0f}"/>'
+        + f'<text class="corpus-sf-ns" x="{x_store - 54}" y="{top + k["v0_datasets"] * sc + 18:.0f}">split into channel sets</text>'
+        + "".join(sinks)
+        + f'<text class="corpus-sf-step" x="{(x_trk + x_fet) // 2}" y="{top + 22:.0f}">fetch &amp; verify</text>'
+        + f'<text class="corpus-sf-step" x="{(x_fet + x_con) // 2}" y="{top + 22:.0f}">convert, one recipe</text>'
+        + node(x_trk, "Tracked", f"{k['datasets']}", "paper + release card")
+        + node(
+            x_fet,
             "Fetched + verified",
             f"{k['datasets']}",
-            "EEGDash cache, size + checksum",
-            100.0,
-            "",
-        ),
-        (
+            "EEGDash cache, checksummed",
+        )
+        + node(
+            x_con,
             "Converted (v0)",
             f"{k['v0_datasets']}",
             f"{k['v0_hours']:,.0f} h, {STORE['v0_samples']} samples",
-            100 * k["v0_datasets"] / total,
-            f"-{k[BLOCKED] + k[GATED] + k[EXCLUDED]} not in v0",
-        ),
-        (
-            "Merged",
-            f"{len(buckets):,}",
-            "buckets in one Zarr store",
-            100 * k["v0_datasets"] / total,
-            "",
-        ),
-    ]
-    band_bg = [
-        "linear-gradient(90deg,#006ca3,#2f8fc4)",
-        "linear-gradient(90deg,#2f8fc4,#57a8cf)",
-        "linear-gradient(90deg,#d67a0e,#f7941d)",
-        "linear-gradient(90deg,#f7941d,#ffb35c)",
-    ]
-    cols = "".join(
-        f'<div class="corpus-sf-col"><span class="corpus-sf-t">{e(t)}</span>'
-        f'<span class="corpus-sf-big">{e(b)}</span><span class="corpus-sf-s">{e(s)}</span>'
-        f'<span class="corpus-sf-track"><span class="corpus-sf-fill corpus-bar-anim" style="width:{w:.0f}%;background:{band_bg[min(i, 3)]}"></span></span>'
-        + (f'<span class="corpus-sf-drop">{e(d)}</span>' if d else "")
-        + "</div>"
-        for i, (t, b, s, w, d) in enumerate(stages)
+        )
+        + f'<text class="corpus-sf-nt" x="{x_store}" y="16">One Zarr store</text>'
+        + f'<text class="corpus-sf-nb" x="{x_store}" y="48">{len(buckets):,}</text>'
+        + f'<text class="corpus-sf-ns" x="{x_store}" y="64">buckets, merged parts</text>'
+        + "</svg>"
     )
     mix = "".join(
         f'<li><i class="corpus-bg-{SLUGS[st]}"></i>{e(SHORT[st])}<b>{k[st]}</b></li>'
         for st in STATUSES
     )
+    alt = "".join(
+        f"<li><b>{n}</b><span>{v}</span></li>"
+        for n, v in [
+            ("Tracked", f"{k['datasets']}"),
+            ("Fetched + verified", f"{k['datasets']}"),
+            ("Converted (v0)", f"{k['v0_datasets']}"),
+            (
+                "not in v0",
+                f"-{out_n} ({k[BLOCKED]} blocked, {k[GATED]} gated, {k[EXCLUDED]} excluded)",
+            ),
+            ("One Zarr store", f"{len(buckets):,} buckets"),
+        ]
+    )
     body = (
-        f'<div class="corpus-sf"><ul class="corpus-sf-srcs">{src}</ul>'
-        f'<div class="corpus-sf-cols"><canvas class="corpus-sf-canvas" aria-hidden="true"></canvas>{cols}</div>'
+        f'<div class="corpus-sf"><div class="corpus-sf-wrap"><canvas class="corpus-sf-canvas" aria-hidden="true"></canvas>{svg}</div>'
+        f'<ul class="corpus-sf-alt">{alt}</ul>'
         f'<ul class="corpus-sf-mix"><li class="corpus-sf-mix-h">Of the tracked datasets</li>{mix}</ul></div>'
     )
-    cap = (f"{k['datasets']} datasets tracked from {len(archives)} archives; {k['v0_datasets']} converted into "
-           f"{len(buckets):,} buckets, {k[BLOCKED] + k[GATED]} not redistributable and {k[EXCLUDED]} excluded.")  # fmt: skip
+    arch_txt = ", ".join(
+        f"{n} from {a}" for a, n in sorted(archives.items(), key=lambda kv: -kv[1])
+    )
+    cap = (f"{k['datasets']} datasets tracked from REVE's paper and its release card; {k['v0_datasets']} converted "
+           f"({arch_txt}) into {len(buckets):,} buckets, {k[BLOCKED] + k[GATED]} not redistributable "
+           f"and {k[EXCLUDED]} excluded.")  # fmt: skip
     return body, cap
 
 
@@ -424,9 +510,10 @@ def store_arch() -> tuple[str, str]:
         '<div class="corpus-arch">'
         '<div class="corpus-arch-lane"><span class="corpus-arch-lane-t">Raw lane, EEGDash</span>'
         f'<div class="corpus-arch-row">{raw}</div></div>'
+        '<div class="corpus-arch-join">ordered parts &#8595; merge into the store</div>'
         '<div class="corpus-arch-lane"><span class="corpus-arch-lane-t">Store lane, one Zarr store</span>'
         f'<div class="corpus-arch-row">{store}</div></div>'
-        '<label class="corpus-arch-slider">Window <output id="corpus-win-out">10 s, 2,000 points</output>'
+        '<label class="corpus-arch-slider">Window <output id="corpus-win-out">10 s, 2,000 points at 200 Hz</output>'
         '<input type="range" id="corpus-win" min="1" max="30" step="1" value="10" '
         'aria-label="Window length in seconds"></label></div>'
     )
@@ -489,7 +576,7 @@ def reve_arch(electrodes) -> tuple[str, str]:
         return (
             f'<button type="button" class="corpus-reve-block" data-block="{bid}" data-detail="{e(detail)}" '
             f'data-kv="{e(kv)}"><span class="corpus-reve-bt">{e(title)}</span>'
-            f'<span class="corpus-reve-bs">{e(sub)}</span></button>'
+            f'<span class="corpus-reve-bs">{e(sub)}</span><span class="corpus-reve-glyph corpus-reve-g-{bid}"></span></button>'
         )
 
     body = f"""
@@ -516,7 +603,7 @@ def reve_arch(electrodes) -> tuple[str, str]:
   <dl class="corpus-reve-read">
    <div><dt>tokens / sample</dt><dd id="corpus-reve-tok">682</dd></div>
    <div><dt>visible to encoder</dt><dd id="corpus-reve-vis">307</dd></div>
-   <div><dt>masked / dropped</dt><dd id="corpus-reve-mask">375</dd></div>
+   <div><dt>masked tokens</dt><dd id="corpus-reve-mask">375</dd></div>
    <div><dt>encoder</dt><dd id="corpus-reve-enc">22 layers &middot; dim 512 &middot; 69 M</dd></div>
   </dl>
  </div>
@@ -538,7 +625,7 @@ def reve_arch(electrodes) -> tuple[str, str]:
     {block("emb", "Embeddings", "the reusable output", "Output tokens are pooled into the embedding downstream models use frozen or fine-tuned. The same weights serve all 632 channel sets, because positions, not channel order, carry the geometry.", "one model | any cap | any length")}
    </div>
    <svg class="corpus-reve-head" viewBox="0 0 120 120" role="img" aria-label="Top view of the most-used electrode positions">
-     <circle cx="60" cy="60" r="52" class="corpus-reve-head-o"/><path d="M54,10 L66,10 L60,2 Z" class="corpus-reve-head-o"/>{dots}</svg>
+     <circle cx="60" cy="60" r="52" class="corpus-reve-head-o"/><path d="M54,10 L66,10 L60,2 Z" class="corpus-reve-head-o"/>{dots}</svg><span class="corpus-reve-headlab">62 most-used of 641 positions (top view)</span>
   </div>
   <div class="corpus-reve-lane"><span class="corpus-reve-lane-t">Decoder &middot; reconstruction (pretraining only)</span>
    <div class="corpus-reve-row">
@@ -587,14 +674,18 @@ def concept() -> tuple[str, str]:
         (
             "retrained",
             "corpus-pours",
-            "the corpus, 14,075 h",
+            "the corpus (this page)",
             "REVE's code, two seeds",
             "same",
             "the corpus",
         ),
         ("untrained", "corpus-pfloor", "none", "random init.", "same", "the floor"),
     ]
-    body = ['<div class="corpus-concept">']
+    body = [
+        '<div class="corpus-concept">'
+        '<div class="corpus-concept-row corpus-concept-head"><span></span><span>model</span>'
+        "<span>pretrained on</span><span>weights</span><span>scored with</span><span>tests</span></div>"
+    ]
     for lab, cls, a, b, c, d in rows:
         body.append(
             f'<div class="corpus-concept-row"><span class="corpus-concept-dot {cls}"></span>'
@@ -603,8 +694,8 @@ def concept() -> tuple[str, str]:
             f'<span class="corpus-concept-d">{e(d)}</span></div>'
         )
     body.append(
-        '<p class="corpus-concept-foot">All rows: the same seven public OpenEEGBench tasks, '
-        "none of them in the corpus.</p></div>"
+        '<p class="corpus-concept-foot">All rows: the same seven public OpenEEGBench tasks are scored; '
+        "eight benchmark tasks in all were held out of the corpus, none of them in it.</p></div>"
     )
     return "".join(body), (
         "The paper's check (its Fig. 1): rerunning the released weights checks the scoring pipeline; "

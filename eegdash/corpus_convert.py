@@ -144,7 +144,7 @@ class Bank:
             raise ImportError(
                 "the default position bank needs a braindecode with "
                 "braindecode.models.reve.RevePositionBank (the version the corpus "
-                "export was validated on is 2.1.0); pass a --positions-json bank instead"
+                "export was validated on is 2.1.0); pass a --positions bank instead"
             ) from err
 
         bank = RevePositionBank()
@@ -765,8 +765,10 @@ def convert_shard(
 ) -> dict:
     """Convert one subject shard and publish it after all its files are written.
 
-    A dataset whose raw files are not all verified is refused, the failed files
-    named; *accept_unverified* converts it and records them in the part.
+    A dataset whose raw files are not all verified, or a catalogue dataset with
+    no manifest, is refused, the failed files named; *accept_unverified* converts
+    it and records the shard's unverified files in the part (all its recordings
+    when there is no manifest).
     """
     out = Path(out)
     cache_dir = Path(cache_dir)
@@ -777,24 +779,31 @@ def convert_shard(
             f"{dataset} uses an OpenEEGBench evaluation set and must not be pretrained on"
         )
     local = bids_root is not None or bool(LOCAL_DATASET_ID.fullmatch(dataset))
-    files, unverified = None, []
+    files, unverified, unlisted = None, [], False
     if (offline and not bids_root) or (local and LOCAL_DATASET_ID.fullmatch(root.name)):
         from eegdash import EEGDashCorpus
 
         report = EEGDashCorpus(root.name, cache_dir=root.parent).status().datasets[0]
         if report.served_as:
             root = root.with_name(report.served_as)
-        if report.entries or LOCAL_DATASET_ID.fullmatch(root.name):
-            unverified = sorted(
-                path
-                for path, entry in report.entries.items()
-                if entry.get("state") not in ("present", "absent")
-            )
-            if not report.ok and not accept_unverified:
-                raise ValueError(
-                    f"{dataset}: verify the raw cache first: {report.problems} "
-                    f"{len(unverified)} file(s) not verified, first: {unverified[:5]}"
-                )
+        failed = sorted(
+            path
+            for path, entry in report.entries.items()
+            if entry.get("state") not in ("present", "absent")
+        )
+        if not report.ok and not accept_unverified:
+            why = list(report.problems)
+            if failed:
+                why.append(f"{len(failed)} file(s) not verified, first: {failed[:5]}")
+            raise ValueError(f"{dataset}: verify the raw cache first: {'; '.join(why)}")
+        mine = {f"sub-{s}" for s in subjects or ()}
+        unverified = [  # another subject's files are another shard's; the dataset's, every shard's
+            p
+            for p in failed
+            if not mine or not p.startswith("sub-") or p.split("/")[0] in mine
+        ]
+        unlisted = not report.entries and not LOCAL_DATASET_ID.fullmatch(root.name)
+        if not unlisted:
             files = {
                 path
                 for path, entry in report.entries.items()
@@ -836,6 +845,8 @@ def convert_shard(
         if local
         else discover_records(cache_dir, root.name, subjects, offline)
     )
+    if unlisted:  # accepted without a manifest: none of the shard's files was verified
+        unverified = sorted(map(record_file, recs))
     print(
         f"== {dataset} subjects={subjects or 'all'} offline={offline}: {len(recs)} recordings"
     )
@@ -941,6 +952,7 @@ def main():
         "--n-jobs", type=int, default=1, help="threads for MNE filter/resample"
     )
     ap.add_argument(
+        "--positions",
         "--positions-json",
         default=None,
         help="position bank JSON (default: braindecode's cached copy)",
@@ -962,7 +974,7 @@ def main():
         help="also a dataset whose raw files are not all verified; they are recorded in the part",
     )
     a = ap.parse_args()
-    bank = Bank.from_json(a.positions_json) if a.positions_json else None
+    bank = Bank.from_json(a.positions) if a.positions else None
     convert_shard(
         a.dataset,
         a.subjects,

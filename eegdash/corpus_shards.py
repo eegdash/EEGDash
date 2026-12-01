@@ -19,7 +19,7 @@ the plan. Datasets are scanned in parallel processes.
 
 Online datasets (NEMAR nm*, small): one shard each, all subjects, converted with --online.
 Subjects are packed greedily in sorted order until a shard would exceed --max-gb of raw bytes
-(:func:`subject_bytes`; 20 GiB by default), or --max-hours or --max-records when given (off by default).
+(:func:`subject_bytes`; 20 GiB by default), or max_hours or max_records when given (off by default).
 """
 
 from __future__ import annotations

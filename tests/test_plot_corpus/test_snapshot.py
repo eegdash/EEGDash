@@ -272,7 +272,9 @@ def test_three_pages_and_their_links():
 
 
 def test_pretraining_page():
-    """The tutorial uses the shared download instructions and the release's scripts."""
+    """The tutorial is three numbered steps around the code repository's two scripts and a fourth section with the
+    paper's run times and scores; it starts with the download, names no cluster, and the release page points to it.
+    """
     page = (RST / "pretraining_reve.rst").read_text()
     assert "\n.. _corpus-pretraining-reve:\n" in page and CODE_URL in page
     steps = re.findall(r"\n(\d)\. (.+)\n=+\n", page)
@@ -286,8 +288,10 @@ def test_pretraining_page():
     download = page.split("\n1. Download the corpus\n")[1].split("\n2. Install\n")[0]
     for line in (
         "git clone https://github.com/eegdash/eegdash-corpus.git",
-        "<corpus-download-converted>",
-        "``DATA``",
+        "python3.11 -m venv ../hf-env",
+        "pip install -U huggingface_hub hf_xet",
+        "hf auth login",
+        "bash download.sh /data",
     ):
         assert line in download, line
     install = page.split("\n2. Install\n")[1].split("\n3. Pretrain REVE\n")[0]
@@ -299,21 +303,47 @@ def test_pretraining_page():
     ):
         assert line in install, line
     for line in (
-        "CKPT=/ckpt/reve-base-v0 bash pretrain.sh",
-        f"{CODE_URL}/blob/main/pretrain.sh",
+        "bash download.sh /data",
+        'snapshot_download("EEGDash/eegdash-corpus-v0", repo_type="dataset", revision=',
+        "rate limit",
+        "DATA=/data/eegdash-corpus-v0/eegdash-corpus-v0.zarr CKPT=/ckpt/reve-base-v0 bash pretrain.sh",
+        'bash "$HERE/train.sh"',
         "NNODES=4 NODE_RANK=0 MAIN_HOST=node01",
         "- ``NNODES``:",
         "- ``NODE_RANK``:",
         "- ``MAIN_HOST``:",
+        ":ref:`corpus-download`",
     ):
         assert line in page, line
     results = page.split("\n4. What you get\n")[1].split(
         "\n5. Settings of the scripts\n"
     )[0]
     settings = page.split("\n5. Settings of the scripts\n")[1]
-    for script in ("download.sh", "pretrain.sh", "train.sh"):
-        assert f"{CODE_URL}/blob/main/{script}" in settings
-    assert "set -euo pipefail" not in page
+    for name in (
+        "VERIFY",
+        "JOBS",
+        "WAIT",
+        "DATA",
+        "CKPT",
+        "SEED",
+        "RUN",
+        "REVE_EEG",
+        "GPUS",
+        "NNODES",
+        "NODE_RANK",
+        "MAIN_HOST",
+        "EPOCHS",
+        "ENCODER",
+        "LR",
+        "BS",
+        "WORKERS",
+        "MIXED_PRECISION",
+        "EXCLUDE_DATASETS",
+        "REVE_ENCODER_EVERY",
+        "RESUME",
+        "ACCELERATE_ARGS",
+    ):  # every setting of the three scripts
+        assert f"   * - ``{name}``\n" in settings, name
     for line in (
         "encoder.pth",
         "loss.csv",
@@ -403,14 +433,11 @@ def test_download_section():
         and "LICENSES.csv" in section
     )
     for line in (
-        "hf download EEGDash/eegdash-corpus-v0 eegdash-corpus-v0-manifest.csv",
-        "hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --revision v1.0",
+        "hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --local-dir eegdash-corpus-v0          # everything, 3.6 TB",
         '--include "eegdash-corpus-v0.zarr/zarr.json" "eegdash-corpus-v0.zarr/0/**"',
-        "aws s3 sync s3://eegdash-public/corpus/eegdash-corpus-reve-v0/ eegdash-corpus-s3/",
-        'export DATA="$PWD/eegdash-corpus-s3/eegdash-corpus-reve-v0.zarr"',
-        'export DATA="$PWD/eegdash-corpus-v0/eegdash-corpus-v0.zarr"',
-        'root = zarr.open_group(os.environ["DATA"], mode="r")',
+        'root = zarr.open_group("eegdash-corpus-v0/eegdash-corpus-v0.zarr", mode="r")',
         "z = np.clip((x - mean) / sd, -15, 15)",
+        'without_nc_gpl = {"CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0"}',
         "sha256sum -c eegdash-corpus-v0-SHA256SUMS",
         TABLE_LINK,
         CODE_URL,
@@ -431,7 +458,8 @@ def test_download_section():
         .split("\n=====")[0]
     )
     for line in (
-        "<corpus-download-converted>",
+        "hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --local-dir eegdash-corpus-v0",
+        'root = zarr.open_group("eegdash-corpus-v0/eegdash-corpus-v0.zarr", mode="r")',
         "from eegdash import EEGDashCorpus",
         'corpus = EEGDashCorpus("eegdash-corpus-v0", cache_dir="eegdash-cache")',
         'EEGDashDataset(dataset="nm000138", cache_dir="eegdash-cache")',

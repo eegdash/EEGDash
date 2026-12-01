@@ -48,8 +48,10 @@ The corpus, its conversion and the retraining that checks it are described in th
 *EEGDash Corpus: A Training-Ready Public Corpus for EEG Foundation Models* (MLESP 2026,
 with IEEE BIBM 2026; preprint `arXiv:2611.06356 <https://arxiv.org/abs/2611.06356>`__).
 
-Every dataset keeps its own licence. The Hugging Face repository lists them
-in ``LICENSES.csv``: |v0_licences|.
+**Access.** A Hugging Face account that accepted the repository's terms, and a token
+on the machine that downloads (``hf auth login``). Every dataset keeps its own licence
+and the collection has none of its own; ``LICENSES.csv`` in the repository lists them:
+|v0_licences|.
 
 **What it holds.** One Zarr v3 store, ``eegdash-corpus-v0.zarr``, with one group per
 bucket (one dataset and one exact channel set; |v0_buckets| buckets): |v0_samples|
@@ -65,66 +67,43 @@ trained REVE on it is published in `eegdash/eegdash-corpus
 conversion: the sessions and hours kept per dataset, the recordings skipped and the
 channels dropped.
 
-.. _corpus-download-converted:
-
-**Hugging Face.** Accept the terms on |hf_corpus|, install a current client
-(``pip install -U huggingface_hub hf_xet``), and run ``hf auth login``.
-For the full store, omit ``--include``. If the Hub rate-limits that transfer,
-use the release repository's `download.sh
-<https://github.com/eegdash/eegdash-corpus/blob/main/download.sh>`__.
+**Download** everything, or a part with ``--include``, with the newest Hugging Face
+client (``pip install -U huggingface_hub hf_xet``): an older one spends a request per
+file and is paused by the Hub's rate limit over the store's |v0_files| files. For the
+whole store, ``download.sh`` of the code repository goes on until every file is there
+(:ref:`corpus-pretraining-reve`).
 
 .. code-block:: bash
 
-   # Inspect session metadata without downloading signal data.
-   hf download EEGDash/eegdash-corpus-v0 eegdash-corpus-v0-manifest.csv \
-       --repo-type dataset --revision v1.0
+   hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --local-dir eegdash-corpus-v0          # everything, 3.6 TB
+   hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --local-dir eegdash-corpus-v0 \
+       --include "eegdash-corpus-v0.zarr/zarr.json" "eegdash-corpus-v0.zarr/0/**"                    # the root and bucket 0
 
-   # Download the store root and bucket 0. Omit --include for the full store.
-   hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --revision v1.0 \
-       --local-dir eegdash-corpus-v0 \
-       --include "eegdash-corpus-v0.zarr/zarr.json" "eegdash-corpus-v0.zarr/0/**"
-   export DATA="$PWD/eegdash-corpus-v0/eegdash-corpus-v0.zarr"
-
-**EEGDash AWS.** The credentialed S3 store uses the same Zarr layout. It is a
-separate build with its own bucket numbering, manifest, and licence CSV.
-Use a separate local folder and an AWS CLI profile with access to the prefix:
-
-.. code-block:: bash
-
-   aws s3 sync s3://eegdash-public/corpus/eegdash-corpus-reve-v0/ eegdash-corpus-s3/
-   export DATA="$PWD/eegdash-corpus-s3/eegdash-corpus-reve-v0.zarr"
-
-**Load either store** with ``zarr`` (version 3 or later):
+**Load** with ``zarr`` (version 3 or later):
 
 .. code-block:: python
-
-   import os
 
    import numpy as np
    import zarr  # zarr >= 3
 
-   root = zarr.open_group(os.environ["DATA"], mode="r")
+   root = zarr.open_group("eegdash-corpus-v0/eegdash-corpus-v0.zarr", mode="r")
+   print(root.attrs["n_samples"], root.attrs["licences"]["ds004395"])        # 5045111 CC0-1.0
+
    b = root["0"]
-   print(b.attrs["dataset"], len(b.attrs["channels"]))
+   print(b.attrs["dataset"], b.attrs["licence"], b.attrs["source"], len(b.attrs["channels"]))
    x = b["data"][0]                            # (2000, C) float32, µV: one 10-s sample
    mean, sd = b["stats"][int(b["session"][0])] # its session's per-channel mean and SD
    z = np.clip((x - mean) / sd, -15, 15)       # REVE's normalisation, applied at load
    pos = b["positions"][:]                     # (C, 3), metres
 
-To select buckets without NC or GPL terms, use the release's licence index:
-
-.. code-block:: python
-
+   # the subset without NC/GPL licences (CC0, CC BY, CC BY-SA), from the root's index
    without_nc_gpl = {"CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0"}
-   keep = [
-       str(row["bucket"])
-       for row in root.attrs["buckets"]
-       if root.attrs["licences"][row["dataset"]] in without_nc_gpl
-   ]
+   keep = [str(r["bucket"]) for r in root.attrs["buckets"] if root.attrs["licences"][r["dataset"]] in without_nc_gpl]
 
-CC BY requires attribution and CC BY-SA retains its share-alike terms.
+CC BY still requires attribution and CC BY-SA retains its share-alike terms; this
+filter does not replace any dataset's licence.
 
-**Hugging Face integrity.** ``eegdash-corpus-v0-SHA256SUMS`` holds the SHA-256 of every file
+**Integrity.** ``eegdash-corpus-v0-SHA256SUMS`` holds the SHA-256 of every file
 (|v0_files| files). From the download root, ``sha256sum -c eegdash-corpus-v0-SHA256SUMS``
 checks them (add ``--ignore-missing`` after a partial download). The list's own SHA-256,
 at tag |v0_tag|, is |v0_sums_sha256|.
@@ -144,9 +123,10 @@ are. One object, :class:`~eegdash.corpus.EEGDashCorpus`, plans, downloads, verif
 reports the whole list, from the command line or from Python. A path to a CSV
 with a ``dataset_id`` column works too, for a custom corpus.
 
-Use the shipped corpus name directly from Python or the CLI. The commands
-below use ``eegdash-corpus-v0.csv`` to show how to pass a custom table. Save
-the optional table linked above under that name to run them as written.
+The Python interface accepts the shipped name directly; the current command-line
+interface accepts a CSV path or comma-separated dataset ids, not a corpus name.
+For the CLI commands below, first save the optional corpus table linked above as
+``eegdash-corpus-v0.csv``. No separate table is needed for the Python example.
 
 **Plan.** The files each dataset needs, from EEGDash's catalogue, without downloading:
 
@@ -202,12 +182,11 @@ Every command exits with status 1 when a dataset has a problem, and ``download``
    for rec in corpus.records():                                   # every recording, offline
        raw = rec.raw                                              # an MNE Raw, read on access
 
-For a custom list, pass dataset ids or a CSV you maintain. Both Python and the
-CLI accept a single id or a comma-separated string:
+For a custom list, pass dataset ids or a CSV you maintain:
 
 .. code-block:: python
 
-   subset = EEGDashCorpus("ds004395,nm000138", cache_dir="eegdash-cache")
+   subset = EEGDashCorpus(["ds004395", "nm000138"], cache_dir="eegdash-cache")
    custom = EEGDashCorpus("my-corpus.csv", cache_dir="eegdash-cache")
 
 The CSV needs a ``dataset_id`` column; an optional ``n_subjects`` column is checked

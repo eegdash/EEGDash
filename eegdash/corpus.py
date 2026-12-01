@@ -774,35 +774,66 @@ class EEGDashCorpus:
         *,
         shards_tsv: str | Path | None = None,
         n_jobs: int = 1,
+        shard: int | None = None,
+        n_shards: int | None = None,
+        positions: str | Path | None = None,
+        accept_unverified: bool = False,
     ) -> list[dict]:
-        """Convert every planned shard of this corpus into finished Zarr parts under *parts*.
+        """Convert the planned shards of this corpus into finished Zarr parts under *parts*.
 
         With no *shards_tsv*, the plan in ``<parts>/plan`` is used (call :meth:`shards`
-        first, or pass a plan written by it). Each shard converts through
-        :func:`eegdash.corpus_convert.convert_shard`; publish the parts with
-        :func:`eegdash.corpus_merge.merge_parts`. Returns the parts' summaries.
+        first, or pass a plan written by it). Row *shard* of the plan alone, or with
+        *n_shards* every *n_shards*-th row from it, so that ``n_shards`` processes
+        convert the plan between them. *positions* is a ``{name: [x, y, z]}`` JSON bank
+        (default: braindecode's). Each shard converts through
+        :func:`eegdash.corpus_convert.convert_shard`; one that fails does not stop the
+        others and is returned as ``{"shard_id", "dataset", "problem"}``. Publish the
+        parts with :meth:`merge`. Returns the parts' summaries.
         """
-        from .corpus_convert import convert_shard  # noqa: PLC0415
+        from .corpus_convert import Bank, convert_shard  # noqa: PLC0415
 
         parts = Path(parts)
-        plan = Path(shards_tsv) if shards_tsv else parts / "plan" / "shards.tsv"
-        rows = list(csv.DictReader(plan.open(newline=""), delimiter="\t"))
+        rows = self._plan_rows(parts, shards_tsv)
+        if shard is not None:
+            if not 0 <= shard < (n_shards or len(rows)):
+                raise ValueError(f"shard {shard} of {n_shards or len(rows)}")
+            rows = rows[shard::n_shards] if n_shards else rows[shard : shard + 1]
+        bank = Bank.from_json(positions) if positions else Bank.from_braindecode()
         summaries = []
         for row in rows:
             subjects = (
                 row["subjects"].split() if row["subjects"] not in ("", "all") else None
             )
-            summaries.append(
-                convert_shard(
-                    row["dataset"],
-                    subjects,
-                    Path(self.cache_dir),
-                    parts / row["shard_id"],
-                    offline=row["mode"] == "offline",
-                    n_jobs=n_jobs,
+            try:
+                summaries.append(
+                    convert_shard(
+                        row["dataset"],
+                        subjects,
+                        Path(self.cache_dir),
+                        parts / row["shard_id"],
+                        offline=row["mode"] == "offline",
+                        n_jobs=n_jobs,
+                        bank=bank,
+                        accept_unverified=accept_unverified,
+                    )
                 )
-            )
+            except (Exception, SystemExit) as exc:  # one shard must not stop the others
+                logger.error("%s: %s", row["shard_id"], exc)
+                summaries.append(
+                    dict(
+                        shard_id=row["shard_id"],
+                        dataset=row["dataset"],
+                        problem=repr(exc),
+                    )
+                )
         return summaries
+
+    def _plan_rows(self, parts: Path, shards_tsv: str | Path | None) -> list[dict]:
+        """The plan's rows for this corpus's datasets, in the plan's order."""
+        plan = Path(shards_tsv) if shards_tsv else parts / "plan" / "shards.tsv"
+        with plan.open(newline="") as file:
+            rows = list(csv.DictReader(file, delimiter="\t"))
+        return [row for row in rows if row["dataset"] in self.ids]
 
     def records(self) -> Iterator[Any]:
         """Every recording (:class:`EEGDashRaw`) of every dataset, offline."""
@@ -854,17 +885,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--out",
         help="files: the CSV to write",
     )
-    parser.add_argument("--shard", type=int, help="bids: this process's number")
+    parser.add_argument(
+        "--shard", type=int, help="convert, bids: this process's number"
+    )
     parser.add_argument(
         "--n-shards",
         type=int,
-        help="bids: how many processes share the subjects",
+        help="convert: how many processes share the plan; bids: the subjects",
     )
     parser.add_argument(
         "--max-gb", type=float, help="shards: raw GiB per shard (default 20)"
     )
     parser.add_argument("--max-hours", type=float, help="shards: hours per shard")
     parser.add_argument("--max-records", type=int, help="shards: recordings per shard")
+    parser.add_argument(
+        "--positions", help="convert: a {name: [x, y, z]} JSON position bank, metres"
+    )
+    parser.add_argument(
+        "--accept-unverified",
+        action="store_true",
+        help="convert: also a dataset whose raw files are not all verified",
+    )
     parser.add_argument(
         "--link",
         choices=("hard", "symlink", "copy"),
@@ -945,10 +986,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     if command == "convert":
         if not args.out:
             parser.error("convert needs --out (the parts directory)")
-        summaries = corpus.convert(args.out, n_jobs=args.n_jobs)
+        summaries = corpus.convert(
+            args.out,
+            n_jobs=args.n_jobs,
+            shard=args.shard,
+            n_shards=args.n_shards,
+            positions=args.positions,
+            accept_unverified=args.accept_unverified,
+        )
+        failed = [s for s in summaries if "problem" in s]
+        for s in failed:
+            print(f"PROBLEM {s['shard_id']}: {s['problem']}")
         done = sum(s.get("n_sessions", 0) for s in summaries)
-        print(f"convert: {len(summaries)} part(s), {done} sessions -> {args.out}")
-        return 0
+        print(
+            f"convert: {len(summaries) - len(failed)} part(s), {done} sessions, "
+            f"{len(failed)} problem(s) -> {args.out}"
+        )
+        return 1 if failed else 0
     if command == "plan":
         report = corpus.plan()
     elif command == "download":

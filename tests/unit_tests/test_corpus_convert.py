@@ -241,6 +241,16 @@ def test_shards_convert_merge(tmp_path, capsys):
     root = zarr.open_group(parts / f"{B}_000" / "samples.zarr", mode="r")
     assert root.attrs["unverified_files"] == failed
 
+    merge = ["merge", *base, "--out", str(parts), "--name", "demo"]
+    assert corpus_mod.main([*merge, "--dest", str(tmp_path / "rel")]) == 0
+    store = zarr.open_group(tmp_path / "rel" / "demo" / "demo.zarr", mode="r")
+    # the corpus order (B first), then the shard number: not the plan's order
+    shards = [b["shard"] for b in store.attrs["buckets"]]
+    assert shards == [f"{B}_000", f"{A}_000", f"{A}_001"]
+    assert store.attrs["licences"] == {A: "CC-BY-4.0", B: "CC0-1.0"}
+    licences = [store[str(k)].attrs["licence"] for k in range(3)]
+    assert licences == ["CC0-1.0", "CC-BY-4.0", "CC-BY-4.0"]
+
 
 def test_a_failing_shard_is_reported_and_the_others_convert(
     tmp_path, monkeypatch, capsys

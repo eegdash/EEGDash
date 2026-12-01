@@ -835,6 +835,44 @@ class EEGDashCorpus:
             rows = list(csv.DictReader(file, delimiter="\t"))
         return [row for row in rows if row["dataset"] in self.ids]
 
+    def merge(
+        self,
+        parts: str | Path,
+        dest: str | Path,
+        name: str,
+        *,
+        shards_tsv: str | Path | None = None,
+        base: str | Path | None = None,
+        link: str = "hard",
+    ) -> Any:
+        """Merge the planned parts into ``<dest>/<name>/<name>.zarr``; returns the merge report.
+
+        Buckets follow the corpus's dataset order, then the shard number, whatever
+        the plan's order. The table's ``licence`` column, when there is one, gives
+        each bucket its licence (:func:`eegdash.corpus_merge.merge_parts`).
+        """
+        from .corpus_merge import merge_parts  # noqa: PLC0415
+
+        parts = Path(parts)
+        rows = self._plan_rows(parts, shards_tsv)
+        rows.sort(
+            key=lambda r: (
+                self.ids.index(r["dataset"]),
+                int(r["shard_id"].rsplit("_", 1)[1]),
+            )
+        )
+        licences = {
+            d: v.strip() for d, v in self.table.get("licence", {}).items() if v.strip()
+        }
+        return merge_parts(
+            [parts / r["shard_id"] for r in rows],
+            dest,
+            name,
+            base=base,
+            link=link,
+            licences=licences,
+        )
+
     def records(self) -> Iterator[Any]:
         """Every recording (:class:`EEGDashRaw`) of every dataset, offline."""
         from .dataset import EEGDashDataset  # noqa: PLC0415 (heavy import)
@@ -862,6 +900,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "status",
             "shards",
             "convert",
+            "merge",
             "files",
             "bids",
         ),
@@ -906,11 +945,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="convert: also a dataset whose raw files are not all verified",
     )
+    parser.add_argument("--name", help="merge: the store's name")
+    parser.add_argument("--dest", help="merge: the folder the release goes to")
+    parser.add_argument("--base", help="merge: a finished store to extend")
     parser.add_argument(
         "--link",
         choices=("hard", "symlink", "copy"),
-        default="symlink",
-        help="bids: how to place data files (default symlink)",
+        help="merge (default hard), bids (default symlink): how to place data files",
     )
     parser.add_argument("--src", help="bids: the source tree")
     parser.add_argument(
@@ -943,7 +984,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 dataset_id,
                 args.src,
                 cache_dir=args.cache_dir,
-                link=args.link,
+                link=args.link or "symlink",
                 exclude=args.exclude,
                 keep_held_out=args.keep_held_out,
                 dry_run=args.dry_run,
@@ -1003,6 +1044,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"{len(failed)} problem(s) -> {args.out}"
         )
         return 1 if failed else 0
+    if command == "merge":
+        if not (args.out and args.name and args.dest):
+            parser.error("merge needs --out (the parts directory), --name and --dest")
+        try:
+            merged = corpus.merge(
+                args.out,
+                args.dest,
+                args.name,
+                base=args.base,
+                link=args.link or "hard",
+            )
+        except ValueError as exc:
+            print(f"MERGE REFUSED: {exc}")
+            return 1
+        print(json.dumps(merged.to_dict(), indent=1))
+        return 0
     if command == "plan":
         report = corpus.plan()
     elif command == "download":

@@ -78,7 +78,7 @@ Start in minutes
          print(corpus.status())                  # offline, from the manifests
          shards = corpus.shards("parts/plan")    # plan the conversion
          corpus.convert("parts")                 # shards -> Zarr parts, in EEGDash
-         # publish with eegdash.corpus_merge.merge_parts(parts, ...)
+         corpus.merge("parts", "releases", "demo")  # releases/demo/demo.zarr
 
    .. container:: corpus-qcard
 

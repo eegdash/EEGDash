@@ -1,6 +1,7 @@
 """Shards + convert in EEGDash: packing, the position bank, and one shard end to end into merge_parts."""
 
 import warnings
+from types import SimpleNamespace
 
 import mne
 import numpy as np
@@ -9,7 +10,12 @@ from mne_bids import BIDSPath, write_raw_bids
 
 from eegdash.corpus_convert import Bank, convert_shard
 from eegdash.corpus_merge import merge_parts
-from eegdash.corpus_shards import pack_subjects, scan_dataset, shard_rows
+from eegdash.corpus_shards import (
+    pack_subjects,
+    scan_dataset,
+    shard_rows,
+    subject_bytes,
+)
 
 DSID = "ds999901"
 CH = ["Fp1", "Fp2", "Fz", "Cz", "Pz", "O1", "O2"]
@@ -107,3 +113,31 @@ def test_scan_and_convert_then_merge(cache, bank, tmp_path):
 def test_held_out_refused(cache, bank, tmp_path):
     with pytest.raises(SystemExit, match="evaluation set"):
         convert_shard("ds004362", None, cache, tmp_path / "x", bank=bank)
+
+
+def test_bytes_pack_the_sized_subjects_and_other_limits_are_off_by_default():
+    recs = [dict(subject=s, hours=300.0) for s in ("01", "02", "03", "09")]
+    sizes = {"01": 6, "02": 5, "03": 4}  # 09: on disk, not a subject of the file list
+    assert pack_subjects(recs, sizes=sizes, max_bytes=10) == [["01"], ["02", "03"]]
+    assert pack_subjects(recs, 500, sizes=sizes, max_bytes=100) == [
+        ["01"],
+        ["02"],
+        ["03"],
+    ]
+
+
+def test_subject_bytes_follow_the_file_list_else_the_eeg_folders(tmp_path):
+    entries = {
+        "sub-01/eeg/sub-01_eeg.set": dict(kind="recording", size=5, bytes=9),
+        "sub-01/eeg/sub-01_eeg.json": dict(kind="sidecar", size=None, bytes=2),
+        "sub-02/eeg/sub-02_eeg.json": dict(kind="sidecar", size=4),  # no recording
+        "participants.tsv": dict(kind="dataset", size=1),
+    }
+    catalogue = SimpleNamespace(dataset_id="ds999902", entries=entries)
+    assert subject_bytes(catalogue, tmp_path) == {"01": 7}
+    for name in ("sub-001_eeg.edf", "sub-001_channels.tsv", "sub-900_channels.tsv"):
+        folder = tmp_path / name.split("_")[0] / "eeg"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(b"0" * 10)
+    local = SimpleNamespace(dataset_id="demo-1.0", entries=entries)
+    assert subject_bytes(local, tmp_path) == {"001": 20}

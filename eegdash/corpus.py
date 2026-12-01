@@ -742,21 +742,26 @@ class EEGDashCorpus:
         self,
         out: str | Path,
         *,
-        max_hours: float = 200.0,
-        max_records: int = 400,
+        max_bytes: int | None = None,
+        max_hours: float | None = None,
+        max_records: int | None = None,
         workers: int = 8,
     ) -> list[dict]:
         """Plan conversion shards for this corpus's datasets (headers only, no data read).
 
+        A shard holds at most *max_bytes* of raw data (20 GiB when None); *max_hours*
+        and *max_records* are further limits, off by default.
+
         Writes ``records_<dsid>.csv``, ``shards.tsv`` and ``plan_summary.json`` under
         *out* (see :func:`eegdash.corpus_shards.plan_shards`) and returns the shard rows.
         """
-        from .corpus_shards import plan_shards  # noqa: PLC0415
+        from .corpus_shards import DEFAULT_SHARD_BYTES, plan_shards  # noqa: PLC0415
 
         rows, _ = plan_shards(
             self.cache_dir,
             out,
             offline_ids=self.ids,
+            max_bytes=max_bytes or DEFAULT_SHARD_BYTES,
             max_hours=max_hours,
             max_records=max_records,
             workers=workers,
@@ -856,6 +861,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="bids: how many processes share the subjects",
     )
     parser.add_argument(
+        "--max-gb", type=float, help="shards: raw GiB per shard (default 20)"
+    )
+    parser.add_argument("--max-hours", type=float, help="shards: hours per shard")
+    parser.add_argument("--max-records", type=int, help="shards: recordings per shard")
+    parser.add_argument(
         "--link",
         choices=("hard", "symlink", "copy"),
         default="symlink",
@@ -923,7 +933,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if command == "shards":
         if not args.out:
             parser.error("shards needs --out (the plan directory)")
-        rows = corpus.shards(args.out, workers=args.n_jobs)
+        rows = corpus.shards(
+            args.out,
+            max_bytes=int(args.max_gb * 1024**3) if args.max_gb else None,
+            max_hours=args.max_hours,
+            max_records=args.max_records,
+            workers=args.n_jobs,
+        )
         print(f"shards: {len(rows)} shard(s) -> {args.out}/shards.tsv")
         return 0
     if command == "convert":

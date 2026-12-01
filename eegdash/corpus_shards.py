@@ -18,7 +18,8 @@ Lustre ran at ~2.5 s per recording (2026-09-18); the converter still goes throug
 the plan. Datasets are scanned in parallel processes.
 
 Online datasets (NEMAR nm*, small): one shard each, all subjects, converted with --online.
-Subjects are packed greedily in sorted order until a shard would exceed --max-hours or --max-records.
+Subjects are packed greedily in sorted order until a shard would exceed --max-gb of raw bytes
+(:func:`subject_bytes`; 20 GiB by default), or --max-hours or --max-records when given (off by default).
 """
 
 from __future__ import annotations
@@ -26,16 +27,19 @@ from __future__ import annotations
 import csv
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 from eegdash.const import CORPUS_EEG_EXTENSIONS as PRIMARY_EXT
+from eegdash.const import LOCAL_DATASET_ID
 from eegdash.corpus_merge import HELD_OUT, dataset_family
 
 DEFAULT_HOURS = (
     0.25  # per record when neither the sidecar nor the header gives a duration
 )
+# Raw bytes of one shard: conversion time follows them, not hours.
+DEFAULT_SHARD_BYTES = 20 * 1024**3
 ENTITY = re.compile(r"(?:^|_)(sub|ses|run|task|acq)-([^_.]+)")
 
 
@@ -136,10 +140,46 @@ def scan_record(data: Path, root: Path, dsid: str) -> dict:
     )
 
 
+def _eeg_bytes(folder: Path) -> tuple[str, int] | None:
+    """One subject folder: its label and the bytes of its eeg folders, when it holds a recording."""
+    files = [p for p in folder.glob("**/eeg/*") if p.is_file()]
+    if any(p.stem.endswith("_eeg") and p.suffix in PRIMARY_EXT for p in files):
+        return folder.name[4:], sum(p.stat().st_size for p in files)
+    return None
+
+
+def subject_bytes(report, root: Path) -> dict[str, int]:
+    """Subject -> raw bytes, for the subjects that have a recording.
+
+    A catalogue dataset: every manifest entry under ``sub-*/`` (the catalogue's
+    size, else the bytes found on disk). A local dataset, or one without a
+    manifest: the files of its ``eeg`` folders on disk.
+    """
+    if report.entries and not LOCAL_DATASET_ID.fullmatch(report.dataset_id):
+        sizes, subjects = Counter(), set()
+        for path, entry in report.entries.items():
+            first = path.split("/")[0]
+            if first.startswith("sub-"):
+                sizes[first[4:]] += entry.get("size") or entry.get("bytes") or 0
+                if entry.get("kind") == "recording":
+                    subjects.add(first[4:])
+        return {s: sizes[s] for s in subjects}
+    with ThreadPoolExecutor(16) as pool:
+        return dict(filter(None, pool.map(_eeg_bytes, sorted(root.glob("sub-*")))))
+
+
 def pack_subjects(
-    records: list[dict], max_hours: float, max_records: int
+    records: list[dict],
+    max_hours: float | None = None,
+    max_records: int | None = None,
+    *,
+    sizes: dict[str, int] | None = None,
+    max_bytes: int | None = None,
 ) -> list[list[str]]:
-    """Greedy packing of subjects (sorted) into shards; a single subject may exceed the limits alone."""
+    """Greedy packing of subjects (sorted) into shards; a single subject may exceed the limits alone.
+
+    A limit left at None is off. With *sizes* (subject -> raw bytes) its subjects are the ones packed.
+    """
     per_subject: dict[str, tuple[float, int]] = defaultdict(lambda: (0.0, 0))
     for r in records:
         h, n = per_subject[r["subject"]]
@@ -147,15 +187,22 @@ def pack_subjects(
             h + (r["hours"] if r["hours"] is not None else DEFAULT_HOURS),
             n + 1,
         )
-    shards, cur, cur_h, cur_n = [], [], 0.0, 0
-    for subj in sorted(per_subject):
+    if sizes is None:
+        sizes = dict.fromkeys(per_subject, 0)
+    shards, cur, cur_h, cur_n, cur_b = [], [], 0.0, 0, 0
+    for subj in sorted(sizes):
         h, n = per_subject[subj]
-        if cur and (cur_h + h > max_hours or cur_n + n > max_records):
+        if cur and (
+            (max_bytes is not None and cur_b + sizes[subj] > max_bytes)
+            or (max_hours is not None and cur_h + h > max_hours)
+            or (max_records is not None and cur_n + n > max_records)
+        ):
             shards.append(cur)
-            cur, cur_h, cur_n = [], 0.0, 0
+            cur, cur_h, cur_n, cur_b = [], 0.0, 0, 0
         cur.append(subj)
         cur_h += h
         cur_n += n
+        cur_b += sizes[subj]
     if cur:
         shards.append(cur)
     return shards
@@ -201,8 +248,9 @@ def plan_shards(
     offline_ids=(),
     online_ids=(),
     *,
-    max_hours=200.0,
-    max_records=400,
+    max_bytes=DEFAULT_SHARD_BYTES,
+    max_hours=None,
+    max_records=None,
     workers=8,
 ):
     """Write the shard plan for the given datasets and return (shard rows, summary).
@@ -227,6 +275,11 @@ def plan_shards(
         for report in reports
         if (cache_dir / (report.served_as or report.dataset_id)).is_dir()
     }
+    sizes = {
+        r.dataset_id: subject_bytes(r, cache_dir / (r.served_as or r.dataset_id))
+        for r in reports
+        if r.dataset_id in present
+    }
     shards, summary = (
         [],
         {d: {"status": "missing"} for d in offline if d not in present},
@@ -244,9 +297,10 @@ def plan_shards(
             )
             w.writeheader()
             w.writerows(recs)
-        rows = shard_rows(
-            dsid, "offline", recs, pack_subjects(recs, max_hours, max_records)
+        groups = pack_subjects(
+            recs, max_hours, max_records, sizes=sizes[dsid], max_bytes=max_bytes
         )
+        rows = shard_rows(dsid, "offline", recs, groups)
         shards += rows
         summary[dsid] = {
             "status": "ok",

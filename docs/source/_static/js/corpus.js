@@ -121,8 +121,9 @@
   });
   all(".corpus-share-copy").forEach(function (btn) {
     btn.addEventListener("click", function () {
+      var url = btn.getAttribute("data-url") || "https://eegdash.org/corpus/";
       function done() { btn.textContent = "Link copied \u2713"; setTimeout(function () { btn.textContent = "Copy link"; }, 1600); }
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText("https://eegdash.org/corpus/").then(done, done);
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done, done);
     });
   });
   // --- animations: scroll reveal with stagger, count-up numerals, bar growth (reduced-motion safe) --------
@@ -150,11 +151,13 @@
     var io = new IntersectionObserver(function (entries) {
       entries.forEach(function (en) {
         if (!en.isIntersecting) return;
-        en.target.classList.add("in");
-        all(".corpus-tk-big", en.target).forEach(countUp);
-        io.unobserve(en.target);
+        var el = en.target;
+        el.classList.add("in");
+        setTimeout(function () { el.style.transitionDelay = ""; }, 700);
+        all(".corpus-tk-big", el).forEach(countUp);
+        io.unobserve(el);
       });
-    }, { threshold: 0.18 });
+    }, { threshold: 0.04 });
     revealEls.forEach(function (el) { io.observe(el); });
     all(".corpus-figure").forEach(function (f) { io.observe(f); });
   } else {

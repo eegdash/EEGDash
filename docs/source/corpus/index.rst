@@ -1,3 +1,4 @@
+:html_theme.sidebar_primary.remove: true
 :html_theme.sidebar_secondary.remove: true
 :og:description: EEGDash Corpus: a training-ready collection of public EEG datasets for pretraining EEG foundation models. Release v0, its datasets, licences and download.
 
@@ -16,212 +17,121 @@ EEGDash Corpus
 
    .. rst-class:: corpus-kicker
 
-   MLESP 2026 · with IEEE BIBM 2026
+   EEGDash Corpus · Release v0
 
    .. rst-class:: corpus-display
 
-   EEGDash Corpus: a training-ready public corpus for EEG foundation models
+   Training-ready public EEG for foundation models
 
-   .. rst-class:: corpus-authors
+   .. rst-class:: corpus-lead
 
-   Kuber Shahi¹ · Bruno Aristimunha²˒¹ · Arnaud Delorme¹
-
-   .. rst-class:: corpus-affils
-
-   ¹ Swartz Center for Computational Neuroscience, University of California
-   San Diego, USA · ² Yneuro, Paris, France — the paper:
-   `arXiv:2611.06356 <https://arxiv.org/abs/2611.06356>`__
+   |v0_datasets| public datasets (|v0_hours| hours, |v0_subjects| subjects,
+   |v0_tokens| tokens) from OpenNeuro and NEMAR, verified against the archives
+   and converted once into one Zarr v3 store.
 
    .. corpus-figure:: hero-wave
 
-.. raw:: html
+   .. raw:: html
 
-   <div class="corpus corpus-subwrap"><nav class="corpus-pills" aria-label="Corpus links">
-     <a class="corpus-pill-main" href="v0.html#corpus-download">Download the store</a>
-     <a href="https://arxiv.org/abs/2611.06356">Paper</a>
-     <a href="https://github.com/eegdash/eegdash-corpus">Code</a>
-     <a href="v0.html">Dataset</a>
-     <a href="pretraining_reve.html">Pretrain REVE</a>
-     <a href="#cite">Cite</a>
-   </nav>
-   <nav class="corpus-subnav" aria-label="Corpus pages">
-     <a href="index.html" aria-current="page">Overview</a>
-     <a href="introduction.html">Introduction</a>
-     <a href="v0.html">Corpus v0</a>
-     <a href="pretraining_reve.html">Pretraining REVE</a>
-   </nav></div>
+      <nav class="corpus-pills" aria-label="Corpus actions">
+        <a class="corpus-pill-main" href="v0.html#corpus-download">Download Corpus v0</a>
+        <a href="v0.html">Explore v0</a>
+        <a href="pretraining_reve.html">Pretrain REVE</a>
+        <a href="paper.html">Paper &amp; Results</a>
+        <a href="https://github.com/eegdash/eegdash-corpus">Code</a>
+      </nav>
 
-Key Takeaways
-=============
+At a glance
+===========
 
 .. corpus-figure:: takeaways
 
-Start in minutes
-================
-
-.. container:: corpus corpus-quick
-
-   .. container:: corpus-qcard
-
-      The official interface: EEGDash
-
-      .. code-block:: python
-
-         from eegdash import EEGDashCorpus
-
-         corpus = EEGDashCorpus(
-             "eegdash-corpus-v0", cache_dir="eegdash-cache"
-         )
-         print(corpus.plan())                    # files, bytes, from the catalogue
-         corpus.download(n_jobs=16, n_datasets=4)
-         print(corpus.verify(level="hash"))      # every file, size then checksum
-         print(corpus.status())                  # offline, from the manifests
-         shards = corpus.shards("parts/plan")    # plan the conversion
-         corpus.convert("parts")                 # shards -> Zarr parts, in EEGDash
-         # publish with eegdash.corpus_merge.merge_parts(parts, ...)
-
-   .. container:: corpus-qcard
-
-      Inside the store (only when you need the samples directly)
-
-      .. code-block:: python
-
-         import zarr  # zarr >= 3; EEGDashCorpus above is the front door
-
-         root = zarr.open_group("eegdash-corpus-v0/eegdash-corpus-v0.zarr", mode="r")
-         b = root["0"]
-         x = b["data"][0]  # (2000, C) float32, µV: one 10-s sample
-         pos = b["positions"][:]  # (C, 3), metres
-
-One object, the whole path: ``EEGDashCorpus`` plans, downloads, verifies,
-shards, converts and reports the corpus; EEGDash does the multi-dataset work
-(download → sharding → conversion → merge into the Zarr store) and
-braindecode takes over from the store. :ref:`corpus-download` gives the
-details, with licences.
-
-1 The corpus
-============
-
-Every dataset REVE's paper and release card name is tracked with its licence
-and status. |v0_datasets| are fetched through EEGDash from OpenNeuro and
-NEMAR, checked against the archives, converted once with REVE's recipe and
-merged into one Zarr store. The |not_redistributable| plus |excluded| others
-are not in v0, each with its reason stated.
-
-.. corpus-figure:: dataset-flow
-
 .. corpus-figure:: pipeline
 
-Hours by paradigm
------------------
+Get started
+===========
 
-One dataset dominates: PEERS (ds004395) holds most of the hours and tokens.
-The nine Healthy Brain Network releases are the development group; NMT alone
-is clinical routine EEG.
+Open the converted Zarr v3 store directly, fetch raw BIDS archives through
+:class:`~eegdash.corpus.EEGDashCorpus`, or pretrain REVE from scratch.
+:ref:`corpus-download` gives full access and licence details.
 
-.. corpus-figure:: paradigm-hours
+.. container:: corpus corpus-usage
 
-Licences travel with the data
------------------------------
+   .. tab-set::
 
-The collection has no licence of its own. Each bucket carries its dataset's
-licence in its Zarr attributes; nothing is relicensed.
+      .. tab-item:: Converted store (Zarr v3)
 
-.. corpus-figure:: licence-hours
+         Accept the dataset terms on Hugging Face, log in, and download either
+         one bucket to try immediately or the full |v0_size| release:
 
-Held out, by design
--------------------
+         .. code-block:: bash
 
-The corpus pretrains models that are then scored on OpenEEGBench, so the
-conversion refused the benchmark's sources by id.
+            pip install -U huggingface_hub hf_xet zarr
+            hf auth login
+            # Root metadata + bucket 0 (omit --include for all 3.6 TB):
+            hf download EEGDash/eegdash-corpus-v0 --repo-type dataset \
+                --local-dir eegdash-corpus-v0 \
+                --include "eegdash-corpus-v0.zarr/zarr.json" "eegdash-corpus-v0.zarr/0/**"
 
-.. corpus-figure:: held-out
+         .. code-block:: python
 
-Who is in it
-------------
+            import numpy as np
+            import zarr  # zarr >= 3
 
-.. figure:: /_static/corpus_paper/corpus_bubbles.png
-   :alt: Share of datasets, subjects, hours and tokens per paradigm, and hours against mean channels per dataset
-   :class: corpus-paper-img corpus-paper-wide
-   :target: /_static/corpus_paper/corpus_bubbles.png
+            root = zarr.open_group("eegdash-corpus-v0/eegdash-corpus-v0.zarr", mode="r")
+            b = root["0"]
+            x = b["data"][0]                            # (2000, C) float32, µV: one 10-s sample
+            mean, sd = b["stats"][int(b["session"][0])] # its session's per-channel mean and SD
+            z = np.clip((x - mean) / sd, -15, 15)       # REVE's normalisation, applied at load
+            pos = b["positions"][:]                     # (C, 3), metres
 
-   One dataset, PEERS, holds 65% of the hours and 73% of the tokens; NMT and
-   the nine Healthy Brain Network releases hold 63% of the subjects
-   (paper Fig. 3).
+      .. tab-item:: Raw datasets (EEGDashCorpus)
 
-2 From recording to store
-=========================
+         Plan, download, verify, and read raw BIDS archives from OpenNeuro and
+         NEMAR — for a subset of dataset ids, a custom CSV, or the full
+         ``"eegdash-corpus-v0"`` release:
 
-EEGDash does the multi-dataset work: download, conversion and merge into the
-Zarr store. braindecode and REVE take over from the store. Every step reports
-what it dropped and why. What each block guarantees is written on it, not
-hidden behind a hover (hover still highlights).
+         .. code-block:: python
 
-.. corpus-figure:: store-arch
+            from eegdash import EEGDashCorpus
 
-.. corpus-figure:: sample-counted
+            corpus = EEGDashCorpus(["ds004395", "nm000138"], cache_dir="eegdash-cache")
+            print(corpus.plan())                     # files and bytes, from the catalogue
+            corpus.download(n_jobs=8, n_datasets=2)  # resumable parallel download
+            print(corpus.verify(level="hash"))       # size and checksum verification
+            print(corpus.status())                   # offline summary from manifests
+            for rec in corpus.records():             # every recording, offline
+                raw = rec.raw                        # an MNE Raw, read on access
 
-.. figure:: /_static/corpus_paper/pipeline.png
-   :alt: One recording followed through fetch, conversion and storage, with real EEG traces
-   :class: corpus-paper-img
-   :target: /_static/corpus_paper/pipeline.png
+      .. tab-item:: Pretrain REVE
 
-   Each recording is fetched as deposited, converted once with REVE's recipe
-   and stored in a bucket that keeps its dataset's channel set and licence
-   (paper Fig. 2, real traces of one example recording).
+         End-to-end single-machine run with the tested release scripts (see
+         :ref:`corpus-pretraining-reve` for multi-node 16-GPU settings):
 
-3 The model: REVE
-=================
+         .. code-block:: bash
 
-REVE is a masked autoencoder. Blocks of patches are hidden, the encoder reads
-only what remains, and a light decoder rebuilds the raw EEG. The encoder's
-embedding is what downstream models use. Hover or tap a block; drag the
-channels and the masking; switch the encoder size; play the masking.
+            git clone https://github.com/eegdash/eegdash-corpus.git && cd eegdash-corpus
 
-.. corpus-figure:: reve-arch
+            # 1. Download the store in a dedicated HF client env (avoids Hub rate limits)
+            python3.11 -m venv ../hf-env && source ../hf-env/bin/activate
+            pip install -U huggingface_hub hf_xet && hf auth login
+            bash download.sh /data && deactivate
 
-Training and results
---------------------
+            # 2. Install training dependencies and apply REVE's Zarr patches
+            python3.11 -m venv ../reve-env && source ../reve-env/bin/activate
+            pip install -r requirements-pretraining.txt
+            git clone https://github.com/elouayas/reve_eeg.git ../reve_eeg && git -C ../reve_eeg checkout 06a7059
+            bash patches/apply_patches.sh ../reve_eeg
 
-REVE-Base, retrained from scratch on the corpus: two seeds, 17 epochs, 23.5 h
-on 16 A40 GPUs. The loss falls 3–4× in the first epoch, then halves again.
+            # 3. Launch pretraining across all GPUs on this machine
+            DATA=/data/eegdash-corpus-v0/eegdash-corpus-v0.zarr CKPT=/ckpt/reve-base-v0 bash pretrain.sh
 
-.. figure:: /_static/corpus_paper/training_loss.png
-   :alt: Pretraining reconstruction loss for two seeds over 17 epochs, log scale
-   :class: corpus-paper-img
-   :target: /_static/corpus_paper/training_loss.png
-
-   For both seeds, the pretraining loss falls 3–4× within the first epoch and
-   halves again over the next 16 (paper Fig. 5).
-
-.. corpus-figure:: task-deltas
-
-Results in depth
-----------------
-
-Both ways the field scores a foundation model: frozen with a linear probe,
-and fully fine-tuned. The corpus-trained encoder matches the released one
-frozen, and trails it fine-tuned, exactly as the paper reports; that gap is
-the honest price of 14,074 public hours against REVE's 61,415.
-
-.. corpus-figure:: results
-
-.. corpus-figure:: concept
-
-.. figure:: /_static/corpus_paper/results_grid.png
-   :alt: Chance-adjusted balanced accuracy per OpenEEGBench task for published, rerun, retrained and untrained models
-   :class: corpus-paper-img corpus-paper-wide
-   :target: /_static/corpus_paper/results_grid.png
-
-   Frozen, the retrained encoder matches the released one within its
-   two-seed spread (paper Fig. 6).
-
-The three pages
-===============
+Explore the corpus
+==================
 
 .. container:: corpus corpus-cards-wrap
 
-   .. grid:: 1 1 3 3
+   .. grid:: 1 1 2 2
       :gutter: 4
 
       .. grid-item-card:: Introduction
@@ -240,7 +150,7 @@ The three pages
 
          .. rst-class:: corpus-card-find
 
-         What you will find: the definitions every page uses, the provenance of each number, the licences, the table of every dataset tracked with the reason for each one not in the corpus.
+         Definitions, provenance of each count, licence rules, and the full table of every tracked dataset with reasons for each exclusion.
 
       .. grid-item-card:: EEGDash Corpus v0
          :link: v0
@@ -253,12 +163,12 @@ The three pages
 
          - |v0_datasets| datasets, |v0_hours| hours, |v0_subjects| subjects
          - |v0_positions| electrode positions in |v0_buckets| channel sets
-         - Hours, channels, subjects, rates, paradigms, recordings, ages and sex, tokens, montages
-         - How to download and load it
+         - Hours, channels, subjects, rates, paradigms, recordings, demographics, tokens, montages
+         - Download, SHA-256 verification, and licence filtering
 
          .. rst-class:: corpus-card-find
 
-         What you will find: the converted Zarr store measured, the electrode map in 2-D and 3-D, the download, the table of its datasets.
+         The converted Zarr store measured in full, interactive 2-D and 3-D electrode coverage maps, download instructions, and the v0 dataset table.
 
       .. grid-item-card:: Pretraining REVE
          :link: pretraining_reve
@@ -269,131 +179,44 @@ The three pages
 
          The tutorial
 
-         - Download the converted store
-         - Install the code and REVE's trainer
-         - Pretrain REVE with the paper's settings
-         - One machine, or 16 GPUs on 4 machines
+         - Download the converted store reliably at scale
+         - Install the environment and REVE's Zarr patches
+         - Pretrain REVE with the paper's exact settings
+         - Single machine or 16 GPUs across 4 machines
 
          .. rst-class:: corpus-card-find
 
-         What you will find: three steps and the two scripts behind them, from an empty machine to a pretrained encoder, and the paper's run times and scores.
+         Three steps from an empty Linux machine to a pretrained encoder, with script listings, parameter tables, run times, and benchmark checks.
 
-5 Usage
-=======
+      .. grid-item-card:: EEGDash Corpus Paper
+         :link: paper
+         :link-type: doc
+         :class-card: corpus-card
 
-Load the converted store, fetch the raw archives, or pretrain REVE yourself:
-each in a few lines.
+         .. rst-class:: corpus-card-label
 
-.. container:: corpus corpus-usage
+         The paper
 
-   .. tab-set::
+         - Dataset selection flow, paradigm shares, and held-out benchmarks
+         - Single-recipe conversion from BIDS recording to Zarr v3 bucket
+         - Interactive REVE masked-autoencoder explorer
+         - OpenEEGBench linear-probe and fine-tuning evaluation & BibTeX
 
-      .. tab-item:: Via EEGDash (official)
+         .. rst-class:: corpus-card-find
 
-         .. code-block:: python
+         The MLESP 2026 paper (`arXiv:2611.06356`), interactive architecture and pipeline figures, training curves, per-task scores, and citation details.
 
-            from eegdash import EEGDashCorpus
-
-            corpus = EEGDashCorpus("eegdash-corpus-v0", cache_dir="eegdash-cache")
-            print(corpus.plan())
-            corpus.download(n_jobs=16, n_datasets=4)
-            print(corpus.verify(level="hash"))
-            print(corpus.status())
-            for rec in corpus.records():  # every recording, offline
-                raw = rec.raw              # an MNE Raw, read on access
-
-      .. tab-item:: Converted store (zarr, direct)
-
-         Accept the dataset licences on Hugging Face, log in, then download
-         all 3.6 TB or just the root and one bucket. Zarr 3 opens it directly.
-
-         .. code-block:: bash
-
-            hf auth login
-            hf download EEGDash/eegdash-corpus-v0 --repo-type dataset \
-                --local-dir eegdash-corpus-v0                     # everything, 3.6 TB
-            hf download EEGDash/eegdash-corpus-v0 --repo-type dataset \
-                --local-dir eegdash-corpus-v0 \
-                --include "eegdash-corpus-v0.zarr/zarr.json" "eegdash-corpus-v0.zarr/0/**"  # root + bucket 0
-
-         .. code-block:: python
-
-            import zarr  # zarr >= 3
-
-            root = zarr.open_group("eegdash-corpus-v0/eegdash-corpus-v0.zarr", mode="r")
-            b = root["0"]
-            x = b["data"][0]  # (2000, C) float32, µV: one 10-s sample
-
-      .. tab-item:: Raw datasets
-
-         .. code-block:: python
-
-            from eegdash import EEGDashCorpus
-
-            corpus = EEGDashCorpus("eegdash-corpus-v0", cache_dir="eegdash-cache")
-            corpus.download(n_jobs=16, n_datasets=4)
-
-      .. tab-item:: Pretrain REVE
-
-         From an empty machine to a pretrained encoder (the
-         :ref:`tutorial <corpus-pretraining-reve>` has the multi-machine form):
-
-         .. code-block:: bash
-
-            git clone https://github.com/eegdash/eegdash-corpus.git && cd eegdash-corpus
-            python3.11 -m venv ../reve-env && source ../reve-env/bin/activate
-            pip install -r requirements-pretraining.txt
-            git clone https://github.com/elouayas/reve_eeg.git ../reve_eeg
-            bash patches/apply_patches.sh ../reve_eeg
-            CKPT=/ckpt/reve-base-v0 bash pretrain.sh  # every GPU on this machine
-
-In numbers
-==========
+Tracked datasets
+================
 
 .. corpus-figure:: kpis
 
 .. raw:: html
 
-   <div class="corpus"><div class="corpus-punch">
-     <div class="corpus-punch-k">EEGDash Corpus v0</div>
-     <div class="corpus-punch-big">
-       <span class="corpus-punch-a">Converted once.<i>every dataset, one recipe</i></span>
-       <span class="corpus-punch-b">Retrained.<i>frozen, it matches the released REVE</i></span>
-     </div>
-     <div class="corpus-share">
-       <a href="https://x.com/intent/post?text=EEGDash%20Corpus%3A%20public%20EEG%20datasets%2C%20converted%20once%20into%20one%20Zarr%20store&url=https://eegdash.org/corpus/">Share on X</a>
-       <a href="https://bsky.app/intent/compose?text=EEGDash%20Corpus%3A%20public%20EEG%20datasets%2C%20converted%20once%20into%20one%20Zarr%20store%20https://eegdash.org/corpus/">Share on Bluesky</a>
-       <a href="https://www.linkedin.com/sharing/share-offsite/?url=https://eegdash.org/corpus/">Share on LinkedIn</a>
-       <button type="button" class="corpus-share-copy">Copy link</button>
-     </div>
-   </div></div>
-
-.. _cite:
-
-Cite
-====
-
-.. container:: corpus corpus-bib
-
-   .. code-block:: bibtex
-
-      @inproceedings{eegdash_corpus_v0,
-        title     = {{EEGDash Corpus}: A Training-Ready Public Corpus for {EEG} Foundation Models},
-        author    = {Shahi, Kuber and Aristimunha, Bruno and Delorme, Arnaud},
-        booktitle = {7th International Workshop on Machine Learning for EEG Signal Processing (MLESP 2026), with IEEE BIBM 2026},
-        year      = {2026},
-        note      = {arXiv:2611.06356. Dataset: EEGDash/eegdash-corpus-v0 on Hugging Face}
-      }
-
-Cite every dataset whose buckets you use as well: the release's
-``LICENSES.csv`` and ``CITATION.bib`` key one entry per dataset.
-
-.. raw:: html
-
    <div class="corpus"><div class="corpus-band">
      <div class="corpus-band-row"><span><b>Built on</b> EEGDash · OpenNeuro · NEMAR · REVE · braindecode</span></div>
-     <div class="corpus-band-row"><span>Text and figures: the corpus paper (MLESP 2026). Every dataset keeps its own licence (LICENSES.csv).</span></div>
-     <div class="corpus-band-row"><a href="https://arxiv.org/abs/2611.06356">arXiv:2611.06356 — read the paper</a></div>
+     <div class="corpus-band-row"><span>Every dataset keeps its own licence (LICENSES.csv). Cite each dataset you use alongside the corpus paper.</span></div>
+     <div class="corpus-band-row"><a href="paper.html">EEGDash Corpus Paper</a><span>·</span><a href="paper.html#cite">Cite (BibTeX)</a><span>·</span><a href="https://arxiv.org/abs/2611.06356">arXiv:2611.06356</a></div>
    </div></div>
 
 .. toctree::
@@ -402,3 +225,4 @@ Cite every dataset whose buckets you use as well: the release's
    Introduction <introduction>
    EEGDash Corpus v0 <v0>
    Pretraining REVE <pretraining_reve>
+   EEGDash Corpus Paper <paper>

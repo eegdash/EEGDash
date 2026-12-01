@@ -228,6 +228,19 @@
   <!-- End Google Analytics 4 -->
 {% endblock %}
 
+{% block docs_body %}
+  {%- if pagename.startswith('corpus/') %}
+  <nav class="corpus corpus-subnav d-print-none" aria-label="Corpus pages">
+    <a href="{{ pathto('corpus/index') }}"{% if pagename == 'corpus/index' %} aria-current="page"{% endif %}>Overview</a>
+    <a href="{{ pathto('corpus/introduction') }}"{% if pagename == 'corpus/introduction' %} aria-current="page"{% endif %}>Introduction</a>
+    <a href="{{ pathto('corpus/v0') }}"{% if pagename == 'corpus/v0' %} aria-current="page"{% endif %}>Corpus v0</a>
+    <a href="{{ pathto('corpus/pretraining_reve') }}"{% if pagename == 'corpus/pretraining_reve' %} aria-current="page"{% endif %}>Pretraining REVE</a>
+    <a href="{{ pathto('corpus/paper') }}"{% if pagename == 'corpus/paper' %} aria-current="page"{% endif %}>EEGDash Corpus Paper</a>
+  </nav>
+  {%- endif %}
+  {{ super() }}
+{% endblock docs_body %}
+
 {% block body %}
   {{ super() }}
 

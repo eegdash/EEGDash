@@ -204,50 +204,76 @@ html[data-theme="dark"] .corpus {
 }
 html[data-theme="dark"] .corpus { --corpus-tint: #171c22; --corpus-navy: #0f2739; }
 
-/* sticky chapter subnav under the pydata navbar; the current chapter is marked, LAION-paw style */
-.corpus-subnav {
-  position: sticky; top: 0; z-index: 40; display: flex; flex-wrap: wrap; gap: 2px;
-  padding: 8px 10px; margin: 0 0 8px; background: color-mix(in srgb, var(--corpus-card) 88%, transparent);
-  backdrop-filter: saturate(1.4) blur(8px); border: 1px solid var(--corpus-line); border-radius: 10px;
+/* sticky segmented subnav across all corpus pages; replaces the primary left sidebar */
+.corpus.corpus-subnav {
+  position: sticky; top: calc(var(--pst-header-height, 3.5rem) + 0.5rem); z-index: 40;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+  width: fit-content; max-width: 100%; gap: 4px; padding: 5px; margin: 0 auto 1.4rem;
+  background: color-mix(in srgb, var(--corpus-surface) 92%, transparent);
+  backdrop-filter: saturate(1.4) blur(10px); border: 1px solid var(--corpus-line);
+  border-radius: 999px; box-shadow: 0 2px 8px rgba(15, 25, 40, .06);
 }
-.corpus-subnav a {
-  position: relative; padding: 6px 12px 6px 24px; border-radius: 6px; color: var(--corpus-mute);
-  text-decoration: none; font-size: 0.9rem; font-weight: 500;
+.corpus.corpus-subnav a, .corpus.corpus-subnav a:visited {
+  padding: 6px 15px; border: 1px solid transparent; border-radius: 999px;
+  background: transparent; color: var(--corpus-mute); text-decoration: none;
+  font-size: 0.88rem; font-weight: 500; line-height: 1.25; white-space: nowrap;
+  transition: background .18s, color .18s, border-color .18s;
 }
-.corpus-subnav a::before {
-  content: ""; position: absolute; left: 8px; top: 50%; width: 9px; height: 9px; margin-top: -5px;
-  border-radius: 50%; background: var(--corpus-accent); opacity: 0; transform: scale(.3);
-  transition: opacity .2s, transform .3s;
+.corpus.corpus-subnav a:hover {
+  background: var(--corpus-card); border-color: var(--corpus-line); color: var(--corpus-fg);
 }
-.corpus-subnav a:hover { background: var(--corpus-tint); color: var(--corpus-fg); }
-.corpus-subnav a[aria-current="true"] { color: var(--corpus-fg); font-weight: 600; }
-.corpus-subnav a[aria-current="true"]::before { opacity: 1; transform: none; }
-.corpus-subnav a:focus-visible, .corpus-tk-card:focus-visible, .corpus-result-link:focus-visible {
+.corpus.corpus-subnav a[aria-current="page"],
+.corpus.corpus-subnav a[aria-current="page"]:visited,
+.corpus.corpus-subnav a[aria-current="true"],
+.corpus.corpus-subnav a[aria-current="true"]:visited {
+  background: var(--corpus-navy); border-color: var(--corpus-navy); color: #fff; font-weight: 600;
+  box-shadow: 0 1px 3px rgba(20, 52, 79, .22);
+}
+html[data-theme="dark"] .corpus.corpus-subnav a[aria-current="page"],
+html[data-theme="dark"] .corpus.corpus-subnav a[aria-current="page"]:visited,
+html[data-theme="dark"] .corpus.corpus-subnav a[aria-current="true"],
+html[data-theme="dark"] .corpus.corpus-subnav a[aria-current="true"]:visited {
+  background: #006ca3; border-color: #006ca3; color: #fff;
+}
+.corpus-subnav a:focus-visible, .corpus-pills a:focus-visible, .corpus-tk-card:focus-visible, .corpus-result-link:focus-visible {
   outline: 2px solid var(--eegdash-accent, #f7941d); outline-offset: 3px;
 }
 
-/* centred hero */
+/* centred hero (specificity >= 0,4,2 to beat custom.css article a:not(.btn):not(.headerlink):not(.sd-btn)) */
 .corpus-hero { text-align: center; padding: 12px 0 4px; }
-.corpus-hero .corpus-lead { max-width: 46rem; margin: 0 auto; font-size: 1.12rem; line-height: 1.6; color: var(--corpus-fg); }
-.corpus-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 18px 0 6px; }
-.corpus-pills a {
+.corpus-hero .corpus-lead { max-width: 46rem; margin: 0 auto 14px; font-size: 1.08rem; line-height: 1.6; color: var(--corpus-mute); }
+.corpus-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 16px 0 4px; }
+article.bd-article .corpus .corpus-pills a,
+article.bd-article .corpus .corpus-pills a:visited {
   display: inline-flex; align-items: center; gap: 8px; padding: 9px 18px; border: 1px solid var(--corpus-line);
-  border-radius: 7px; background: var(--corpus-card); color: var(--corpus-fg); font-weight: 500;
-  font-size: 0.92rem; line-height: 1; text-decoration: none; transition: background .2s, border-color .2s;
+  border-radius: 8px; background: var(--corpus-card); color: var(--corpus-fg); font-weight: 500;
+  font-size: 0.92rem; line-height: 1; text-decoration: none; transition: background .18s, border-color .18s, color .18s;
 }
-.corpus-pills a:hover { background: var(--corpus-tint); border-color: var(--corpus-mute); }
-.corpus-pills a.corpus-pill-main { background: var(--corpus-navy); border-color: var(--corpus-navy); color: #fff; }
+article.bd-article .corpus .corpus-pills a:hover {
+  background: var(--corpus-card); border-color: var(--corpus-accent); color: var(--corpus-accent); border-radius: 8px;
+}
+article.bd-article .corpus .corpus-pills a.corpus-pill-main,
+article.bd-article .corpus .corpus-pills a.corpus-pill-main:visited {
+  background: var(--corpus-navy); border-color: var(--corpus-navy); color: #fff; font-weight: 600;
+}
+article.bd-article .corpus .corpus-pills a.corpus-pill-main:hover {
+  background: var(--corpus-accent); border-color: var(--corpus-accent); color: #fff; border-radius: 8px;
+}
+html[data-theme="dark"] article.bd-article .corpus .corpus-pills a.corpus-pill-main,
+html[data-theme="dark"] article.bd-article .corpus .corpus-pills a.corpus-pill-main:visited {
+  background: #006ca3; border-color: #006ca3; color: #fff;
+}
 
 /* Key Takeaways */
 .corpus-tk-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 10px 0 14px; }
-.corpus-tk-card {
+article.bd-article .corpus .corpus-tk-card,
+article.bd-article .corpus .corpus-tk-card:visited {
   display: flex; flex-direction: column; min-width: 0; padding: 18px 20px 16px;
   border: 1px solid var(--corpus-line); border-radius: 12px; background: var(--corpus-card);
   color: var(--corpus-fg); text-decoration: none; transition: border-color .2s, background .2s, transform .25s;
 }
-.corpus-tk-card, .corpus-tk-card:visited { color: var(--corpus-fg); }
-.corpus-tk-head, .corpus-tk-card:visited .corpus-tk-head { color: var(--corpus-fg); }
-.corpus-tk-card:hover { border-color: var(--corpus-mute); background: var(--corpus-tint); transform: translateY(-3px); }
+.corpus-tk-head, article.bd-article .corpus .corpus-tk-card:visited .corpus-tk-head { color: var(--corpus-fg); }
+article.bd-article .corpus .corpus-tk-card:hover { border-color: var(--corpus-mute); background: var(--corpus-tint); transform: translateY(-3px); border-radius: 12px; color: var(--corpus-fg); }
 .corpus-tk-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .corpus-tk-kick { font-size: 0.72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--corpus-accent); }
 .corpus-tk-go { color: var(--corpus-mute); transition: transform .25s, color .2s; }
@@ -298,11 +324,9 @@ html[data-theme="dark"] .corpus-diff-add { background: rgba(76, 179, 90, .18); }
 .corpus-flow-big { display: block; margin-top: 4px; font-weight: 600; font-size: 0.88rem; }
 .corpus-flow-s { display: block; margin-top: 4px; font-size: 0.82rem; line-height: 1.45; color: var(--corpus-mute); }
 
-/* numbered chapter cards (restyles the landing grid cards) */
-.corpus .corpus-card { border-radius: 12px; overflow: hidden; transition: transform .25s, box-shadow .25s; counter-increment: corpus-ch; }
+/* hub navigation cards */
+.corpus .corpus-card { border-radius: 12px; overflow: hidden; transition: transform .25s, box-shadow .25s; }
 .corpus .corpus-card:hover { transform: translateY(-3px); box-shadow: 0 2px 10px rgba(15, 25, 40, .12); }
-.corpus .corpus-card .sd-card-title::before { content: counter(corpus-ch, decimal-leading-zero) "  "; color: var(--corpus-accent); font-variant-numeric: tabular-nums; }
-.corpus-cards-wrap { counter-reset: corpus-ch; }
 
 /* chapter headings on elevated corpus pages: accent number is already in the RST text;
    give first-level sections the LAION 28-32px title + tinted figure bands */
@@ -383,8 +407,11 @@ table.corpus-table tbody tr:last-child td { border-bottom: 2px solid var(--corpu
 .corpus-punch-a { color: #b0172e; } html[data-theme="dark"] .corpus-punch-a { color: #e8556b; }
 .corpus-punch-b { color: var(--corpus-navy); } html[data-theme="dark"] .corpus-punch-b { color: #8fb4ff; }
 .corpus-share { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 18px; }
-.corpus-share a, .corpus-share button { padding: 7px 14px; border: 1px solid var(--corpus-line); border-radius: 999px; background: var(--corpus-card); color: var(--corpus-fg); font-size: 0.85rem; font-weight: 500; text-decoration: none; cursor: pointer; }
-.corpus-share a:hover, .corpus-share button:hover { background: var(--corpus-tint); }
+article.bd-article .corpus .corpus-share a,
+article.bd-article .corpus .corpus-share a:visited,
+.corpus-share button { padding: 7px 14px; border: 1px solid var(--corpus-line); border-radius: 999px; background: var(--corpus-card); color: var(--corpus-fg); font-size: 0.85rem; font-weight: 500; text-decoration: none; cursor: pointer; }
+article.bd-article .corpus .corpus-share a:hover,
+.corpus-share button:hover { background: var(--corpus-tint); color: var(--corpus-fg); border-radius: 999px; }
 
 /* ---------- EEGDash identity layer (docs/_static/custom.css palette; the paper's Figs. 1-2) ----------
    Blue #006CA3 is EEGDash, orange #F7941D is the corpus store, grey the floor. Headings are the
@@ -587,8 +614,10 @@ figure:has(> .corpus-paper-img) figcaption { text-align: left; }
 .corpus-card-img { width: 100%; height: 92px; object-fit: cover; object-position: top; border-radius: 8px; border: 1px solid var(--corpus-line); margin-bottom: 8px; background: #fff; }
 
 /* ---------- wide layout + results chapter (review round 3) ---------- */
-.bd-container__inner.bd-page-width, .bd-header__inner.bd-page-width, .bd-footer__inner.bd-page-width { max-width: 1280px; }
-.bd-main .bd-content .bd-article-container { max-width: 1200px; }
+.bd-container__inner.bd-page-width { max-width: 1480px; }
+.bd-main .bd-content { justify-content: center; gap: 2rem; }
+.bd-main .bd-content .bd-article-container { max-width: 1120px; flex: 1 1 0; min-width: 0; }
+.bd-main .bd-content:not(:has(.bd-sidebar-secondary)) .bd-article-container { max-width: 1200px; }
 .corpus-results-wrap { overflow-x: auto; }
 table.corpus-results { width: 100%; border-collapse: collapse; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
 .corpus-results th { text-align: right; padding: 10px 10px 8px; border-top: 2px solid var(--corpus-fg); border-bottom: 1px solid var(--corpus-fg); font-size: 0.78rem; white-space: nowrap; }
@@ -643,7 +672,9 @@ table.corpus-results { width: 100%; border-collapse: collapse; font-size: 0.88re
 .corpus-arch-glyph { display: block; height: 18px; margin-top: 8px; border-radius: 3px; background: var(--corpus-tint); }
 .corpus-band { margin-top: 36px; padding: 26px 10px 22px; border-radius: 14px; background: var(--corpus-navy); color: #dce8f2; text-align: center; }
 .corpus-band b { color: #fff; }
-.corpus-band a { color: #fff; font-weight: 600; }
+article.bd-article .corpus .corpus-band a,
+article.bd-article .corpus .corpus-band a:visited { color: #fff; font-weight: 600; border-bottom-color: rgba(255, 255, 255, .35); }
+article.bd-article .corpus .corpus-band a:hover { color: #fff; border-bottom-color: var(--corpus-orange); background: transparent; }
 .corpus-band .corpus-band-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 26px; font-size: 0.88rem; }
 .corpus-arch-n { float: right; font-size: 0.75rem; font-weight: 700; color: var(--corpus-orange); font-variant-numeric: tabular-nums; }
 .corpus-arch-guarantee { display: block; margin-top: 6px; font-size: 0.78rem; line-height: 1.5; color: var(--corpus-mute); }
@@ -659,12 +690,5 @@ table.corpus-results { width: 100%; border-collapse: collapse; font-size: 0.88re
 .corpus-tk-card:nth-child(3) .corpus-tk-score:nth-child(1) .corpus-tk-score-t span { background: var(--corpus-accent); }
 .corpus-tk-card:nth-child(3) .corpus-tk-score:nth-child(2) .corpus-tk-score-t span { background: #6b9db8; }
 .corpus-tk-card:nth-child(3) .corpus-tk-score:nth-child(4) .corpus-tk-score-t span { background: #9aa0a8; }
-/* the landing page carries its own display title; the RST page title would duplicate it */
+/* the landing and paper pages carry their own display title; the RST page title would duplicate it */
 .bd-article section:has(.corpus-display) > h1 { display: none; }
-
-/* integrated corpus nav: one bar, subpage pills; the current page is the filled pill (LAION topbar) */
-.corpus-subnav { gap: 6px; padding: 10px 12px; }
-.corpus-subnav a { padding: 7px 16px 7px 16px; border: 1px solid var(--corpus-line); border-radius: 999px; background: var(--corpus-card); }
-.corpus-subnav a::before { display: none; }
-.corpus-subnav a:hover { border-color: var(--corpus-accent); color: var(--corpus-accent); }
-.corpus-subnav a[aria-current="page"] { background: var(--corpus-accent); border-color: var(--corpus-accent); color: #fff; font-weight: 600; }

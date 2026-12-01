@@ -37,7 +37,7 @@ from .conftest import DOCS, REPO_ROOT, source_rows, table_rows, write_csv
 
 DATA = DOCS / "plot_corpus" / "data"
 RST = DOCS / "source" / "corpus"
-PAGES = ["index", "introduction", "pretraining_reve", "v0"]
+PAGES = ["index", "introduction", "paper", "pretraining_reve", "v0"]
 HF_URL = "https://huggingface.co/datasets/EEGDash/eegdash-corpus-v0"
 CODE_URL = "https://github.com/eegdash/eegdash-corpus"
 TABLE_LINK = ":download:`eegdash-corpus-v0.csv </_static/corpus_generated/eegdash-corpus-v0.csv>`"
@@ -248,8 +248,8 @@ def test_reason_on_exactly_the_sixteen_rows_out_of_the_corpus():
 
 
 def test_three_pages_and_their_links():
-    """Introduction, EEGDash Corpus v0 and the pretraining tutorial under the landing page; no page links a removed
-    one (Coverage, whose table moved into the Introduction).
+    """Introduction, EEGDash Corpus v0, the pretraining tutorial, and the paper page under the landing page;
+    no page links a removed one (Coverage, whose table moved into the Introduction).
     """
     assert sorted(p.stem for p in RST.glob("*.rst")) == sorted(PAGES)
     index = (RST / "index.rst").read_text()
@@ -257,13 +257,15 @@ def test_three_pages_and_their_links():
         1
     )
     assert [line.strip() for line in toc.strip().splitlines()] == [
-        "Introduction <introduction>", "EEGDash Corpus v0 <v0>", "Pretraining REVE <pretraining_reve>"]  # fmt: skip
+        "Introduction <introduction>", "EEGDash Corpus v0 <v0>",
+        "Pretraining REVE <pretraining_reve>", "EEGDash Corpus Paper <paper>"]  # fmt: skip
     assert re.findall(r":link: (\w+)", index) == [
         "introduction",
         "v0",
         "pretraining_reve",
+        "paper",
     ]
-    assert ".. grid:: 1 1 3 3" in index
+    assert ".. grid:: 1 1 2 2" in index
     sources = list((DOCS / "source").rglob("*.rst")) + [DOCS / "source" / "conf.py"]
     stale = [str(p) for p in sources if re.search(r"corpus/(v1|progress|coverage)\b|<(progress|coverage)>|"
                                                      r"corpus-(progress|coverage)|corpus-v1",

@@ -36,8 +36,6 @@ EEGDash Corpus Paper
         <a class="corpus-pill-main" href="https://arxiv.org/abs/2611.06356">Read on arXiv</a>
         <a href="https://arxiv.org/pdf/2611.06356">PDF</a>
         <a href="https://github.com/eegdash/eegdash-corpus">Code</a>
-        <a href="v0.html#corpus-download">Dataset (v0)</a>
-        <a href="pretraining_reve.html">Reproduce REVE</a>
         <a href="#cite">Cite</a>
       </nav>
 
@@ -161,40 +159,16 @@ the honest price of 14,074 public hours against REVE's 61,415.
 Cite
 ====
 
-.. container:: corpus corpus-bib
+.. code-block:: bibtex
 
-   .. code-block:: bibtex
-
-      @inproceedings{eegdash_corpus_v0,
-        title     = {{EEGDash Corpus}: A Training-Ready Public Corpus for {EEG} Foundation Models},
-        author    = {Shahi, Kuber and Aristimunha, Bruno and Delorme, Arnaud},
-        booktitle = {7th International Workshop on Machine Learning for EEG Signal Processing
-                     (MLESP 2026), with IEEE BIBM 2026},
-        year      = {2026},
-        note      = {arXiv:2611.06356. Dataset: EEGDash/eegdash-corpus-v0 on Hugging Face}
-      }
+   @inproceedings{eegdash_corpus_v0,
+     title     = {{EEGDash Corpus}: A Training-Ready Public Corpus for {EEG} Foundation Models},
+     author    = {Shahi, Kuber and Aristimunha, Bruno and Delorme, Arnaud},
+     booktitle = {7th International Workshop on Machine Learning for EEG Signal Processing
+                  (MLESP 2026), with IEEE BIBM 2026},
+     year      = {2026},
+     note      = {arXiv:2611.06356. Dataset: EEGDash/eegdash-corpus-v0 on Hugging Face}
+   }
 
 Cite every dataset whose buckets you use as well: the release's
 ``LICENSES.csv`` and ``CITATION.bib`` key one entry per dataset.
-
-.. raw:: html
-
-   <div class="corpus"><div class="corpus-punch">
-     <div class="corpus-punch-k">EEGDash Corpus · MLESP 2026</div>
-     <div class="corpus-punch-big">
-       <span class="corpus-punch-a">Converted once.<i>every dataset, one recipe</i></span>
-       <span class="corpus-punch-b">Retrained.<i>frozen, it matches the released REVE</i></span>
-     </div>
-     <div class="corpus-share">
-       <a href="https://x.com/intent/post?text=EEGDash%20Corpus%3A%20public%20EEG%20datasets%2C%20converted%20once%20into%20one%20Zarr%20store&url=https://eegdash.org/corpus/paper.html">Share on X</a>
-       <a href="https://bsky.app/intent/compose?text=EEGDash%20Corpus%3A%20public%20EEG%20datasets%2C%20converted%20once%20into%20one%20Zarr%20store%20https://eegdash.org/corpus/paper.html">Share on Bluesky</a>
-       <a href="https://www.linkedin.com/sharing/share-offsite/?url=https://eegdash.org/corpus/paper.html">Share on LinkedIn</a>
-       <button type="button" class="corpus-share-copy" data-url="https://eegdash.org/corpus/paper.html">Copy link</button>
-     </div>
-   </div></div>
-
-   <div class="corpus"><div class="corpus-band">
-     <div class="corpus-band-row"><span><b>Built on</b> EEGDash · OpenNeuro · NEMAR · REVE · braindecode</span></div>
-     <div class="corpus-band-row"><span>Text and figures: the corpus paper (MLESP 2026). Every dataset keeps its own licence (LICENSES.csv).</span></div>
-     <div class="corpus-band-row"><a href="https://arxiv.org/abs/2611.06356">arXiv:2611.06356 — read the paper</a></div>
-   </div></div>

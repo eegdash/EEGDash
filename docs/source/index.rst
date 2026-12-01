@@ -104,7 +104,7 @@
 
             .. container:: hf-card-actions
 
-               .. button-ref:: quickstart
+               .. button-ref:: tutorials/quickstart
                   :color: primary
                   :class: sd-btn-sm hf-btn hf-btn-primary
 
@@ -216,7 +216,7 @@
          EEG, MEG, fNIRS, EMG, and iEEG coverage.
 
    .. grid-item-card:: BIDS-first
-      :link: quickstart
+      :link: tutorials/quickstart
       :link-type: doc
       :text-align: left
       :class-card: hf-stat-card hf-reveal hf-delay-3
@@ -242,6 +242,33 @@
       .. rst-class:: hf-stat-text
 
          Community-driven datasets, pipelines, and benchmarks.
+
+.. container:: hf-callout hf-corpus-highlight hf-reveal hf-delay-2
+
+   .. rst-class:: hf-callout-title
+
+      New: EEGDash Corpus v0
+
+   .. rst-class:: hf-callout-text
+
+      77 public EEG datasets (14,074 hours, 7,272 subjects) converted once with
+      REVE's recipe into one training-ready Zarr store, with every licence
+      accounted for. REVE-Base retrained on it matches the released weights
+      under a linear probe (0.331 against 0.333).
+
+   .. container:: hf-callout-actions
+
+      .. button-ref:: corpus/index
+         :color: primary
+         :class: sd-btn-lg hf-btn hf-btn-primary
+
+         Explore the corpus
+
+      .. button-ref:: corpus/pretraining_reve
+         :color: secondary
+         :class: sd-btn-lg hf-btn hf-btn-secondary
+
+         Pretrain REVE
 
 .. container:: hf-callout hf-reveal hf-delay-2
 
@@ -322,10 +349,9 @@
    :hidden:
 
    Datasets <dataset_summary>
-   Quick Start <quickstart>
+   Tutorials <tutorials/index>
    Install <install/install>
-   Examples <generated/auto_examples/index>
    Concepts <concepts/index>
+   Corpus <corpus/index>
    Docs <api/api>
    References <references>
-   Corpus <corpus/index>

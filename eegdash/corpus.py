@@ -4,34 +4,36 @@
 
 """Plan, download, verify and hold a corpus of datasets: :class:`EEGDashCorpus`.
 
-A corpus is a list of dataset ids (or a CSV with a ``dataset_id`` column). The
-files are fetched by :meth:`EEGDashDataset.download_all`, exactly as for one
-dataset; this module adds the list of expected files per dataset, a check of
-the cache against it, and a report::
+A corpus is a shipped name, a list of dataset ids, or a CSV with a
+``dataset_id`` column. It uses :meth:`EEGDashDataset.download_all` and tracks
+expected files and verification per dataset::
 
-    corpus = EEGDashCorpus(["ds004395", "nm000289"], cache_dir="/data/cache")
-    corpus.plan()                        # catalogue only: files, bytes, drift
+    corpus = EEGDashCorpus("eegdash-corpus-v0")
     corpus.download(n_jobs=16, n_datasets=4, time_budget=6 * 3600)
-    corpus.verify(level="hash")          # sizes, then git-annex hashes
-    corpus.status()                      # offline, from the manifests
-    for raw in corpus.records(): ...     # every recording, offline
+    corpus.verify(level="hash")
 
-Command line: ``python -m eegdash.corpus plan|download|verify|status <csv or
-a,b,c> [--cache-dir ...]``; exit code 1 when anything is missing.
+Run ``python -m eegdash.corpus --help`` for CLI commands. Exit status 1
+reports problems, including missing required files. Corpus build scripts live
+in https://github.com/eegdash/eegdash-corpus.
 
-Per dataset the cache holds ``<dataset>/.eegdash/manifest.jsonl`` (a header,
-then one line per expected file: path, kind, size, key, required, state) and
-``<dataset>/.eegdash/COMPLETE``, written when every required file is there.
-A keyless file the archive does not hold is ``absent``: reported, not
-required (on002680 lists an ``.fdt`` beside every ``.set`` that embeds its
-samples).
+Local ids such as ``tdbrain-3.1`` refer to BIDS trees or symlinks under the
+cache. They stay offline and are checked against ``corpora/files/<id>.csv``,
+then ``<cache_dir>/<id>.files.csv``, or by recording presence alone.
+:func:`write_file_list` writes the ``path,size,sha256`` list.
+
+Catalogue datasets use ``.eegdash/manifest.jsonl`` (a header, then one row
+per file) and a plan-specific ``.eegdash/COMPLETE`` marker. Missing keyless
+companions are reported as ``absent``, including unused EEGLAB ``.fdt`` files
+in on002680.
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
+import os
 import sys
 import time
 import uuid
@@ -40,11 +42,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator, Sequence
+from typing import Any, Iterable, Iterator, Sequence
 
 import pandas as pd
 
 from . import downloader
+from .const import CORPUS_EEG_EXTENSIONS, LOCAL_DATASET_ID
 from .dataset._source_inference import nemar_twin_of
 from .logging import logger
 from .paths import get_default_cache_dir
@@ -54,6 +57,9 @@ _MANIFEST = Path(".eegdash", "manifest.jsonl")
 _COMPLETE = Path(".eegdash", "COMPLETE")
 _OK = ("present", "absent")
 _COUNTED = ("files", "present", "absent", "missing", "corrupt", "incomplete")
+_CORPORA = Path(__file__).parent / "corpora"  # <name>.csv: the named corpora
+_PRIMARY_SUFFIXES = tuple(f"_eeg{ext}" for ext in CORPUS_EEG_EXTENSIONS)
+_BIDS_DONE = Path(".eegdash", "to_bids", "DONE")  # a finished eegdash.to_bids tree
 
 
 def _read_manifest(root: Path) -> tuple[dict, dict[str, dict]]:
@@ -64,14 +70,22 @@ def _read_manifest(root: Path) -> tuple[dict, dict[str, dict]]:
     return rows[0], {e["path"]: e for e in rows[1:]}
 
 
+def _write_atomic(path: Path, text: str) -> None:
+    """Replace a cache file after writing it to a unique temporary path."""
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def _write_manifest(root: Path, header: dict, entries: dict[str, dict]) -> None:
-    """Whole file through a unique temporary and a rename: never torn."""
     path = root / _MANIFEST
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
-    rows = [header, *entries.values()]
-    tmp.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-    tmp.replace(path)
+    _write_atomic(
+        path, "".join(json.dumps(r) + "\n" for r in (header, *entries.values()))
+    )
 
 
 def _expected_files(doc: dict, dataset: Any) -> dict[str, dict]:
@@ -81,35 +95,34 @@ def _expected_files(doc: dict, dataset: Any) -> dict[str, dict]:
     record carries its git-annex key (a keyless one the archive lacks is
     skipped by ``download_all`` too).
     """
-    files = []  # (relpath, kind, key, required); a shared sidecar: the first wins
+    files: dict[str, tuple[str, str | None]] = {}  # first reference wins
     storage = doc.get("storage") or {}
     keys = storage.get("annex_keys") or {}
     if storage.get("backend") in ("s3", "https"):  # _download_dataset_files
         for rel in filter(
             None, [storage.get("raw_key"), *(storage.get("dep_keys") or [])]
         ):
-            files.append((rel, "dataset", keys.get(rel), bool(keys.get(rel))))
+            files.setdefault(rel, ("dataset", keys.get(rel)))
     for raw in dataset.datasets:
         if raw._storage_backend == "nemar":  # _fetch_nemar_root_metadata
             inline = raw.record["storage"].get("sidecar_inline") or {}
-            files += [
-                (n, "dataset", None, False)
-                for n in NEMAR_ROOT_METADATA_FILES
-                if n in inline
-            ]
+            for name in NEMAR_ROOT_METADATA_FILES:
+                if name in inline:
+                    files.setdefault(name, ("dataset", None))
         for path in (raw.filecache, *raw._dep_paths):
-            key = raw._annex_key_for(path)
             kind = "recording" if path == raw.filecache else "sidecar"
             rel = path.relative_to(raw.bids_root).as_posix()
-            files.append((rel, kind, key, kind == "recording" or bool(key)))
-    out: dict[str, dict] = {}
-    for rel, kind, key, required in files:
-        size = downloader.annex_key_info(key)[0] if key else None
-        out.setdefault(
-            rel,
-            {"path": rel, "kind": kind, "size": size, "key": key, "required": required},
-        )
-    return out
+            files.setdefault(rel, (kind, raw._annex_key_for(path)))
+    return {
+        rel: {
+            "path": rel,
+            "kind": kind,
+            "size": downloader.annex_key_info(key)[0] if key else None,
+            "key": key,
+            "required": kind == "recording" or bool(key),
+        }
+        for rel, (kind, key) in files.items()
+    }
 
 
 def _check(root: Path, entry: dict, level: str) -> None:
@@ -152,6 +165,152 @@ def _check(root: Path, entry: dict, level: str) -> None:
     # download_all raises for a missing one (_require_data_file), so download reports it.
 
 
+def _check_entries(
+    root: Path, entries: Iterable[dict], level: str, n_jobs: int
+) -> None:
+    with ThreadPoolExecutor(max_workers=max(1, n_jobs)) as pool:
+        list(pool.map(lambda entry: _check(root, entry, level), entries))
+
+
+def _listed(path: Path) -> tuple[int, str] | None:
+    """Return size and SHA-256 for a regular file, following file symlinks."""
+    if not path.is_file():
+        return None
+    size = path.stat().st_size
+    with path.open("rb") as f:
+        return size, hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _names_under(top: Path) -> list[Path]:
+    """List visible entries without statting symlink targets.
+
+    ``os.walk`` spent 50 minutes resolving TUEG's 65,816 links on Lustre.
+    The worker pool later checks targets and hashes regular files.
+    """
+    found, stack = [], [top]
+    while stack:
+        with os.scandir(stack.pop()) as it:
+            for e in it:
+                if e.name.startswith("."):
+                    continue
+                if e.is_dir(follow_symlinks=False):
+                    stack.append(Path(e.path))
+                else:
+                    found.append(Path(e.path))
+    return found
+
+
+def write_file_list(root: str | Path, out: str | Path, *, n_jobs: int = 8) -> int:
+    """Write a sorted ``path,size,sha256`` CSV outside *root* and return its row count.
+
+    Follow links to the root and to regular files. Skip hidden entries and
+    nested directory symlinks. Scan and hash with up to *n_jobs* workers.
+    """
+    root, out = Path(root).resolve(), Path(out)
+    if not root.is_dir():
+        raise ValueError(f"{root}: not a folder")
+    if out.resolve().is_relative_to(root):
+        raise ValueError(f"{out}: the file list must not be written inside {root}")
+    with os.scandir(root) as it:
+        entries = [e for e in it if not e.name.startswith(".")]
+    dirs = [Path(e.path) for e in entries if e.is_dir(follow_symlinks=False)]
+    paths = [Path(e.path) for e in entries if not e.is_dir(follow_symlinks=False)]
+    with ThreadPoolExecutor(max_workers=max(1, n_jobs)) as pool:
+        for names in pool.map(_names_under, dirs):
+            paths += names
+        paths.sort(key=lambda p: p.relative_to(root).as_posix())
+        found = list(pool.map(_listed, paths))
+    rows = [
+        {"path": p.relative_to(root).as_posix(), "size": f[0], "sha256": f[1]}
+        for p, f in zip(paths, found)
+        if f is not None
+    ]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("w", newline="") as file:
+        writer = csv.DictWriter(file, ["path", "size", "sha256"])
+        writer.writeheader()
+        writer.writerows(rows)
+    return len(rows)
+
+
+def _tree_key(dsid: str, root: Path) -> str | None:
+    """What identifies a finished :mod:`eegdash.to_bids` tree and its file list; None for any other tree.
+
+    ``to_bids`` removes its ``DONE`` at the start of a run and writes it anew at
+    the end, so a scan saved under one ``DONE`` is not read after the tree is
+    rewritten; a file list written or replaced beside the tree changes it too.
+    """
+    try:
+        done = (root / _BIDS_DONE).stat()
+    except OSError:
+        return None
+    key = [f"{done.st_mtime_ns}:{done.st_size}"]
+    for listing in (
+        _CORPORA / "files" / f"{dsid}.csv",
+        root.parent / f"{dsid}.files.csv",
+    ):
+        try:
+            st = listing.stat()
+        except OSError:
+            continue
+        key.append(f"{listing.name}:{st.st_mtime_ns}:{st.st_size}")
+    return "|".join(key)
+
+
+def _local_scan(dsid: str, root: Path, **updates: Any) -> dict:
+    """Read or update the scan keyed by a finished tree and its file lists.
+
+    Shard workers can reuse a scan of the same tree without walking it again.
+    """
+    key = _tree_key(dsid, root)
+    if key is None:
+        return {}
+    path = root.with_name(f"{root.name}.local.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict) or data.get("key") != key:
+        data = {}
+    if updates:
+        data.update(updates, key=key)
+        try:
+            _write_atomic(path, json.dumps(data, sort_keys=True))
+        except OSError as err:
+            logger.warning("%s: the scan of the tree is not saved (%s)", dsid, err)
+    return data
+
+
+def _local_files(dsid: str, root: Path) -> dict[str, dict]:
+    """The expected files of a local dataset: its file list, packaged or beside the tree, else its recordings."""
+    listing = _CORPORA / "files" / f"{dsid}.csv"
+    if not listing.is_file():
+        listing = root.parent / f"{dsid}.files.csv"
+    if listing.is_file():
+        rows = pd.read_csv(listing, dtype=str, keep_default_na=False)
+        out = {}
+        for path, size, sha in zip(rows["path"], rows["size"], rows["sha256"]):
+            suffix = "".join(Path(path).suffixes[-1:])
+            is_recording = path.endswith(_PRIMARY_SUFFIXES)
+            size = int(size)
+            out[path] = {
+                "path": path,
+                "kind": "recording" if is_recording else "sidecar",
+                "size": size,
+                "key": f"SHA256E-s{size}--{sha.lower()}{suffix}",
+                "required": True,
+            }
+        return out
+    return {
+        p: {"path": p, "kind": "recording", "size": None, "key": None, "required": True}
+        for p in sorted(
+            path.relative_to(root).as_posix()
+            for path in root.glob("sub-*/**/eeg/*_eeg.*")
+            if path.suffix in CORPUS_EEG_EXTENSIONS
+        )
+    }
+
+
 def _state(root: Path, entries: dict[str, dict]) -> str:
     """Complete (COMPLETE written), fetched, partial, planned or unplanned."""
     if not entries:
@@ -182,6 +341,19 @@ class DatasetReport:
         states = [e.get("state") for e in self.entries.values()]
         return not self.problems and bool(states) and all(s in _OK for s in states)
 
+    @property
+    def twins(self) -> list[list[str]]:
+        """Recordings the file list names more than once: the same bytes (one key) under several paths.
+
+        An archive that renames its files may list both names for a while, and
+        both would be converted: the same signal twice.
+        """
+        by_key: dict[str, list[str]] = {}
+        for path, e in self.entries.items():
+            if e.get("kind") == "recording" and e.get("key"):
+                by_key.setdefault(e["key"], []).append(path)
+        return sorted(sorted(paths) for paths in by_key.values() if len(paths) > 1)
+
     def row(self) -> dict[str, Any]:
         c = Counter(e.get("state") for e in self.entries.values())
         c["files"] = len(self.entries)
@@ -199,6 +371,7 @@ class DatasetReport:
             "gb_present": round(present / 1e9, 2),
             "gb_expected": round(expected / 1e9, 2),
             "subjects": self.subjects,
+            "twins": sum(len(t) - 1 for t in self.twins),
         }
 
 
@@ -231,6 +404,7 @@ class CorpusReport:
                     **d.row(),
                     "problems": d.problems,
                     "drift": d.drift,
+                    "twins": d.twins,
                     "not_present": [
                         e for e in d.entries.values() if e.get("state") != "present"
                     ],
@@ -246,6 +420,12 @@ class CorpusReport:
             [
                 frame.to_string(index=False),
                 *(f"PROBLEM {p}" for p in self.problems),
+                *(
+                    f"TWINS {d.dataset_id}: {sum(len(t) - 1 for t in d.twins)} "
+                    f"recording(s) listed under a second name, first: {' = '.join(d.twins[0])}"
+                    for d in self.datasets
+                    if d.twins
+                ),
                 f"{self.action}: {len(frame)} datasets, "
                 + ", ".join(f"{total[k]} {k}" for k in _COUNTED)
                 + f"; {len(self.problems)} problem(s); {self.seconds:.0f} s",
@@ -254,20 +434,14 @@ class CorpusReport:
 
 
 class EEGDashCorpus:
-    """A corpus of datasets in one EEGDash cache.
+    """Manage datasets in a shared EEGDash cache.
 
-    Parameters
-    ----------
-    source : str | Path | Sequence[str]
-        Dataset ids, or the path of a CSV with a ``dataset_id`` column (an
-        ``n_subjects`` column is checked against the catalogue when present).
-    cache_dir : str | Path | None
-        As for :class:`EEGDashDataset` (``EEGDASH_CACHE_DIR``, else
-        ``./.eegdash_cache``).
-    eeg_dash_instance : EEGDash | None
-        The catalogue client, created when first needed (verify, status and
-        records never need one).
-
+    *source* is a shipped corpus name, one or more dataset ids, or a CSV with a
+    ``dataset_id`` column. Multiple ids can be a sequence or a comma-separated
+    string. An optional ``n_subjects`` column sets the expected
+    minimum subject count. *cache_dir* defaults to
+    :func:`eegdash.paths.get_default_cache_dir`. The optional catalogue client
+    (*eeg_dash_instance*) is created on demand for online operations.
     """
 
     def __init__(
@@ -277,7 +451,26 @@ class EEGDashCorpus:
         cache_dir: str | Path | None = None,
         eeg_dash_instance: Any = None,
     ):
-        if isinstance(source, (str, Path)):
+        if isinstance(source, str):
+            path, named = Path(source), _CORPORA / f"{source}.csv"
+            try:
+                table_path = next((p for p in (path, named) if p.is_file()), None)
+            except OSError:  # a comma-separated list can exceed the filename limit
+                table_path = None
+            dataset_id = source.strip()
+            if table_path is not None:
+                source = table_path
+            elif (
+                path.name == source
+                and path.suffix != ".csv"
+                and not dataset_id.startswith("eegdash-corpus-")
+                and dataset_id not in {".", ".."}
+            ):
+                source = source.split(",")
+            else:
+                known = sorted(p.stem for p in _CORPORA.glob("*.csv"))
+                raise ValueError(f"{source!r} is neither a file nor a corpus: {known}")
+        if isinstance(source, Path):
             table = pd.read_csv(source, dtype=str, keep_default_na=False)
             if "dataset_id" not in table.columns:
                 raise ValueError(f"{source}: a corpus table needs a dataset_id column")
@@ -301,7 +494,44 @@ class EEGDashCorpus:
             return self.cache_dir / twin
         return self.cache_dir / dsid
 
-    def _from_disk(self, dsid: str) -> DatasetReport:
+    def _local(self, dsid: str, level: str | None, n_jobs: int) -> DatasetReport:
+        """Check a local BIDS tree offline.
+
+        Size checks reuse the scan beside a finished ``to_bids`` tree.
+        Explicit verification requests a fresh scan.
+        """
+        root = self.cache_dir / dsid
+        rep = DatasetReport(dsid, state="local")
+        if not root.is_dir():
+            rep.state = "problem"
+            rep.problems.append(
+                f"local: obtain it under its terms and place its BIDS tree at {root}"
+            )
+            return rep
+        saved = _local_scan(dsid, root) if level is None else {}
+        rep.entries = saved.get("entries") or _local_files(dsid, root)
+        for rel in rep.entries:
+            path = Path(rel)
+            if path.is_absolute() or ".." in path.parts:
+                rep.entries = {}
+                rep.problems.append(f"path outside the dataset folder: {rel}")
+                return rep
+        if not saved.get("entries"):
+            _check_entries(root, rep.entries.values(), level or "size", n_jobs)
+            if rep.entries:
+                _local_scan(dsid, root, entries=rep.entries)
+        rep.subjects = len({p.split("/")[0] for p in rep.entries if p[:4] == "sub-"})
+        if not rep.entries:
+            rep.problems.append(f"no recording under {root}")
+        elif not rep.ok:
+            rep.state = "partial"
+        return rep
+
+    def _from_disk(
+        self, dsid: str, *, level: str | None = None, n_jobs: int = 16
+    ) -> DatasetReport:
+        if LOCAL_DATASET_ID.fullmatch(dsid):
+            return self._local(dsid, level, n_jobs)
         root = self._root(dsid)
         header, entries = _read_manifest(root)
         rep = DatasetReport(
@@ -314,6 +544,8 @@ class EEGDashCorpus:
         )
         if not entries:
             rep.problems.append("no manifest: run plan or download first")
+        elif level is not None:
+            self._check_all(rep, root, level, n_jobs)
         return rep
 
     # -- plan -------------------------------------------------------------
@@ -334,6 +566,8 @@ class EEGDashCorpus:
         """Plan one dataset; returns its report and the ``EEGDashDataset`` (None on a problem)."""
         from .dataset import EEGDashDataset  # noqa: PLC0415 (heavy import)
 
+        if LOCAL_DATASET_ID.fullmatch(dsid):
+            return self._from_disk(dsid), None
         rep = DatasetReport(dsid, state="problem")
         if self.client is None:
             from .api import EEGDash  # noqa: PLC0415
@@ -362,14 +596,11 @@ class EEGDashCorpus:
             return rep, None
         root = self.cache_dir / served
         # The catalogue is a trust boundary: no path may leave the dataset folder.
-        escaped = [
-            p
-            for p in entries
-            if not (root / p).resolve().is_relative_to(root.resolve())
-        ]
-        if escaped:
-            rep.problems.append(f"path outside the dataset folder: {escaped[0]}")
-            return rep, None
+        resolved_root = root.resolve()
+        for rel in entries:
+            if not (root / rel).resolve().is_relative_to(resolved_root):
+                rep.problems.append(f"path outside the dataset folder: {rel}")
+                return rep, None
         rep.served_as = served if served != dsid else None
         rep.size_bytes = doc.get("size_bytes")
         rep.subjects = len({r["subject"] for r in records if r.get("subject")})
@@ -481,16 +712,14 @@ class EEGDashCorpus:
         if level not in ("size", "hash"):
             raise ValueError(f"level must be 'size' or 'hash', got {level!r}")
         t0 = time.monotonic()
-        reps = [self._from_disk(d) for d in self.ids]
-        for rep in reps:
-            if rep.entries:
-                self._check_all(rep, self._root(rep.dataset_id), level, n_jobs)
-        return CorpusReport("verify", reps, time.monotonic() - t0)
+        reports = [
+            self._from_disk(dsid, level=level, n_jobs=n_jobs) for dsid in self.ids
+        ]
+        return CorpusReport("verify", reports, time.monotonic() - t0)
 
     @staticmethod
     def _check_all(rep: DatasetReport, root: Path, level: str, n_jobs: int) -> None:
-        with ThreadPoolExecutor(max_workers=max(1, n_jobs)) as pool:
-            list(pool.map(lambda e: _check(root, e, level), rep.entries.values()))
+        _check_entries(root, rep.entries.values(), level, n_jobs)
         header, _ = _read_manifest(root)
         _write_manifest(root, header, rep.entries)
         complete = root / _COMPLETE
@@ -499,7 +728,7 @@ class EEGDashCorpus:
         elif level == "hash" or not complete.exists():  # keep a hash-level record
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             info = {"verified": now, "level": level, "plan_hash": header["plan_hash"]}
-            complete.write_text(json.dumps(info) + "\n")
+            _write_atomic(complete, json.dumps(info) + "\n")
         rep.state = _state(root, rep.entries)
 
     def status(self) -> CorpusReport:
@@ -509,14 +738,77 @@ class EEGDashCorpus:
             "status", [self._from_disk(d) for d in self.ids], time.monotonic() - t0
         )
 
+    def shards(
+        self,
+        out: str | Path,
+        *,
+        max_hours: float = 200.0,
+        max_records: int = 400,
+        workers: int = 8,
+    ) -> list[dict]:
+        """Plan conversion shards for this corpus's datasets (headers only, no data read).
+
+        Writes ``records_<dsid>.csv``, ``shards.tsv`` and ``plan_summary.json`` under
+        *out* (see :func:`eegdash.corpus_shards.plan_shards`) and returns the shard rows.
+        """
+        from .corpus_shards import plan_shards  # noqa: PLC0415
+
+        rows, _ = plan_shards(
+            self.cache_dir,
+            out,
+            offline_ids=self.ids,
+            max_hours=max_hours,
+            max_records=max_records,
+            workers=workers,
+        )
+        return rows
+
+    def convert(
+        self,
+        parts: str | Path,
+        *,
+        shards_tsv: str | Path | None = None,
+        n_jobs: int = 1,
+    ) -> list[dict]:
+        """Convert every planned shard of this corpus into finished Zarr parts under *parts*.
+
+        With no *shards_tsv*, the plan in ``<parts>/plan`` is used (call :meth:`shards`
+        first, or pass a plan written by it). Each shard converts through
+        :func:`eegdash.corpus_convert.convert_shard`; publish the parts with
+        :func:`eegdash.corpus_merge.merge_parts`. Returns the parts' summaries.
+        """
+        from .corpus_convert import convert_shard  # noqa: PLC0415
+
+        parts = Path(parts)
+        plan = Path(shards_tsv) if shards_tsv else parts / "plan" / "shards.tsv"
+        rows = list(csv.DictReader(plan.open(newline=""), delimiter="\t"))
+        summaries = []
+        for row in rows:
+            subjects = (
+                row["subjects"].split() if row["subjects"] not in ("", "all") else None
+            )
+            summaries.append(
+                convert_shard(
+                    row["dataset"],
+                    subjects,
+                    Path(self.cache_dir),
+                    parts / row["shard_id"],
+                    offline=row["mode"] == "offline",
+                    n_jobs=n_jobs,
+                )
+            )
+        return summaries
+
     def records(self) -> Iterator[Any]:
         """Every recording (:class:`EEGDashRaw`) of every dataset, offline."""
         from .dataset import EEGDashDataset  # noqa: PLC0415 (heavy import)
 
         for dsid in self.ids:
-            folder = self._root(dsid).name
+            root = self._root(dsid)
+            if root.is_symlink():  # paths are recorded against the real folder
+                root = root.resolve()
             yield from EEGDashDataset(
-                cache_dir=self.cache_dir, dataset=folder, download=False
+                cache_dir=root.parent, dataset=root.name, download=False
             ).datasets
 
 
@@ -525,10 +817,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         prog="python -m eegdash.corpus",
         description="Plan, download, verify and report a corpus of EEGDash datasets.",
     )
-    parser.add_argument("command", choices=("plan", "download", "verify", "status"))
-    parser.add_argument("corpus", help="a CSV with a dataset_id column, or ids a,b,c")
     parser.add_argument(
-        "--cache-dir", help="default EEGDASH_CACHE_DIR or ./.eegdash_cache"
+        "command",
+        choices=(
+            "plan",
+            "download",
+            "verify",
+            "status",
+            "shards",
+            "convert",
+            "files",
+            "bids",
+        ),
+    )
+    parser.add_argument(
+        "corpus", help="a corpus name, a CSV with a dataset_id column, or ids a,b,c"
+    )
+    parser.add_argument(
+        "--cache-dir", help="default: eegdash.paths.get_default_cache_dir()"
     )
     parser.add_argument("--n-jobs", type=int, default=8)
     parser.add_argument("--n-datasets", type=int, default=2, help="download")
@@ -539,16 +845,101 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--level", choices=("size", "hash"), default="size", help="verify"
     )
     parser.add_argument("--json", help="write the report here as JSON")
+    parser.add_argument(
+        "--out",
+        help="files: the CSV to write",
+    )
+    parser.add_argument("--shard", type=int, help="bids: this process's number")
+    parser.add_argument(
+        "--n-shards",
+        type=int,
+        help="bids: how many processes share the subjects",
+    )
+    parser.add_argument(
+        "--link",
+        choices=("hard", "symlink", "copy"),
+        default="symlink",
+        help="bids: how to place data files (default symlink)",
+    )
+    parser.add_argument("--src", help="bids: the source tree")
+    parser.add_argument(
+        "--exclude", help="bids: a CSV key,match,reason of recordings to leave out"
+    )
+    parser.add_argument(
+        "--keep-held-out",
+        action="store_true",
+        help="bids: do not apply the adapter's held-out table",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="bids: read every header, write only --json",
+    )
+    parser.add_argument("--adapter", help="bids: another adapter, module:Class")
     args = parser.parse_args(argv)
-    source = args.corpus if Path(args.corpus).is_file() else args.corpus.split(",")
-    corpus = EEGDashCorpus(source, cache_dir=args.cache_dir)
-    if args.command == "plan":
+    command = args.command
+    dataset_id = args.corpus.strip()
+    if command in ("bids", "files") and not LOCAL_DATASET_ID.fullmatch(dataset_id):
+        example = "tueg-2.0.1" if command == "bids" else "tdbrain-3.1"
+        parser.error(f"{command} takes exactly one local dataset id ({example})")
+    if command == "bids":
+        from .to_bids import to_bids  # noqa: PLC0415
+
+        if not args.src:
+            parser.error("bids needs --src")
+        try:
+            report = to_bids(
+                dataset_id,
+                args.src,
+                cache_dir=args.cache_dir,
+                link=args.link,
+                exclude=args.exclude,
+                keep_held_out=args.keep_held_out,
+                dry_run=args.dry_run,
+                n_jobs=args.n_jobs,
+                shard=args.shard,
+                n_shards=args.n_shards,
+                adapter=args.adapter,
+            )
+        except ValueError as exc:
+            print(f"BIDS REFUSED: {exc}")
+            return 1
+        print(report)
+        if args.json:
+            report.write(args.json)
+        return 0 if report.ok else 1
+    if command == "files":
+        if not args.out:
+            parser.error("files needs --out")
+        root = Path(args.cache_dir or get_default_cache_dir()) / dataset_id
+        try:
+            n = write_file_list(root, args.out, n_jobs=args.n_jobs)
+        except ValueError as exc:
+            parser.error(str(exc))
+        size = pd.read_csv(args.out)["size"].sum() if n else 0
+        print(f"files: {n} files, {size / 1e9:.2f} GB -> {args.out}")
+        return 0
+    corpus = EEGDashCorpus(args.corpus, cache_dir=args.cache_dir)
+    if command == "shards":
+        if not args.out:
+            parser.error("shards needs --out (the plan directory)")
+        rows = corpus.shards(args.out, workers=args.n_jobs)
+        print(f"shards: {len(rows)} shard(s) -> {args.out}/shards.tsv")
+        return 0
+    if command == "convert":
+        if not args.out:
+            parser.error("convert needs --out (the parts directory)")
+        summaries = corpus.convert(args.out, n_jobs=args.n_jobs)
+        done = sum(s.get("n_sessions", 0) for s in summaries)
+        print(f"convert: {len(summaries)} part(s), {done} sessions -> {args.out}")
+        return 0
+    if command == "plan":
         report = corpus.plan()
-    elif args.command == "download":
+    elif command == "download":
         report = corpus.download(
             n_jobs=args.n_jobs, n_datasets=args.n_datasets, time_budget=args.time_budget
         )
-    elif args.command == "verify":
+    elif command == "verify":
         report = corpus.verify(level=args.level, n_jobs=args.n_jobs)
     else:
         report = corpus.status()
@@ -558,7 +949,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0 if report.ok else 1
 
 
-__all__ = ["EEGDashCorpus", "CorpusReport", "DatasetReport", "main"]
+__all__ = [
+    "EEGDashCorpus",
+    "CorpusReport",
+    "DatasetReport",
+    "main",
+    "write_file_list",
+]
 
 if __name__ == "__main__":
     sys.exit(main())

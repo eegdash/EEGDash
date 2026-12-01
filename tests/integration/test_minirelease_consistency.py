@@ -6,6 +6,8 @@ import pytest
 
 from eegdash.dataset.dataset import EEGChallengeDataset
 
+pytestmark = pytest.mark.network
+
 
 @pytest.fixture(scope="session")
 def warmed_mongo(cache_dir: Path):

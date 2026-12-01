@@ -35,8 +35,8 @@ def dimensionality_higuchi_fractal_dim(x, /, k_max=10, eps=1e-7):
     r"""Calculate Higuchi's Fractal Dimension (HFD).
 
     Higuchi's Fractal Dimension [1]_ [2]_ estimates the complexity of a time series
-    by measuring the mean length of the curve at different time scales $k$. It is
-    highly robust for non-stationary signals.
+    by measuring the mean length of the curve at different time scales :math:`k`.
+    It is highly robust for non-stationary signals.
 
     Parameters
     ----------
@@ -130,9 +130,10 @@ def dimensionality_petrosian_fractal_dim(x, /):
            on Circuits and Systems I: Fundamental Theory and Applications, 48(2), pp.177-183.
 
     """
+    n = x.shape[-1]
     nd = signal_zero_crossings(np.diff(x, axis=-1))
-    log_n = np.log(x.shape[-1])
-    return log_n / (2 * log_n - np.log(nd))
+    log_n = np.log(n)
+    return log_n / (2 * log_n - np.log(n + 0.4 * nd))
 
 
 @feature_predecessor()

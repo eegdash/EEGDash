@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from pathlib import Path
 
 import pytest
 from botocore.exceptions import ClientError
@@ -365,6 +366,28 @@ def test_verify_finds_missing_and_corrupt(tmp_path, archive, s3):
     assert corpus.download(n_jobs=1).ok and corpus.verify(level="hash").ok
 
 
+@pytest.mark.parametrize("filename", ["manifest.jsonl", "COMPLETE"])
+def test_interrupted_verification_preserves_the_previous_cache_file(
+    tmp_path, archive, s3, monkeypatch, filename
+):
+    corpus = _corpus(tmp_path, archive, ids=("ds1",))
+    assert corpus.download(n_jobs=1).ok
+    path = tmp_path / "ds1" / ".eegdash" / filename
+    original = path.read_bytes()
+    replace = Path.replace
+
+    def interrupt(source, target):
+        if target == path:
+            raise OSError("interrupted replacement")
+        return replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", interrupt)
+    with pytest.raises(OSError, match="interrupted replacement"):
+        corpus.verify(level="hash", n_jobs=1)
+    assert path.read_bytes() == original
+    assert not list(path.parent.glob("*.tmp"))
+
+
 def test_partial_directory_recording_is_incomplete(tmp_path):
     ds = tmp_path / "x.ds"
     ds.mkdir()
@@ -393,6 +416,48 @@ def test_brainvision_samples_file_is_required(tmp_path, archive, s3):
     report = corpus.download(n_jobs=1)  # the archive has no .eeg
     assert not report.ok and report.datasets[0].entries[raw]["state"] == "incomplete"
     assert report.datasets[0].state != "complete"
+
+
+def test_a_recording_listed_under_two_names_is_reported(tmp_path):
+    """The same bytes (one key) under two paths: an archive that renamed its files lists both."""
+    manifest = tmp_path / "nm9" / ".eegdash" / "manifest.jsonl"
+    manifest.parent.mkdir(parents=True)
+    old = "sub-1/eeg/sub-1_task-x_run-0_recording-a_eeg.bdf"
+    new = "sub-1/eeg/sub-1_task-x_acq-a_run-0_eeg.bdf"
+    rows = [
+        {"dataset": "nm9"},
+        {"path": new, "kind": "recording", "size": 9, "key": "MD5E-s9--aa.bdf"},
+        {"path": old, "kind": "recording", "size": 9, "key": "MD5E-s9--aa.bdf"},
+        {
+            "path": "sub-2/eeg/sub-2_task-x_eeg.bdf",
+            "kind": "recording",
+            "size": 9,
+            "key": "MD5E-s9--bb.bdf",
+        },
+        {
+            "path": "sub-1/eeg/a_channels.tsv",
+            "kind": "sidecar",
+            "size": 1,
+            "key": "MD5E-s1--cc.tsv",
+        },
+        {
+            "path": "sub-2/eeg/a_channels.tsv",
+            "kind": "sidecar",
+            "size": 1,
+            "key": "MD5E-s1--cc.tsv",
+        },
+    ]
+    for r in rows[1:]:
+        r.update(required=True, state="present", bytes=r["size"])
+    manifest.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    report = EEGDashCorpus(["nm9"], cache_dir=tmp_path).status()
+    assert report.datasets[0].twins == [[new, old]]  # sidecars may share bytes
+    assert report.datasets[0].row()["twins"] == 1
+    assert report.to_dict()["datasets"][0]["twins"] == [[new, old]]
+    assert (
+        f"TWINS nm9: 1 recording(s) listed under a second name, first: {new} = {old}"
+        in str(report)
+    )
 
 
 def test_status_is_offline(tmp_path, archive, s3):
@@ -450,6 +515,22 @@ def test_cli(tmp_path, archive, s3, monkeypatch, capsys):
     assert corpus_mod.main(["status", "ds1", "--cache-dir", cache]) == 0
 
 
+def test_cli_and_python_take_a_list_of_ids_longer_than_a_file_name(tmp_path, capsys):
+    """75 ids on the command line were tested as one file name: ``File name too long``."""
+    ids = [f"ds{k:06d}" for k in range(75)]
+    assert len(",".join(ids)) > 255
+    assert EEGDashCorpus(",".join(ids), cache_dir=tmp_path).ids == ids
+    assert corpus_mod.main(["status", ",".join(ids), "--cache-dir", str(tmp_path)]) == 1
+    assert "status: 75 datasets" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "dataset_id", ["ds1", "on1", "nm2", "demo-1.0", "EEG2025r1", "gin-study"]
+)
+def test_single_dataset_id_in_python(dataset_id, tmp_path):
+    assert EEGDashCorpus(dataset_id, cache_dir=tmp_path).ids == [dataset_id]
+
+
 def test_relative_cache_dir(tmp_path, archive, s3, monkeypatch):
     """EEGDASH_CACHE_DIR defaults to a relative ./.eegdash_cache."""
     monkeypatch.chdir(tmp_path)
@@ -476,3 +557,11 @@ def test_catalogue_drift_withdraws_complete(tmp_path, archive, s3):
     assert drift["removed"] == [DEP.format(s="02"), RAW.format(s="02")]
     assert corpus.status().datasets[0].state == "partial"
     assert corpus.download(n_jobs=1).ok
+
+
+def test_named_corpus(tmp_path):
+    corpus = EEGDashCorpus("eegdash-corpus-v0", cache_dir=tmp_path)
+    assert len(corpus.ids) == 77 and "ds004395" in corpus.ids
+    assert corpus.table.loc["ds004395", "n_subjects"] == "364"
+    with pytest.raises(ValueError, match="neither a file nor a corpus"):
+        EEGDashCorpus("eegdash-corpus-v9", cache_dir=tmp_path)

@@ -45,6 +45,7 @@ from ._source_inference import (
     correct_storage_inplace,
 )
 from .bids_dataset import _COMPANION_FILES, position_sidecars
+from .channel_positions import fill_missing_positions
 from .exceptions import DataIntegrityError, StorageAccessError
 from .io import (
     _ANNEX_KEY_RE,
@@ -215,8 +216,11 @@ def _make_tolerant_get_sample_info(orig_fn):
     """Build a tolerant ``_get_sample_info`` wrapper for truncated CTF meg4.
 
     Returns a function with the same signature as
-    ``mne.io.ctf.ctf._get_sample_info`` that falls back to treating all
-    available data as a single continuous block when the file is truncated.
+    ``mne.io.ctf.ctf._get_sample_info``. A meg4 stores, after its 8-byte
+    header, one ``[channel][sample]`` block of ``res4["nsamp"]`` samples per
+    trial. When the file ends inside a trial, only the whole trials are
+    read; the partial trial is dropped. With no whole trial the original
+    function runs and raises: a partial trial holds only some channels.
     """
     import os
 
@@ -225,21 +229,25 @@ def _make_tolerant_get_sample_info(orig_fn):
     def _tolerant_get_sample_info(fname, res4, system_clock):
         st_size = os.path.getsize(fname)
         nchan = res4["nchan"]
+        nsamp = res4["nsamp"]
         data_bytes = st_size - _CTF_HEADER
-        trial_bytes = 4 * res4["nsamp"] * nchan
-        if trial_bytes > 0 and data_bytes % trial_bytes != 0:
-            n_samp_tot = data_bytes // (4 * nchan)
+        trial_bytes = 4 * nsamp * nchan
+        n_trial = data_bytes // trial_bytes if trial_bytes > 0 else 0
+        if n_trial > 0 and data_bytes % trial_bytes != 0:
+            n_samp_tot = n_trial * nsamp
             logger.warning(
-                "CTF meg4 truncated: expected %d samples/trial, "
-                "using %d total samples as 1 block.",
-                res4["nsamp"],
-                n_samp_tot,
+                "CTF meg4 ends inside trial %d (%d trailing bytes); reading "
+                "the %d whole trials of %d samples only.",
+                n_trial + 1,
+                data_bytes - n_trial * trial_bytes,
+                n_trial,
+                nsamp,
             )
             return dict(
                 n_samp=n_samp_tot,
                 n_samp_tot=n_samp_tot,
-                block_size=n_samp_tot,
-                res4_nsamp=n_samp_tot,
+                block_size=nsamp,
+                res4_nsamp=nsamp,
                 n_chan=nchan,
             )
         return orig_fn(fname, res4, system_clock)
@@ -502,9 +510,9 @@ def _destination_lock(dest: Path) -> threading.Lock:
     """
     # resolve(), not absolute(): two spellings of one file must map to one lock.
     # absolute() leaves symlinks and ".." in place and is cwd-dependent, and
-    # cache_dir is frequently relative (EEGDASH_CACHE_DIR defaults to
-    # ".eegdash_cache"), so absolute() would hand two callers different locks
-    # for the same destination and serialize nothing.
+    # cache_dir is frequently relative (EEGDASH_CACHE_DIR or a cache_dir
+    # argument such as ".eegdash_cache"), so absolute() would hand two callers
+    # different locks for the same destination and serialize nothing.
     key = dest.resolve()
     with _DESTINATION_LOCKS_GUARD:
         return _DESTINATION_LOCKS.setdefault(key, threading.Lock())
@@ -1811,6 +1819,7 @@ class EEGDashRaw(RawDataset):
             # (especially EEGLAB .set) produce annotations with negative
             # durations that crash downstream MNE operations.
             _clamp_negative_annotation_durations(self._raw)
+            self._fill_derived_positions()
 
             # Validate that data is actually readable (catches corrupt/truncated
             # data files that MNE only discovers during lazy segment reads).
@@ -1842,6 +1851,35 @@ class EEGDashRaw(RawDataset):
                 old = cropped.info["description"]
                 cropped.info["description"] = f"{old}; {issue}" if old else issue
                 self._raw = cropped
+
+    def _fill_derived_positions(self) -> None:
+        """Place iEEG channels MNE-BIDS left unpositioned, from their contacts.
+
+        ``POL A3``, ``EEG A1-Ref`` and bipolar ``A1-A2`` channels name contacts
+        of electrodes.tsv without being a row of it (on004551, on004789,
+        on006910); :func:`.channel_positions.fill_missing_positions` places them
+        and leaves every measured position as it is. Never fails a read.
+        """
+        if (
+            self._raw is None
+            or self._unsupported_bids_entities  # direct reader: no sidecars applied
+            or (self.bidspath.datatype or "").lower() != "ieeg"
+        ):
+            return
+        try:
+            bp = self.bidspath
+            electrodes = _find_matching_sidecar(bp, "electrodes", ".tsv", "ignore")
+            coordsystem = _find_matching_sidecar(bp, "coordsystem", ".json", "ignore")
+            if electrodes and coordsystem:
+                fill_missing_positions(
+                    self._raw, Path(electrodes), Path(coordsystem), "ieeg"
+                )
+        except Exception as exc:  # noqa: BLE001 - positions are optional
+            logger.warning(
+                "%s: channel positions from contacts skipped (%s).",
+                self.bidspath.basename,
+                exc,
+            )
 
     def _read_raw_bids(self, extra_params: dict | None = None) -> BaseRaw:
         """Call ``mne_bids.read_raw_bids`` with the standard arguments.
@@ -2044,10 +2082,9 @@ class EEGDashRaw(RawDataset):
                 if "in projector" in msg and self.filecache:
                     return self._retry_without_projectors(first_error)
 
-                # CTF trial-size mismatch — the meg4 file is truncated
-                # (fewer samples than res4 header declares).  Patch
-                # MNE's _get_sample_info to treat available data as a
-                # single continuous block.
+                # CTF trial-size mismatch — the meg4 file ends inside a
+                # trial.  Patch MNE's _get_sample_info to read the whole
+                # trials only.
                 if "even multiple of the trial size" in msg and self.filecache:
                     logger.warning(
                         "CTF trial size mismatch — retrying with "
@@ -2486,11 +2523,10 @@ class EEGDashRaw(RawDataset):
     def _retry_with_ctf_truncated_fix(self, first_error: Exception) -> BaseRaw:
         """Retry CTF read with a tolerant sample-info parser.
 
-        When a ``.meg4`` file is truncated (fewer complete sample rows than
-        the ``.res4`` header declares), MNE raises ``RuntimeError("The
-        number of samples is not an even multiple of the trial size")``.
-        This method patches ``mne.io.ctf.ctf._get_sample_info`` to treat
-        the available data as a single continuous block.
+        When a ``.meg4`` file ends inside a trial, MNE raises
+        ``RuntimeError("The number of samples is not an even multiple of
+        the trial size")``. This method patches
+        ``mne.io.ctf.ctf._get_sample_info`` to read the whole trials only.
         """
         import mne.io.ctf.ctf as _ctf_mod
 

@@ -111,7 +111,7 @@
   });
   // --- animations: scroll reveal with stagger, count-up numerals, bar growth (reduced-motion safe) --------
   var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var revealEls = all(".corpus-figure, .corpus-tk-card, .corpus-result, .corpus-card, .corpus-punch, .corpus-quick .corpus-qcard");
+  var revealEls = all(".corpus-figure, .corpus-tk-card, .corpus-card, .corpus-punch, .corpus-quick .corpus-qcard");
   revealEls.forEach(function (el, i) {
     el.classList.add("corpus-reveal");
     el.style.transitionDelay = (i % 6) * 60 + "ms";
@@ -134,11 +134,13 @@
     var io = new IntersectionObserver(function (entries) {
       entries.forEach(function (en) {
         if (!en.isIntersecting) return;
-        en.target.classList.add("in");
-        all(".corpus-tk-big", en.target).forEach(countUp);
-        io.unobserve(en.target);
+        var el = en.target;
+        el.classList.add("in");
+        setTimeout(function () { el.style.transitionDelay = ""; }, 700);
+        all(".corpus-tk-big", el).forEach(countUp);
+        io.unobserve(el);
       });
-    }, { threshold: 0.18 });
+    }, { threshold: 0.04 });
     revealEls.forEach(function (el) { io.observe(el); });
     all(".corpus-figure").forEach(function (f) { io.observe(f); });
   } else {

@@ -1,10 +1,10 @@
 :html_theme.sidebar_secondary.remove: true
-:og:description: EEGDash is a Python library for 700+ BIDS-first EEG, MEG, fNIRS, EMG, and iEEG datasets. Load, preprocess, and train PyTorch models with MNE-Python and braindecode in minutes.
+:og:description: EEGDash is a Python library for |datasets_plus| BIDS-first EEG, MEG, iEEG, fNIRS, and EMG datasets. Load, preprocess, and train PyTorch models with MNE-Python and braindecode in minutes.
 
-.. title:: EEGDash: Python library for 700+ EEG/MEG datasets
+.. title:: EEGDash: Python library for |datasets_plus| EEG/MEG datasets
 
 .. meta::
-   :description: EEGDash is a Python library for 700+ BIDS-first EEG, MEG, fNIRS, EMG, and iEEG datasets. Load, preprocess, and train PyTorch models with MNE-Python and braindecode in minutes.
+   :description: EEGDash is a Python library for |datasets_plus| BIDS-first EEG, MEG, iEEG, fNIRS, and EMG datasets. Load, preprocess, and train PyTorch models with MNE-Python and braindecode in minutes.
    :keywords: EEGDash, EEG, MEG, dataset, Python library, BIDS, neuroscience, PyTorch, MNE-Python, braindecode, fNIRS, EMG, iEEG, OpenNeuro, NEMAR, machine learning, deep learning
 
 .. container:: hf-hero
@@ -18,13 +18,13 @@
 
          .. raw:: html
 
-            <h1 class="hf-hero-title">EEGDash: the Python library for 700+ BIDS-first EEG/MEG datasets.</h1>
+            <h1 class="hf-hero-title">EEGDash: the Python library for |datasets_plus| BIDS-first EEG/MEG datasets.</h1>
 
          .. rst-class:: hf-hero-lede
 
             Install with ``pip install eegdash``, then load, preprocess, and train
-            PyTorch models on open EEG/MEG data in minutes. Works hand-in-hand with
-            MNE-Python and braindecode.
+            PyTorch models across |datasets_total| open EEG, iEEG, MEG, fNIRS, and EMG
+            datasets in minutes. Works hand-in-hand with MNE-Python and braindecode.
 
          .. raw:: html
 
@@ -98,9 +98,21 @@
                      records = eegdash.find(dataset="ds002718")
                      print(f"Found {len(records)} records.")
 
+               .. tab-item:: Load PyTorch
+
+                  .. code-block:: python
+
+                     from eegdash import EEGDashDataset
+
+                     ds = EEGDashDataset(
+                         query={"dataset": "ds002718"},
+                         cache_dir="./data",
+                     )
+                     print(f"Loaded {len(ds)} recordings.")
+
             .. rst-class:: hf-card-note
 
-               Works with Python 3.10+. BIDS-first. Runs locally.
+               Works with Python 3.11+. BIDS-first. Runs locally.
 
             .. container:: hf-card-actions
 
@@ -195,11 +207,11 @@
 
       .. rst-class:: hf-stat-value
 
-         700+
+         |datasets_total|
 
       .. rst-class:: hf-stat-text
 
-         Curated and standardized metadata ready to explore.
+         Curated BIDS datasets across |subjects_plus| subjects ready to explore.
 
    .. grid-item-card:: Modalities
       :link: dataset_summary
@@ -209,11 +221,11 @@
 
       .. rst-class:: hf-stat-value
 
-         5
+         |modalities_total|
 
       .. rst-class:: hf-stat-text
 
-         EEG, MEG, fNIRS, EMG, and iEEG coverage.
+         EEG, iEEG, MEG, fNIRS, and EMG coverage.
 
    .. grid-item-card:: BIDS-first
       :link: tutorials/quickstart

@@ -237,6 +237,46 @@ class EEGDashAPIClient:
         resp.raise_for_status()
         return resp.json().get("count", 0)
 
+    def list_corpora(self) -> list[dict[str, Any]]:
+        """List public curated corpora hosted by the EEGDash server."""
+        resp = self._session.get(
+            f"{self.api_url}/api/{self.database}/corpora", timeout=30
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        if isinstance(data, dict):
+            return data.get("data", [])
+        return data
+
+    def get_corpus(self, corpus_id: str) -> dict[str, Any] | None:
+        """Fetch a single curated corpus manifest by ID, or ``None`` if not found."""
+        resp = self._session.get(
+            f"{self.api_url}/api/{self.database}/corpora/{corpus_id}", timeout=30
+        )
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        data = resp.json()
+        if isinstance(data, dict) and "data" in data:
+            return data["data"]
+        return data
+
+    def get_corpus_bundle(self, corpus_id: str) -> dict[str, Any] | None:
+        """Fetch the materialized ``CorpusBundle`` lockfile for *corpus_id*.
+
+        Returns counts, licence and paradigm breakdowns, Parquet/Croissant
+        artifact pointers, and ``external_artifacts`` (including pre-converted
+        Zarr store / AWS S3 file-list pointers when hosted).
+        """
+        resp = self._session.get(
+            f"{self.api_url}/api/{self.database}/corpora/{corpus_id}/bundle",
+            timeout=30,
+        )
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return resp.json()
+
     def insert_one(self, record: dict[str, Any]) -> str:
         """Insert single record (requires auth)."""
         resp = self._session.post(

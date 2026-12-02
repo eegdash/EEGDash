@@ -324,6 +324,52 @@ class EEGDash:
         """
         return self._client.get_dataset(dataset_id)
 
+    def list_corpora(self) -> list[Mapping[str, Any]]:
+        """List public curated corpora registered on the EEGDash server.
+
+        Returns
+        -------
+        list of dict
+            Corpus summary documents returned by ``GET /api/{db}/corpora``.
+
+        """
+        return self._client.list_corpora()
+
+    def get_corpus(self, corpus_id: str) -> Mapping[str, Any] | None:
+        """Fetch a curated corpus manifest by ID.
+
+        Parameters
+        ----------
+        corpus_id : str
+            Corpus identifier (e.g., ``"eegdash-corpus-v0"``).
+
+        Returns
+        -------
+        dict or None
+            The corpus document, or ``None`` if not found.
+
+        """
+        return self._client.get_corpus(corpus_id)
+
+    def get_corpus_bundle(self, corpus_id: str) -> Mapping[str, Any] | None:
+        """Fetch the materialized ``CorpusBundle`` lockfile for *corpus_id*.
+
+        Parameters
+        ----------
+        corpus_id : str
+            Corpus identifier (e.g., ``"eegdash-corpus-v0"``).
+
+        Returns
+        -------
+        dict or None
+            Unified bundle lockfile with ``counts``, ``license_breakdown``,
+            ``paradigm_breakdown``, Parquet/Croissant ``artifacts``, and
+            ``external_artifacts`` (such as AWS S3 Zarr file lists), or
+            ``None`` if not found.
+
+        """
+        return self._client.get_corpus_bundle(corpus_id)
+
     def insert(self, records: dict[str, Any] | list[dict[str, Any]]) -> int:
         """Insert one or more records (requires auth_token).
 

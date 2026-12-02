@@ -119,13 +119,14 @@ RECIPE["recipe_points"] = (
 # not derivable from the shipped tables: keep in step with the benchmark CSVs.
 CHECKS = {
     "check_loader_datasets": "two",
-    "check_bench_tasks": "eight",
-    "check_bench_gap": "0.011 (linear probe) and 0.024 (fine-tuning)",
+    "check_bench_tasks": "seven",
+    "check_bench_gap": "0.002 with a linear probe (0.331 against 0.333, within the two-seed spread) and 0.052 fine-tuned (0.273 against 0.325)",
 }
-# The released store's facts the shipped tables do not carry (its sample count, size and file count, from the
-# store and its checksum list), the repository's release tag and the SHA-256 of the checksum list at that tag: keep in
-# step with the release.
-STORE = {"v0_samples": "5,045,111", "v0_size": "3.60 TB", "v0_files": "44,801", "v0_tag": "v1.0",
+# The released store's facts the shipped tables do not carry (its sample count, download size (the bytes of its files
+# on the Hub) and file count, from the store and its checksum list), the repository's release tag and the SHA-256 of
+# the checksum list at that tag, and the hours measured in the store (the rounded per-dataset hours sum to 14,074.5):
+# keep in step with the release.
+STORE = {"v0_samples": "5,045,111", "v0_store_hours": "14,074.7", "v0_download": "3.78 TB", "v0_files": "44,801", "v0_tag": "v1.0",
          "v0_sums_sha256": "0cba6a7b2106d8f9853c04d07f647256c32aa0c51ae4f8bc0953eaa882e32e54"}  # fmt: skip
 ISSUES = "https://github.com/eegdash/EEGDash/issues"
 WORDS = {

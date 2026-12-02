@@ -192,7 +192,7 @@ html[data-theme="dark"] .corpus {
 
 /* ---------- LAION-style landing layer (projects.laion.ai/clap2, adapted to EEGDash) ----------
    Ported, not copied: glass subnav with scrollspy, centred hero with pill links, Key-Takeaway
-   cards (kicker, 56px numeral, claim, line, mini bar), copyable quickstart cards, a five-step
+   cards (kicker, 56px numeral, claim, line, mini bar), quickstart cards, a five-step
    build flow, a dark result band, numbered chapter cards, booktabs tables, BibTeX copy.
    Beyond LAION: every numeral is generated from the release data (plot_corpus), statuses keep
    their colour in every visual, and the flow names the code that owns each step. */
@@ -204,25 +204,7 @@ html[data-theme="dark"] .corpus {
 }
 html[data-theme="dark"] .corpus { --corpus-tint: #171c22; --corpus-navy: #0f2739; }
 
-/* sticky chapter subnav under the pydata navbar; the current chapter is marked, LAION-paw style */
-.corpus-subnav {
-  position: sticky; top: 0; z-index: 40; display: flex; flex-wrap: wrap; gap: 2px;
-  padding: 8px 10px; margin: 0 0 8px; background: color-mix(in srgb, var(--corpus-card) 88%, transparent);
-  backdrop-filter: saturate(1.4) blur(8px); border: 1px solid var(--corpus-line); border-radius: 10px;
-}
-.corpus-subnav a {
-  position: relative; padding: 6px 12px 6px 24px; border-radius: 6px; color: var(--corpus-mute);
-  text-decoration: none; font-size: 0.9rem; font-weight: 500;
-}
-.corpus-subnav a::before {
-  content: ""; position: absolute; left: 8px; top: 50%; width: 9px; height: 9px; margin-top: -5px;
-  border-radius: 50%; background: var(--corpus-accent); opacity: 0; transform: scale(.3);
-  transition: opacity .2s, transform .3s;
-}
-.corpus-subnav a:hover { background: var(--corpus-tint); color: var(--corpus-fg); }
-.corpus-subnav a[aria-current="true"] { color: var(--corpus-fg); font-weight: 600; }
-.corpus-subnav a[aria-current="true"]::before { opacity: 1; transform: none; }
-.corpus-subnav a:focus-visible, .corpus-tk-card:focus-visible, .corpus-result-link:focus-visible {
+.corpus-tk-card:focus-visible, .corpus-result-link:focus-visible {
   outline: 2px solid var(--eegdash-accent, #f7941d); outline-offset: 3px;
 }
 
@@ -271,19 +253,11 @@ html[data-theme="dark"] .corpus { --corpus-tint: #171c22; --corpus-navy: #0f2739
 .corpus-result-link { color: #fff; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .corpus-result-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
-/* quickstart code cards with copy buttons (buttons injected by corpus.js) */
-.corpus-quick { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 10px 0 18px; }
+/* quickstart code cards (copy button: sphinx-copybutton) */
+.corpus-quick { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin: 10px 0 18px; }
 .corpus-quick .corpus-qcard { padding: 16px 18px 8px; border-radius: 12px; background: var(--corpus-tint); }
 .corpus-quick h3 { margin: 0 0 10px; font-size: 1rem; }
 .corpus-quick pre { position: relative; background: var(--corpus-card); border: 1px solid var(--corpus-line); }
-.corpus-copy {
-  position: absolute; top: 8px; right: 8px; padding: 5px 11px; border: 1px solid var(--corpus-line);
-  border-radius: 6px; background: var(--corpus-card); color: var(--corpus-mute); font-size: 0.78rem;
-  font-weight: 500; cursor: pointer; transition: background .2s, color .2s;
-}
-.corpus-copy:hover { background: var(--corpus-tint); color: var(--corpus-fg); }
-.corpus-copy.done { color: #1e7a34; border-color: #1e7a34; }
-html[data-theme="dark"] .corpus-copy.done { color: #63c172; border-color: #63c172; }
 .corpus-diff-del { background: #fbeceb; text-decoration: line-through; }
 .corpus-diff-add { background: #e9f4eb; }
 html[data-theme="dark"] .corpus-diff-del { background: rgba(229, 96, 88, .18); }
@@ -312,13 +286,13 @@ table.corpus-table th { border-top: 2px solid var(--corpus-fg); border-bottom: 1
 table.corpus-table tbody tr:last-child td { border-bottom: 2px solid var(--corpus-fg); }
 
 @media (max-width: 900px) {
-  .corpus-tk-grid, .corpus-quick { grid-template-columns: minmax(0, 1fr); }
+  .corpus-tk-grid { grid-template-columns: minmax(0, 1fr); }
   .corpus-flow { grid-template-columns: minmax(0, 1fr); }
   .corpus-flow-step:not(:last-child)::after { content: "\2193"; right: auto; left: 14px; top: auto; bottom: -9px; }
   .corpus { --corpus-big: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .corpus-tk-card, .corpus .corpus-card, .corpus-tk-go, .corpus-subnav a::before { transition: none; }
+  .corpus-tk-card, .corpus .corpus-card, .corpus-tk-go { transition: none; }
   .corpus-tk-card:hover, .corpus .corpus-card:hover { transform: none; }
 }
 
@@ -369,10 +343,6 @@ table.corpus-table tbody tr:last-child td { border-bottom: 2px solid var(--corpu
 .corpus-arch-slider output { font-variant-numeric: tabular-nums; color: var(--corpus-accent); }
 .corpus-arch-slider input { flex: 1; accent-color: var(--corpus-accent); }
 @media (max-width: 900px) { .corpus-arch-row { flex-direction: column; } .corpus-arch-arrow { transform: rotate(90deg); } }
-
-/* usage tabs (sphinx-design tab-set, copy buttons injected by corpus.js) */
-.corpus-usage .sd-tab-set { margin: 10px 0 18px; }
-.corpus-usage pre { position: relative; }
 
 /* punchline + share (LAION closer, adapted) */
 .corpus-punch { text-align: center; padding: 34px 0 8px; }
@@ -550,11 +520,9 @@ html[data-theme="dark"] .corpus-punch-b { color: #3aa3d9; }
 /* ---------- review fixes (section audit round) ---------- */
 section[id], .corpus-punch, .corpus-bib { scroll-margin-top: 92px; }
 .corpus-subwrap { display: contents; }
-.corpus-quick { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .corpus-quick .corpus-qcard { min-width: 0; overflow: hidden; }
-.corpus-quick pre, .corpus-usage pre, .corpus-bib pre { overflow-x: auto; }
+.corpus-quick pre, .corpus-bib pre { overflow-x: auto; }
 @media (max-width: 640px) {
-  .corpus-quick pre, .corpus-usage pre, .corpus-bib pre { padding-top: 42px; }
   .corpus-bib pre { white-space: pre-wrap; word-break: break-word; }
 }
 html[data-theme="dark"] .corpus-trace { stroke: #3aa3d9; }
@@ -661,10 +629,3 @@ table.corpus-results { width: 100%; border-collapse: collapse; font-size: 0.88re
 .corpus-tk-card:nth-child(3) .corpus-tk-score:nth-child(4) .corpus-tk-score-t span { background: #9aa0a8; }
 /* the landing page carries its own display title; the RST page title would duplicate it */
 .bd-article section:has(.corpus-display) > h1 { display: none; }
-
-/* integrated corpus nav: one bar, subpage pills; the current page is the filled pill (LAION topbar) */
-.corpus-subnav { gap: 6px; padding: 10px 12px; }
-.corpus-subnav a { padding: 7px 16px 7px 16px; border: 1px solid var(--corpus-line); border-radius: 999px; background: var(--corpus-card); }
-.corpus-subnav a::before { display: none; }
-.corpus-subnav a:hover { border-color: var(--corpus-accent); color: var(--corpus-accent); }
-.corpus-subnav a[aria-current="page"] { background: var(--corpus-accent); border-color: var(--corpus-accent); color: #fff; font-weight: 600; }

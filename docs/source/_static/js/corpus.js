@@ -98,22 +98,6 @@
     apply();
   });
 
-  // --- landing layer: copy buttons on code blocks, scrollspy for the chapter subnav ----------------------
-  all(".corpus-quick pre, .corpus-bib pre, .corpus-usage pre").forEach(function (pre) {
-    var btn = document.createElement("button");
-    btn.type = "button"; btn.className = "corpus-copy"; btn.textContent = "Copy";
-    btn.setAttribute("aria-label", "Copy code to clipboard");
-    pre.appendChild(btn);
-    btn.addEventListener("click", function () {
-      var text = (pre.querySelector("code") || pre).innerText.replace(/\nCopy$/, "");
-      function done() {
-        btn.textContent = "Copied \u2713"; btn.classList.add("done");
-        setTimeout(function () { btn.textContent = "Copy"; btn.classList.remove("done"); }, 1600);
-      }
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, done);
-      else { var ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); } catch (err) {} ta.remove(); done(); }
-    });
-  });
   var win = document.getElementById("corpus-win"), winOut = document.getElementById("corpus-win-out");
   if (win && winOut) win.addEventListener("input", function () {
     var s = +win.value;
@@ -287,17 +271,4 @@
     });
     render();
   })();
-  var nav = document.querySelector(".corpus-subnav");
-  if (nav && "IntersectionObserver" in window) {
-    var links = all("a[href^='#']", nav), byId = {};
-    links.forEach(function (a) { byId[a.getAttribute("href").slice(1)] = a; });
-    var spy = new IntersectionObserver(function (entries) {
-      entries.forEach(function (en) {
-        if (!en.isIntersecting) return;
-        links.forEach(function (a) { a.removeAttribute("aria-current"); });
-        var a = byId[en.target.id]; if (a) a.setAttribute("aria-current", "true");
-      });
-    }, { rootMargin: "-30% 0px -60% 0px" });
-    Object.keys(byId).forEach(function (id) { var s = document.getElementById(id); if (s) spy.observe(s); });
-  }
 })();

@@ -366,7 +366,9 @@ sphinx_gallery_conf = {
     "plot_gallery": True,
     # Don't fail the build when examples error (e.g. missing cache, API down).
     # Failed examples show a traceback in the gallery instead of crashing CI.
-    "abort_on_example_error": True,
+    # abort_on_example_error must stay False for that: with True, one example
+    # whose API is down aborts generate_gallery_rst and kills the docs build.
+    "abort_on_example_error": False,
     "only_warn_on_example_error": True,
     "binder": {
         "org": "eegdash",

@@ -44,11 +44,11 @@ licence; access is gated so that every user accepts them.
 |---|---|---|
 | **77** | **14,074.7 h** | **632 buckets** |
 | public datasets, converted once | of EEG, ready to train on | one exact channel set each |
-| 56 from OpenNeuro, 21 from NEMAR; every dataset keeps its own licence | 41,133 sessions, 5,045,111 samples of 10 s at 200 Hz (3.60 TB) | 7,272 subjects, 10 paradigms, per-session mean/SD and electrode positions stored beside the samples |
+| 56 from OpenNeuro, 21 from NEMAR; every dataset keeps its own licence | 41,133 sessions, 5,045,111 samples of 10 s at 200 Hz (3.78 TB to download) | 7,272 subjects, 10 paradigms, per-session mean/SD and electrode positions stored beside the samples |
 
 Hours by paradigm: memory & cognition 68.6% · development 12.0% · perception & emotion 4.8% · BCI 4.5% · clinical 3.5% · all others 6.6% (full table below).
 
-**Checked by retraining.** REVE-Base trained from scratch on data converted by this pipeline scores within 0.011 (linear probe) and 0.024 (fine-tuning) of the released weights on eight public OpenEEGBench tasks. [Pretrain it yourself](https://eegdash.org/corpus/pretraining_reve.html).
+**Checked by retraining.** REVE-Base trained from scratch on data converted by this pipeline trails the released weights by 0.002 with a linear probe (0.331 against 0.333, within the two-seed spread) and 0.052 fine-tuned (0.273 against 0.325) on seven public OpenEEGBench tasks. [Pretrain it yourself](https://eegdash.org/corpus/pretraining_reve.html).
 
 ### Start in 8 lines
 
@@ -62,6 +62,8 @@ pos = b["positions"][:]  # (C, 3), metres
 ```
 
 ### Need the raw datasets instead? Swap the entry point
+
+Until the next EEGDash release, this needs EEGDash's development version: `pip install git+https://github.com/eegdash/EEGDash.git`.
 
 ```diff
 - root = zarr.open_group("eegdash-corpus-v0/eegdash-corpus-v0.zarr", mode="r")
@@ -87,7 +89,7 @@ From the paper (arXiv:2611.06356), in the EEGDash palette — blue is the releas
 
 ![Chance-adjusted balanced accuracy per public task](figures/results_grid.png)
 
-From recording to model: Recording (EDF/BDF/EEGLAB/BrainVision) → BIDS + verified cache → Convert (resample, band-pass, window) → Shard parts (electrode-bank fingerprint) → Zarr bucket (`data`, `stats`, `positions`) → `merge_parts()` → Load + normalise (clip to ±15 SD) → REVE. EEGDash does download → conversion → merge; braindecode and REVE take over from the store.
+From recording to model: Recording (EDF/BDF/EEGLAB/BrainVision) → BIDS + verified cache → Convert (resample, band-pass, window) → Shard parts (electrode-bank fingerprint) → Zarr bucket (`data`, `stats`, `positions`) → `merge_parts()` → Load + normalise (clip to ±15 SD) → REVE. EEGDash fetches the datasets; the code of [eegdash/eegdash-corpus](https://github.com/eegdash/eegdash-corpus) converted them and merged them into the store; braindecode and REVE take over from the store.
 
 ## At a glance
 
@@ -103,7 +105,7 @@ From recording to model: Recording (EDF/BDF/EEGLAB/BrainVision) → BIDS + verif
 | channels per bucket | 6–256 (111.8 duration-weighted mean) |
 | native sampling rates | 200–10,000 Hz |
 | files in the store | 44,801 |
-| size | 3.60 TB on disk (3,356.8 GiB, Blosc-zstd, lossless); 4.51 TB as uncompressed float32 |
+| size | 3.78 TB to download (Blosc-zstd, lossless); 4.51 TB as uncompressed float32 |
 
 One dataset dominates: PEERS (`ds004395`) holds 64.7 % of the hours and 73.0 % of the tokens.
 
@@ -234,9 +236,11 @@ The store: one group per bucket, named `0` … `631`.
 Access needs a Hugging Face account that has accepted the terms, and a token (`hf auth login`).
 
 ```bash
-hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --local-dir eegdash-corpus-v0          # everything, 3.6 TB
+hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --local-dir eegdash-corpus-v0          # everything, 3.78 TB
 hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --local-dir eegdash-corpus-v0 \
-    --include "eegdash-corpus-v0.zarr/zarr.json" "eegdash-corpus-v0.zarr/0/**"                    # the root and bucket 0
+    --include "eegdash-corpus-v0.zarr/zarr.json"                                                  # the root
+hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --local-dir eegdash-corpus-v0 \
+    --include "eegdash-corpus-v0.zarr/0/**"                                                       # bucket 0
 ```
 
 ```python

@@ -118,7 +118,6 @@ def build_fragments(
     add("concept", charts.concept())
     add("results", charts.results_table())
     add("kpis", charts.kpis_universe(rows))
-    add("intro-kpis", charts.kpis_intro(rows))
     add("licences", charts.licences_chart(rows), legend_all)
     add(
         "table-all",

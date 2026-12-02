@@ -113,7 +113,10 @@ def test_committed_row_counts():
         "200",
         "0.5–90",
     )
-    assert nums["check_bench_tasks"] == "seven" and "(0.273 against 0.325)" in nums["check_bench_gap"]
+    assert (
+        nums["check_bench_tasks"] == "seven"
+        and "(0.273 against 0.325)" in nums["check_bench_gap"]
+    )
     assert (nums["v0_tag"], nums["v0_files"], nums["v0_download"]) == (
         "v1.0",
         "44,801",

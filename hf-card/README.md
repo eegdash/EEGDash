@@ -48,7 +48,7 @@ licence; access is gated so that every user accepts them.
 
 Hours by paradigm: memory & cognition 68.6% · development 12.0% · perception & emotion 4.8% · BCI 4.5% · clinical 3.5% · all others 6.6% (full table below).
 
-**Checked by retraining.** REVE-Base trained from scratch on data converted by this pipeline trails the released weights by 0.002 with a linear probe (0.331 against 0.333) and 0.052 fine-tuned (0.273 against 0.325) on seven public OpenEEGBench tasks. [Pretrain it yourself](https://eegdash.org/corpus/pretraining_reve.html).
+**Checked by retraining.** REVE-Base trained from scratch on data converted by this pipeline trails the released weights by 0.002 with a linear probe (0.331 against 0.333, within the two-seed spread) and 0.052 fine-tuned (0.273 against 0.325) on seven public OpenEEGBench tasks. [Pretrain it yourself](https://eegdash.org/corpus/pretraining_reve.html).
 
 ### Start in 8 lines
 

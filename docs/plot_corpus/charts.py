@@ -799,7 +799,7 @@ def paradigm_hours(rows, recordings) -> tuple[str, str]:
             f"<td>{100 * tok.get(name, 0) / tot_t:.1f}%</td></tr>"
         )
     body.append(
-        f'<tr class="corpus-results-total"><td>total</td><td>{len(v0)}</td><td>{tot_h:,.1f}</td><td>100</td><td>100</td></tr></tbody></table></div>'
+        f'<tr class="corpus-results-total"><td>total</td><td>{len(v0)}</td><td>{STORE["v0_store_hours"]}</td><td>100</td><td>100</td></tr></tbody></table></div>'
     )
     return "".join(body), (
         f"Hours and tokens by paradigm over the {len(v0)} datasets of v0; one dataset, PEERS, "
@@ -831,7 +831,7 @@ def licence_hours(rows) -> tuple[str, str]:
         "in its Zarr attributes; nothing is relicensed.</p></div>"
     )
     return body, (
-        f"Share of the {tot:,.1f} hours by licence; the permissive subset is {pn} datasets, "
+        f"Share of the {STORE['v0_store_hours']} hours by licence; the permissive subset is {pn} datasets, "
         f"{100 * ph / tot:.1f}% of the hours."
     )
 

@@ -194,7 +194,7 @@ what a run writes.
 
 Both ways the field scores a foundation model: frozen with a linear probe,
 and fully fine-tuned. The corpus-trained encoder matches the released one
-frozen, and trails it fine-tuned by 0.052, as the paper reports. Whether the
+frozen (0.331 against 0.333, within its two-seed spread), and trails it fine-tuned by 0.052, as the paper reports. Whether the
 larger corpus (REVE's 61,415 hours against 14,075 public ones) or OpenEEGBench's
 fine-tuning schedule accounts for that gap, the paper's data do not separate.
 

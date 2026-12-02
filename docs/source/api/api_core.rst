@@ -178,6 +178,7 @@ The API is organized into focused modules that handle specific aspects of EEG da
 * :mod:`~eegdash.corpus_merge` - Publish finished Zarr parts as a new release
 * :mod:`~eegdash.to_bids` - Bring a dataset that is not in BIDS to a BIDS tree the corpus reads, one adapter per dataset
 * :mod:`~eegdash.to_bids.tueg` - The TUH EEG Corpus (TUEG) 2.0.1, obtained from NEDC, as BIDS: the adapter ``tueg``
+* :mod:`~eegdash.to_bids.icare` - I-CARE 2.0, obtained from BDSP, from WFDB records to BIDS: the adapter ``icare``
 * :mod:`~eegdash.bids_metadata` - BIDS-compliant metadata handling
 * :mod:`~eegdash.const` - Constants and configuration defaults
 * :mod:`~eegdash.paths` - File system and storage path management

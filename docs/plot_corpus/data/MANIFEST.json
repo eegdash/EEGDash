@@ -6,7 +6,7 @@
   "files": {
     "atlas.csv": {
       "source": "corpus/corpus-atlas/atlas.csv",
-      "sha256": "1604e04f3337df333473a15952d258b0741a4658a9c2e920b42233d8c68d1638",
+      "sha256": "5117bcf6a68994757d7b7bdf88f16320c23f4c4a5a3380a4826c82ca78b82e36",
       "rows": 93
     },
     "eegdash-corpus-v0-channels.csv": {

@@ -96,6 +96,10 @@ EXCLUDED_WHY = [
     (r"test task", "held out for evaluation (an OpenEEGBench test task)"),
     (r"fMRI", "an fMRI accession with no EEG"),
     (r"names no dataset", "a release-card entry that names no dataset"),
+    (
+        r"100 Hz copy",
+        "the card's deposit is a 100 Hz copy of a 250 Hz original, below REVE's 200 Hz input",
+    ),
 ]
 
 

@@ -113,10 +113,14 @@ def test_committed_row_counts():
         "200",
         "0.5–90",
     )
-    assert (nums["v0_tag"], nums["v0_files"], nums["v0_size"]) == (
+    assert (
+        nums["check_bench_tasks"] == "seven"
+        and "(0.273 against 0.325)" in nums["check_bench_gap"]
+    )
+    assert (nums["v0_tag"], nums["v0_files"], nums["v0_download"]) == (
         "v1.0",
         "44,801",
-        "3.60 TB",
+        "3.78 TB",
     )
 
 
@@ -242,7 +246,7 @@ def test_reason_on_exactly_the_sixteen_rows_out_of_the_corpus():
         "gated (competition): redistribution forbidden": 1,
         "held out for evaluation (an OpenEEGBench test task)": 1,
         "an fMRI accession with no EEG": 1,
-        "recorded at 100 Hz, below REVE's 200 Hz input": 1,
+        "the card's deposit is a 100 Hz copy of a 250 Hz original, below REVE's 200 Hz input": 1,
         "a release-card entry that names no dataset": 1,
     }
 
@@ -264,6 +268,26 @@ def test_three_pages_and_their_links():
         "pretraining_reve",
     ]
     assert ".. grid:: 1 1 3 3" in index
+    # the landing page: one link bar with four links, and no corpus-object code (the v0 page has it)
+    assert re.findall(r'<nav class="corpus-[\w-]+"', index) == [
+        '<nav class="corpus-pills"'
+    ]
+    assert re.findall(r'<a (?:class="[^"]+" )?href="([^"]+)">([^<]+)</a>', index.split("</nav>")[0]) == [
+        ("v0.html#corpus-download", "Download the corpus"), ("https://arxiv.org/abs/2611.06356", "Paper"),
+        ("https://github.com/eegdash/eegdash-corpus", "Code"), ("#cite", "Cite")]  # fmt: skip
+    assert "EEGDashCorpus" not in index
+    # the share links close the landing page, after Cite; the Introduction has none
+    assert index.index("\nCite\n====") < index.index('class="corpus-share"')
+    assert "corpus-share" not in (RST / "introduction.rst").read_text()
+    # its quick start is copied from the v0 page's Download section: every code line is there as written
+    v0 = (RST / "v0.rst").read_text()
+    blocks = re.findall(
+        r"^( *)\.\. code-block:: (?:bash|python)\n\n((?:(?:\1 +.*)?\n)+)", index, re.M
+    )
+    lines = [ln.strip() for _, b in blocks for ln in b.splitlines() if ln.strip()]
+    assert len(blocks) == 2 and all(ln in v0 for ln in lines), [
+        ln for ln in lines if ln not in v0
+    ]
     sources = list((DOCS / "source").rglob("*.rst")) + [DOCS / "source" / "conf.py"]
     stale = [str(p) for p in sources if re.search(r"corpus/(v1|progress|coverage)\b|<(progress|coverage)>|"
                                                      r"corpus-(progress|coverage)|corpus-v1",
@@ -272,7 +296,9 @@ def test_three_pages_and_their_links():
 
 
 def test_pretraining_page():
-    """The tutorial uses the shared download instructions and the release's scripts."""
+    """The tutorial is three numbered steps around the code repository's two scripts and a fourth section with the
+    paper's run times and scores; it starts with the download, names no cluster, and the release page points to it.
+    """
     page = (RST / "pretraining_reve.rst").read_text()
     assert "\n.. _corpus-pretraining-reve:\n" in page and CODE_URL in page
     steps = re.findall(r"\n(\d)\. (.+)\n=+\n", page)
@@ -286,8 +312,10 @@ def test_pretraining_page():
     download = page.split("\n1. Download the corpus\n")[1].split("\n2. Install\n")[0]
     for line in (
         "git clone https://github.com/eegdash/eegdash-corpus.git",
-        "<corpus-download-converted>",
-        "``DATA``",
+        "python3.11 -m venv ../hf-env",
+        "pip install -U huggingface_hub hf_xet",
+        "hf auth login",
+        "bash download.sh /data",
     ):
         assert line in download, line
     install = page.split("\n2. Install\n")[1].split("\n3. Pretrain REVE\n")[0]
@@ -299,21 +327,47 @@ def test_pretraining_page():
     ):
         assert line in install, line
     for line in (
-        "CKPT=/ckpt/reve-base-v0 bash pretrain.sh",
-        f"{CODE_URL}/blob/main/pretrain.sh",
+        "bash download.sh /data",
+        'snapshot_download("EEGDash/eegdash-corpus-v0", repo_type="dataset", revision=',
+        "rate limit",
+        "DATA=/data/eegdash-corpus-v0/eegdash-corpus-v0.zarr CKPT=/ckpt/reve-base-v0 bash pretrain.sh",
+        'bash "$HERE/train.sh"',
         "NNODES=4 NODE_RANK=0 MAIN_HOST=node01",
         "- ``NNODES``:",
         "- ``NODE_RANK``:",
         "- ``MAIN_HOST``:",
+        ":ref:`corpus-download`",
     ):
         assert line in page, line
     results = page.split("\n4. What you get\n")[1].split(
         "\n5. Settings of the scripts\n"
     )[0]
     settings = page.split("\n5. Settings of the scripts\n")[1]
-    for script in ("download.sh", "pretrain.sh", "train.sh"):
-        assert f"{CODE_URL}/blob/main/{script}" in settings
-    assert "set -euo pipefail" not in page
+    for name in (
+        "VERIFY",
+        "JOBS",
+        "WAIT",
+        "DATA",
+        "CKPT",
+        "SEED",
+        "RUN",
+        "REVE_EEG",
+        "GPUS",
+        "NNODES",
+        "NODE_RANK",
+        "MAIN_HOST",
+        "EPOCHS",
+        "ENCODER",
+        "LR",
+        "BS",
+        "WORKERS",
+        "MIXED_PRECISION",
+        "EXCLUDE_DATASETS",
+        "REVE_ENCODER_EVERY",
+        "RESUME",
+        "ACCELERATE_ARGS",
+    ):  # every setting of the three scripts
+        assert f"   * - ``{name}``\n" in settings, name
     for line in (
         "encoder.pth",
         "loss.csv",
@@ -403,14 +457,13 @@ def test_download_section():
         and "LICENSES.csv" in section
     )
     for line in (
-        "hf download EEGDash/eegdash-corpus-v0 eegdash-corpus-v0-manifest.csv",
-        "hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --revision v1.0",
-        '--include "eegdash-corpus-v0.zarr/zarr.json" "eegdash-corpus-v0.zarr/0/**"',
-        "aws s3 sync s3://eegdash-public/corpus/eegdash-corpus-reve-v0/ eegdash-corpus-s3/",
-        'export DATA="$PWD/eegdash-corpus-s3/eegdash-corpus-reve-v0.zarr"',
-        'export DATA="$PWD/eegdash-corpus-v0/eegdash-corpus-v0.zarr"',
-        'root = zarr.open_group(os.environ["DATA"], mode="r")',
+        "hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --local-dir eegdash-corpus-v0          # everything, 3.78 TB",
+        '--include "eegdash-corpus-v0.zarr/zarr.json"   ',
+        '--include "eegdash-corpus-v0.zarr/0/**"   ',
+        "pip install git+https://github.com/eegdash/EEGDash.git",
+        'root = zarr.open_group("eegdash-corpus-v0/eegdash-corpus-v0.zarr", mode="r")',
         "z = np.clip((x - mean) / sd, -15, 15)",
+        'without_nc_gpl = {"CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0"}',
         "sha256sum -c eegdash-corpus-v0-SHA256SUMS",
         TABLE_LINK,
         CODE_URL,
@@ -431,8 +484,10 @@ def test_download_section():
         .split("\n=====")[0]
     )
     for line in (
-        "<corpus-download-converted>",
+        "hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --local-dir eegdash-corpus-v0",
+        'root = zarr.open_group("eegdash-corpus-v0/eegdash-corpus-v0.zarr", mode="r")',
         "from eegdash import EEGDashCorpus",
+        "pip install git+https://github.com/eegdash/EEGDash.git",
         'corpus = EEGDashCorpus("eegdash-corpus-v0", cache_dir="eegdash-cache")',
         'EEGDashDataset(dataset="nm000138", cache_dir="eegdash-cache")',
         ":ref:`corpus-download`",
@@ -514,6 +569,10 @@ def test_public_atlas_derives_reason_and_drops_note(rows):
         (
             "excluded from the corpus: names no dataset",
             "a release-card entry that names no dataset",
+        ),
+        (
+            "excluded from the corpus: the card's deposit nm000226 is a 100 Hz copy, below REVE's 200 Hz input",
+            "the card's deposit is a 100 Hz copy of a 250 Hz original, below REVE's 200 Hz input",
         ),
     ):
         assert sync_data.derive_reason(dict(out[5], note=note)) == words  # fmt: skip

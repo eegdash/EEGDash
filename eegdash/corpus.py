@@ -49,6 +49,15 @@ import pandas as pd
 from . import downloader
 from .const import CORPUS_EEG_EXTENSIONS, LOCAL_DATASET_ID
 from .corpus_merge import MergeReport, merge_parts
+from .corpus_store import (
+    LICENCE_TIERS,
+    ZarrCorpusStore,
+    ZarrDownloadReport,
+    ZarrManifest,
+    download_zarr_manifest,
+    fetch_zarr_manifest,
+    resolve_licences,
+)
 from .dataset._source_inference import nemar_twin_of
 from .logging import logger
 from .paths import get_default_cache_dir
@@ -451,7 +460,14 @@ class EEGDashCorpus:
         *,
         cache_dir: str | Path | None = None,
         eeg_dash_instance: Any = None,
+        licence_tier: str | None = None,
+        licences: Iterable[str] | None = None,
+        name: str | None = None,
     ):
+        allowed_licences = resolve_licences(
+            licence_tier=licence_tier, licences=licences
+        )
+        inferred_name: str | None = name
         if isinstance(source, str):
             path, named = Path(source), _CORPORA / f"{source}.csv"
             try:
@@ -460,6 +476,8 @@ class EEGDashCorpus:
                 table_path = None
             dataset_id = source.strip()
             if table_path is not None:
+                if inferred_name is None and table_path == named:
+                    inferred_name = dataset_id
                 source = table_path
             elif (
                 path.name == source
@@ -472,21 +490,104 @@ class EEGDashCorpus:
                 known = sorted(p.stem for p in _CORPORA.glob("*.csv"))
                 raise ValueError(f"{source!r} is neither a file nor a corpus: {known}")
         if isinstance(source, Path):
+            if inferred_name is None:
+                inferred_name = source.stem
             table = pd.read_csv(source, dtype=str, keep_default_na=False)
             if "dataset_id" not in table.columns:
                 raise ValueError(f"{source}: a corpus table needs a dataset_id column")
+        elif isinstance(source, pd.DataFrame):
+            table = source.copy()
+            if "dataset_id" not in table.columns:
+                raise ValueError("a corpus table needs a dataset_id column")
         else:
             table = pd.DataFrame({"dataset_id": list(source)})
         table["dataset_id"] = table["dataset_id"].astype(str).str.strip()
-        self.table = table[table["dataset_id"] != ""].set_index("dataset_id")
+        table = table[table["dataset_id"] != ""]
+        if allowed_licences is not None:
+            lic_col = (
+                "licence"
+                if "licence" in table.columns
+                else ("license" if "license" in table.columns else None)
+            )
+            if lic_col is None:
+                raise ValueError(
+                    "Licence filtering requires a 'licence' column in the corpus table"
+                )
+            table = table[table[lic_col].astype(str).str.strip().isin(allowed_licences)]
+        self.table = table.set_index("dataset_id")
         self.ids: list[str] = self.table.index.tolist()
         if not self.ids:
             raise ValueError("EEGDashCorpus needs at least one dataset id")
         if self.table.index.has_duplicates:
             dup = sorted(set(self.table.index[self.table.index.duplicated()]))
             raise ValueError(f"duplicate dataset ids in the corpus: {dup}")
+        self.name: str | None = inferred_name
+        self.licence_tier: str | None = licence_tier
+        self.allowed_licences: frozenset[str] | None = allowed_licences
         self.cache_dir = Path(cache_dir or get_default_cache_dir())
         self.client = eeg_dash_instance
+
+    @classmethod
+    def from_server(
+        cls,
+        corpus_id: str,
+        *,
+        licence_tier: str | None = None,
+        licences: Iterable[str] | None = None,
+        cache_dir: str | Path | None = None,
+        eeg_dash_instance: Any = None,
+    ) -> EEGDashCorpus:
+        """Instantiate a corpus from the EEGDash server (``GET /api/{db}/corpora/{id}``).
+
+        Allows new corpora and commercial/non-commercial splits registered on
+        ``data.eegdash.org`` to be resolved without shipping a new local CSV.
+        """
+        client = eeg_dash_instance
+        if client is None:
+            from .api import EEGDash  # noqa: PLC0415
+
+            client = EEGDash()
+        doc = client.get_corpus(corpus_id)
+        if not doc:
+            raise LookupError(
+                f"Corpus {corpus_id!r} was not found on the EEGDash server"
+            )
+        rows: list[dict[str, str]] = []
+        for entry in doc.get("datasets") or ():
+            if not isinstance(entry, dict):
+                continue
+            dsid = str(entry.get("dataset_id") or "").strip()
+            if not dsid:
+                continue
+            if (
+                entry.get("access") == "private"
+                or entry.get("visibility") == "restricted"
+            ):
+                continue
+            rows.append(
+                {
+                    "dataset_id": dsid,
+                    "eegdash_id": str(entry.get("served_as") or dsid),
+                    "short_name": str(entry.get("short_name") or ""),
+                    "name": str(entry.get("name") or ""),
+                    "paradigm": str(entry.get("paradigm") or ""),
+                    "archive": str(entry.get("archive") or ""),
+                    "n_subjects": str(entry.get("n_subjects") or ""),
+                    "hours": str(entry.get("hours") or ""),
+                    "licence": str(entry.get("licence") or entry.get("license") or ""),
+                    "distribution": str(entry.get("distribution") or ""),
+                }
+            )
+        if not rows:
+            raise ValueError(f"Server corpus {corpus_id!r} contains no public datasets")
+        return cls(
+            pd.DataFrame(rows),
+            cache_dir=cache_dir,
+            eeg_dash_instance=client,
+            licence_tier=licence_tier,
+            licences=licences,
+            name=corpus_id,
+        )
 
     def _root(self, dsid: str) -> Path:
         """The cache folder of *dsid*, offline: its NEMAR twin's when the plan wrote there."""
@@ -901,6 +1002,124 @@ class EEGDashCorpus:
             link=link,
             licences=licences,
         )
+
+    def _get_client(self) -> Any:
+        if self.client is None:
+            from .api import EEGDash  # noqa: PLC0415
+
+            self.client = EEGDash()
+        return self.client
+
+    def bundle(self) -> dict[str, Any] | None:
+        """Fetch the server-hosted ``CorpusBundle`` lockfile for this corpus.
+
+        Returns counts, licence and paradigm breakdowns, Parquet/Croissant
+        artifact URLs, and ``external_artifacts`` (including AWS S3 Zarr file
+        lists when published on ``data.eegdash.org``).
+        """
+        if not self.name:
+            raise ValueError(
+                "bundle() requires a named corpus (e.g. 'eegdash-corpus-v0')"
+            )
+        return self._get_client().get_corpus_bundle(self.name)
+
+    def licence_summary(self) -> dict[str, dict[str, Any]]:
+        """Summarize dataset counts, declared hours, and commercial tier by SPDX licence."""
+        lic_col = (
+            "licence"
+            if "licence" in self.table.columns
+            else ("license" if "license" in self.table.columns else None)
+        )
+        if lic_col is None:
+            return {}
+        commercial_set = LICENCE_TIERS["commercial"] or frozenset()
+        summary: dict[str, dict[str, Any]] = {}
+        for _, row in self.table.iterrows():
+            lic = str(row.get(lic_col, "")).strip() or "unknown"
+            bucket = summary.setdefault(
+                lic,
+                {
+                    "datasets": 0,
+                    "hours": 0.0,
+                    "commercial": lic in commercial_set,
+                },
+            )
+            bucket["datasets"] += 1
+            raw_hours = str(row.get("hours", "")).strip()
+            if raw_hours:
+                try:
+                    bucket["hours"] = round(bucket["hours"] + float(raw_hours), 2)
+                except ValueError:
+                    pass
+        return {k: summary[k] for k in sorted(summary)}
+
+    def zarr_manifest(
+        self,
+        *,
+        licence_tier: str | None = None,
+        licences: Iterable[str] | None = None,
+        datasets: Iterable[str] | None = None,
+        buckets: Iterable[str | int] | None = None,
+        manifest_url: str | Path | None = None,
+    ) -> ZarrManifest:
+        """Fetch and filter the hosted Zarr store file list for this corpus."""
+        corpus_id = self.name or "corpus"
+        eff_tier = licence_tier if licence_tier is not None else self.licence_tier
+        eff_licences = (
+            licences
+            if licences is not None
+            else (None if eff_tier is not None else self.allowed_licences)
+        )
+        client = None if manifest_url is not None else self._get_client()
+        return fetch_zarr_manifest(
+            corpus_id,
+            licence_tier=eff_tier,
+            licences=eff_licences,
+            datasets=datasets,
+            buckets=buckets,
+            manifest_url=manifest_url,
+            client=client,
+        )
+
+    def download_zarr(
+        self,
+        dest: str | Path | None = None,
+        *,
+        licence_tier: str | None = None,
+        licences: Iterable[str] | None = None,
+        datasets: Iterable[str] | None = None,
+        buckets: Iterable[str | int] | None = None,
+        manifest_url: str | Path | None = None,
+        n_jobs: int = 8,
+        verify: str = "size",
+        s3_client: Any = None,
+    ) -> ZarrDownloadReport:
+        """Download the pre-converted Zarr v3 store (or a licence/bucket subset)."""
+        manifest = self.zarr_manifest(
+            licence_tier=licence_tier,
+            licences=licences,
+            datasets=datasets,
+            buckets=buckets,
+            manifest_url=manifest_url,
+        )
+        target = (
+            Path(dest) if dest is not None else self.cache_dir / (self.name or "corpus")
+        )
+        return download_zarr_manifest(
+            manifest, target, n_jobs=n_jobs, verify=verify, s3_client=s3_client
+        )
+
+    def open_zarr(
+        self,
+        store_path: str | Path | None = None,
+        *,
+        root: Any = None,
+    ) -> ZarrCorpusStore:
+        """Open a local pre-converted Zarr v3 store with licence and normalization helpers."""
+        if store_path is None:
+            corpus_name = self.name or "corpus"
+            store_path = self.cache_dir / corpus_name / f"{corpus_name}.zarr"
+        return ZarrCorpusStore(store_path, root=root)
 
     def records(self) -> Iterator[Any]:
         """Every recording (:class:`EEGDashRaw`) of every dataset, offline."""

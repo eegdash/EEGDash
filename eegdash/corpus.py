@@ -48,6 +48,7 @@ import pandas as pd
 
 from . import downloader
 from .const import CORPUS_EEG_EXTENSIONS, LOCAL_DATASET_ID
+from .corpus_merge import MergeReport, merge_parts
 from .dataset._source_inference import nemar_twin_of
 from .logging import logger
 from .paths import get_default_cache_dir
@@ -742,21 +743,26 @@ class EEGDashCorpus:
         self,
         out: str | Path,
         *,
-        max_hours: float = 200.0,
-        max_records: int = 400,
+        max_bytes: int | None = None,
+        max_hours: float | None = None,
+        max_records: int | None = None,
         workers: int = 8,
     ) -> list[dict]:
         """Plan conversion shards for this corpus's datasets (headers only, no data read).
 
+        A shard holds at most *max_bytes* of raw data (20 GiB when None); *max_hours*
+        and *max_records* are further limits, off by default.
+
         Writes ``records_<dsid>.csv``, ``shards.tsv`` and ``plan_summary.json`` under
         *out* (see :func:`eegdash.corpus_shards.plan_shards`) and returns the shard rows.
         """
-        from .corpus_shards import plan_shards  # noqa: PLC0415
+        from .corpus_shards import DEFAULT_SHARD_BYTES, plan_shards  # noqa: PLC0415
 
         rows, _ = plan_shards(
             self.cache_dir,
             out,
             offline_ids=self.ids,
+            max_bytes=max_bytes or DEFAULT_SHARD_BYTES,
             max_hours=max_hours,
             max_records=max_records,
             workers=workers,
@@ -769,35 +775,132 @@ class EEGDashCorpus:
         *,
         shards_tsv: str | Path | None = None,
         n_jobs: int = 1,
+        shard: int | None = None,
+        n_shards: int | None = None,
+        positions: str | Path | None = None,
+        accept_unverified: bool = False,
     ) -> list[dict]:
-        """Convert every planned shard of this corpus into finished Zarr parts under *parts*.
+        """Convert the planned shards of this corpus into finished Zarr parts under *parts*.
 
         With no *shards_tsv*, the plan in ``<parts>/plan`` is used (call :meth:`shards`
-        first, or pass a plan written by it). Each shard converts through
-        :func:`eegdash.corpus_convert.convert_shard`; publish the parts with
-        :func:`eegdash.corpus_merge.merge_parts`. Returns the parts' summaries.
+        first, or pass a plan written by it). Row *shard* of the plan alone, or with
+        *n_shards* every *n_shards*-th row from it, so that ``n_shards`` processes
+        convert the plan between them. *positions* is a ``{name: [x, y, z]}`` JSON bank
+        (default: braindecode's). Each shard converts through
+        :func:`eegdash.corpus_convert.convert_shard`; one that fails does not stop the
+        others and is returned as ``{"shard_id", "dataset", "problem"}``, as is a
+        dataset of the corpus the plan lacks (by the first process only). Publish the
+        parts with :meth:`merge`. Returns the parts' summaries.
         """
-        from .corpus_convert import convert_shard  # noqa: PLC0415
+        from .corpus_convert import Bank, convert_shard  # noqa: PLC0415
 
         parts = Path(parts)
-        plan = Path(shards_tsv) if shards_tsv else parts / "plan" / "shards.tsv"
-        rows = list(csv.DictReader(plan.open(newline=""), delimiter="\t"))
-        summaries = []
+        rows, absent = self._plan_rows(parts, shards_tsv)
+        if shard is not None:
+            if not 0 <= shard < max(n_shards or len(rows), 1):
+                raise ValueError(f"shard {shard} of {n_shards or len(rows)}")
+            rows = rows[shard::n_shards] if n_shards else rows[shard : shard + 1]
+        bank = Bank.from_json(positions) if positions else Bank.from_braindecode()
+        summaries = [
+            dict(
+                shard_id=d,
+                dataset=d,
+                problem="not in the plan (not on disk, or shards not run)",
+            )
+            for d in (absent if not shard else [])
+        ]
         for row in rows:
             subjects = (
                 row["subjects"].split() if row["subjects"] not in ("", "all") else None
             )
-            summaries.append(
-                convert_shard(
-                    row["dataset"],
-                    subjects,
-                    Path(self.cache_dir),
-                    parts / row["shard_id"],
-                    offline=row["mode"] == "offline",
-                    n_jobs=n_jobs,
+            try:
+                summaries.append(
+                    convert_shard(
+                        row["dataset"],
+                        subjects,
+                        Path(self.cache_dir),
+                        parts / row["shard_id"],
+                        offline=row["mode"] == "offline",
+                        n_jobs=n_jobs,
+                        bank=bank,
+                        accept_unverified=accept_unverified,
+                    )
                 )
-            )
+            except (Exception, SystemExit) as exc:  # one shard must not stop the others
+                logger.error("%s: %s", row["shard_id"], exc)
+                summaries.append(
+                    dict(
+                        shard_id=row["shard_id"],
+                        dataset=row["dataset"],
+                        problem=repr(exc)[:300],
+                    )
+                )
         return summaries
+
+    def _plan_rows(
+        self, parts: Path, shards_tsv: str | Path | None
+    ) -> tuple[list[dict], list[str]]:
+        """The plan's rows for this corpus's datasets, in the plan's order, and the datasets it lacks."""
+        plan = Path(shards_tsv) if shards_tsv else parts / "plan" / "shards.tsv"
+        if not plan.is_file():
+            raise ValueError(f"{plan}: no plan, run shards first")
+        with plan.open(newline="") as file:
+            rows = list(csv.DictReader(file, delimiter="\t"))
+        rows = [row for row in rows if row["dataset"] in self.ids]
+        planned = {row["dataset"] for row in rows}
+        return rows, [d for d in self.ids if d not in planned]
+
+    def merge(
+        self,
+        parts: str | Path,
+        dest: str | Path,
+        name: str,
+        *,
+        shards_tsv: str | Path | None = None,
+        base: str | Path | None = None,
+        link: str = "hard",
+    ) -> MergeReport:
+        """Merge the planned parts into ``<dest>/<name>/<name>.zarr``; returns the merge report.
+
+        Buckets follow the corpus's dataset order, then the shard number, whatever
+        the plan's order. The table's ``licence`` column, when there is one, gives
+        each bucket its licence (:func:`eegdash.corpus_merge.merge_parts`). Refused
+        when the plan lacks a dataset of the corpus or a planned part is unfinished.
+        """
+        parts = Path(parts)
+        rows, absent = self._plan_rows(parts, shards_tsv)
+        if absent:
+            raise ValueError(
+                f"not in the plan (not on disk, or shards not run): {', '.join(absent)}"
+            )
+        missing = [
+            r["shard_id"]
+            for r in rows
+            if not (parts / r["shard_id"] / "_DONE").exists()
+        ]
+        if missing:
+            raise ValueError(
+                f"{len(missing)} part(s) without _DONE: {', '.join(missing)}; convert "
+                "them, or remove from shards.tsv a shard that cannot write any session "
+                "(its dataset's only shard: leave the dataset out of the corpus)"
+            )
+        rows.sort(
+            key=lambda r: (
+                self.ids.index(r["dataset"]),
+                int(r["shard_id"].rsplit("_", 1)[1]),
+            )
+        )
+        licences = {
+            d: v.strip() for d, v in self.table.get("licence", {}).items() if v.strip()
+        }
+        return merge_parts(
+            [parts / r["shard_id"] for r in rows],
+            dest,
+            name,
+            base=base,
+            link=link,
+            licences=licences,
+        )
 
     def records(self) -> Iterator[Any]:
         """Every recording (:class:`EEGDashRaw`) of every dataset, offline."""
@@ -826,6 +929,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "status",
             "shards",
             "convert",
+            "merge",
             "files",
             "bids",
         ),
@@ -847,19 +951,35 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--json", help="write the report here as JSON")
     parser.add_argument(
         "--out",
-        help="files: the CSV to write",
+        help="files: the CSV to write; shards: the plan directory; "
+        "convert, merge: the parts directory (its plan in <out>/plan)",
     )
-    parser.add_argument("--shard", type=int, help="bids: this process's number")
+    parser.add_argument(
+        "--shard", type=int, help="convert, bids: this process's number"
+    )
     parser.add_argument(
         "--n-shards",
         type=int,
-        help="bids: how many processes share the subjects",
+        help="convert: how many processes share the plan; bids: the subjects",
     )
+    parser.add_argument(
+        "--max-gb", type=float, help="shards: raw GiB per shard (default 20)"
+    )
+    parser.add_argument(
+        "--positions", help="convert: a {name: [x, y, z]} JSON position bank, metres"
+    )
+    parser.add_argument(
+        "--accept-unverified",
+        action="store_true",
+        help="convert: also a dataset whose raw files are not all verified",
+    )
+    parser.add_argument("--name", help="merge: the store's name")
+    parser.add_argument("--dest", help="merge: the folder the release goes to")
+    parser.add_argument("--base", help="merge: a finished store to extend")
     parser.add_argument(
         "--link",
         choices=("hard", "symlink", "copy"),
-        default="symlink",
-        help="bids: how to place data files (default symlink)",
+        help="merge (default hard), bids (default symlink): how to place data files",
     )
     parser.add_argument("--src", help="bids: the source tree")
     parser.add_argument(
@@ -892,7 +1012,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 dataset_id,
                 args.src,
                 cache_dir=args.cache_dir,
-                link=args.link,
+                link=args.link or "symlink",
                 exclude=args.exclude,
                 keep_held_out=args.keep_held_out,
                 dry_run=args.dry_run,
@@ -923,15 +1043,54 @@ def main(argv: Sequence[str] | None = None) -> int:
     if command == "shards":
         if not args.out:
             parser.error("shards needs --out (the plan directory)")
-        rows = corpus.shards(args.out, workers=args.n_jobs)
+        if args.max_gb is not None and args.max_gb <= 0:
+            parser.error("--max-gb must be positive")
+        rows = corpus.shards(
+            args.out,
+            max_bytes=int(args.max_gb * 1024**3) if args.max_gb else None,
+            workers=args.n_jobs,
+        )
         print(f"shards: {len(rows)} shard(s) -> {args.out}/shards.tsv")
         return 0
     if command == "convert":
         if not args.out:
             parser.error("convert needs --out (the parts directory)")
-        summaries = corpus.convert(args.out, n_jobs=args.n_jobs)
+        try:
+            summaries = corpus.convert(
+                args.out,
+                n_jobs=args.n_jobs,
+                shard=args.shard,
+                n_shards=args.n_shards,
+                positions=args.positions,
+                accept_unverified=args.accept_unverified,
+            )
+        except ValueError as exc:
+            print(f"CONVERT REFUSED: {exc}")
+            return 1
+        failed = [s for s in summaries if "problem" in s]
+        for s in failed:
+            print(f"PROBLEM {s['shard_id']}: {s['problem']}")
         done = sum(s.get("n_sessions", 0) for s in summaries)
-        print(f"convert: {len(summaries)} part(s), {done} sessions -> {args.out}")
+        print(
+            f"convert: {len(summaries) - len(failed)} part(s), {done} sessions, "
+            f"{len(failed)} problem(s) -> {args.out}"
+        )
+        return 1 if failed else 0
+    if command == "merge":
+        if not (args.out and args.name and args.dest):
+            parser.error("merge needs --out (the parts directory), --name and --dest")
+        try:
+            merged = corpus.merge(
+                args.out,
+                args.dest,
+                args.name,
+                base=args.base,
+                link=args.link or "hard",
+            )
+        except ValueError as exc:
+            print(f"MERGE REFUSED: {exc}")
+            return 1
+        print(json.dumps(merged.to_dict(), indent=1))
         return 0
     if command == "plan":
         report = corpus.plan()

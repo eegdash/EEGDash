@@ -368,6 +368,7 @@ def merge_parts(
     *,
     base: str | Path | None = None,
     link: str = "hard",
+    licences: Mapping[str, str] | None = None,
 ) -> MergeReport:
     """Publish ordered parts in ``<out>/<name>/`` with the Zarr store and both CSVs.
 
@@ -377,6 +378,8 @@ def merge_parts(
     incompatible recipes, benchmark sources, duplicate datasets and
     overlapping input and output paths. Parts of a single dataset must agree
     on their electrode bank. The merged buckets keep their bank fingerprints.
+    *licences* (dataset id -> licence) labels the new buckets and joins the
+    root's ``licences``.
 
     *link* is ``hard``, ``symlink`` or ``copy``. Choose a new name for each release.
     """
@@ -432,6 +435,7 @@ def merge_parts(
     if base_manifest is not None and not base_manifest.is_file():
         raise ValueError(f"missing base session manifest: {base_manifest}")
 
+    licences = dict(licences or {})
     out.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=out, prefix=".merge-") as staging:
         release = Path(staging) / name
@@ -488,6 +492,8 @@ def merge_parts(
                     g.attrs.update(bucket=number, source_shard=part.name)
                     if bank_hash is not None:
                         g.attrs["position_bank_sha256"] = bank_hash
+                    if dataset in licences:
+                        g.attrs["licence"] = licences[dataset]
                     remap[int(key)] = rows[-1]
                 _write_manifest_rows(part / "manifest_part.csv", remap, manifest)
 
@@ -519,6 +525,9 @@ def merge_parts(
                     if k in base_attrs
                 }
             )
+        known = {d: licences[d] for d in new_datasets if d in licences}
+        if known:
+            attrs["licences"] = {**attrs.get("licences", {}), **known}
         store.attrs.update(attrs)
         write_csv(
             release / f"{name}-buckets.csv",

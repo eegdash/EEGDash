@@ -1,15 +1,26 @@
 """Shards + convert in EEGDash: packing, the position bank, and one shard end to end into merge_parts."""
 
+import csv
+import hashlib
+import json
 import warnings
+from types import SimpleNamespace
 
 import mne
 import numpy as np
 import pytest
 from mne_bids import BIDSPath, write_raw_bids
 
-from eegdash.corpus_convert import Bank, convert_shard
+import eegdash.corpus as corpus_mod
+import eegdash.corpus_convert as corpus_convert
+from eegdash.corpus_convert import Bank, Skipped, convert_shard, preprocess_recording
 from eegdash.corpus_merge import merge_parts
-from eegdash.corpus_shards import pack_subjects, scan_dataset, shard_rows
+from eegdash.corpus_shards import (
+    pack_subjects,
+    scan_dataset,
+    shard_rows,
+    subject_bytes,
+)
 
 DSID = "ds999901"
 CH = ["Fp1", "Fp2", "Fz", "Cz", "Pz", "O1", "O2"]
@@ -90,13 +101,21 @@ def test_scan_and_convert_then_merge(cache, bank, tmp_path):
         r["sfreq"] == 250 for r in rows
     )
     out = tmp_path / "part"
-    summary = convert_shard(DSID, ["01"], cache, out, offline=True, bank=bank)
+    # no manifest: refused unless accepted, then every recording of the shard unverified
+    with pytest.raises(ValueError, match="no manifest: run plan or download first"):
+        convert_shard(DSID, ["01"], cache, out, offline=True, bank=bank)
+    assert not out.exists()
+    kw = dict(offline=True, bank=bank, accept_unverified=True)
+    summary = convert_shard(DSID, ["01"], cache, out, **kw)
     assert summary["n_sessions"] == 1 and (out / "_DONE").exists()
+    assert summary["unverified_files"] == [
+        "sub-01/eeg/sub-01_task-rest_run-01_eeg.vhdr"
+    ]
     marker = (out / "_DONE").read_text()
-    convert_shard(DSID, ["01"], cache, out, offline=True, bank=bank)  # finished: no-op
+    convert_shard(DSID, ["01"], cache, out, **kw)  # finished: no-op
     assert (out / "_DONE").read_text() == marker
     with pytest.raises(ValueError, match="different recipe or dataset selection"):
-        convert_shard(DSID, ["02"], cache, out, bank=bank)
+        convert_shard(DSID, ["02"], cache, out, **kw)
     release = merge_parts([out], tmp_path / "rel", "demo", link="copy")
     import zarr
 
@@ -107,3 +126,253 @@ def test_scan_and_convert_then_merge(cache, bank, tmp_path):
 def test_held_out_refused(cache, bank, tmp_path):
     with pytest.raises(SystemExit, match="evaluation set"):
         convert_shard("ds004362", None, cache, tmp_path / "x", bank=bank)
+
+
+# 5001 samples at 500 Hz pass the duration check, then resample to 2000 samples
+@pytest.mark.parametrize(
+    "sfreq, n_times, outcome",
+    [(200, 2000, "too_short"), (500, 5001, "too_short"), (200, 2001, "kept")],
+)
+def test_a_recording_of_one_window_or_less_is_skipped(bank, sfreq, n_times, outcome):
+    rng = np.random.default_rng(0)
+    raw = mne.io.RawArray(
+        rng.normal(0, 20e-6, (len(CH), n_times)),
+        mne.create_info(CH, float(sfreq), "eeg"),
+        verbose="ERROR",
+    )
+    res = preprocess_recording(raw, bank)
+    assert (res.reason if isinstance(res, Skipped) else "kept") == outcome
+
+
+def test_bytes_pack_the_sized_subjects_and_other_limits_are_off_by_default():
+    recs = [dict(subject=s, hours=300.0) for s in ("01", "02", "03", "09")]
+    sizes = {"01": 6, "02": 5, "03": 4}  # 09: on disk, not a subject of the file list
+    assert pack_subjects(recs, sizes=sizes, max_bytes=10) == [["01"], ["02", "03"]]
+    assert pack_subjects(recs, sizes=sizes, max_bytes=11) == [["01", "02"], ["03"]]
+    assert pack_subjects(recs, 500, sizes=sizes, max_bytes=100) == [
+        ["01"],
+        ["02"],
+        ["03"],
+    ]
+
+
+def test_subject_bytes_follow_the_file_list_else_the_eeg_folders(tmp_path):
+    entries = {
+        "sub-01/eeg/sub-01_eeg.set": dict(kind="recording", size=5, bytes=9),
+        "sub-01/eeg/sub-01_eeg.json": dict(kind="sidecar", size=None, bytes=2),
+        "sub-02/eeg/sub-02_eeg.json": dict(kind="sidecar", size=4),  # no recording
+        "participants.tsv": dict(kind="dataset", size=1),
+    }
+    catalogue = SimpleNamespace(dataset_id="ds999902", entries=entries)
+    assert subject_bytes(catalogue, tmp_path) == {"01": 7}
+    for name in ("sub-001_eeg.edf", "sub-001_channels.tsv", "sub-900_channels.tsv"):
+        folder = tmp_path / name.split("_")[0] / "eeg"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(b"0" * 10)
+    (tmp_path / "sub-001" / "sub-001_scans.tsv").write_bytes(b"0" * 10)  # not eeg
+    local = SimpleNamespace(dataset_id="demo-1.0", entries=entries)
+    assert subject_bytes(local, tmp_path) == {"001": 20}
+
+
+A, B, C = "ds999902", "ds999903", "ds999904"  # C: in no plan
+
+
+def write_manifest(root, bad=()):
+    """A catalogue manifest of what is on disk; the files named in *bad* fail verification."""
+    rows = [{"dataset": root.name, "requested": root.name, "plan_hash": "x"}]
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        rel = path.relative_to(root).as_posix()
+        rows.append(
+            dict(
+                path=rel,
+                kind="recording" if rel.endswith("_eeg.vhdr") else "sidecar",
+                size=path.stat().st_size,
+                key=None,
+                required=True,
+                state="corrupt" if path.name in bad else "present",
+                bytes=path.stat().st_size,
+            )
+        )
+    (root / ".eegdash").mkdir(exist_ok=True)
+    (root / ".eegdash" / "manifest.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in rows)
+    )
+
+
+def test_shards_convert_merge(tmp_path, capsys):
+    zarr = pytest.importorskip("zarr")
+    cache, parts = tmp_path / "cache", tmp_path / "parts"
+    make_bids(cache / A, [("01", "01", 25), ("02", "01", 25), ("03", "01", 70)])
+    make_bids(cache / B, [("01", "01", 25)])
+    bad = "sub-01_task-rest_run-01_eeg.eeg"
+    write_manifest(cache / A)
+    write_manifest(cache / B, bad={bad})
+    xyz = mne.channels.make_standard_montage("standard_1005").get_positions()["ch_pos"]
+    positions = cache / "positions.json"
+    positions.write_text(json.dumps({n: xyz[n].tolist() for n in CH}))
+    table = tmp_path / "table.csv"  # B first: the merge follows the corpus order
+    table.write_text(f"dataset_id,licence\n{B},CC0-1.0\n{A},CC-BY-4.0\n")
+    base = [str(table), "--cache-dir", str(cache), "--n-jobs", "1"]
+
+    # a shard of the largest subject's raw bytes: subjects 01 and 02 fit in one
+    sub03 = sum(p.stat().st_size for p in (cache / A / "sub-03").rglob("*"))
+    plan = ["shards", *base, "--out", str(parts / "plan")]
+    assert corpus_mod.main([*plan, "--max-gb", str(sub03 / 1024**3)]) == 0
+    with (parts / "plan" / "shards.tsv").open(newline="") as file:
+        rows = [
+            (r["shard_id"], r["subjects"]) for r in csv.DictReader(file, delimiter="\t")
+        ]
+    # the plan lists the longest shard first
+    assert rows == [(f"{A}_001", "03"), (f"{A}_000", "01 02"), (f"{B}_000", "01")]
+
+    # two workers share the plan; B's cache is not verified: refused, its file named
+    convert = ["convert", *base, "--out", str(parts), "--positions", str(positions)]
+    assert corpus_mod.main([*convert, "--shard", "0", "--n-shards", "2"]) == 1
+    assert corpus_mod.main([*convert, "--shard", "1", "--n-shards", "2"]) == 0
+    problems = [l for l in capsys.readouterr().out.splitlines() if "PROBLEM" in l]
+    assert (
+        len(problems) == 1 and f"PROBLEM {B}_000" in problems[0] and bad in problems[0]
+    )
+    assert all((parts / f"{A}_00{k}" / "_DONE").exists() for k in range(2))
+    assert not (parts / f"{B}_000").exists()
+    recipe = (parts / f"{A}_000" / "recipe.json").read_bytes()
+    assert (  # the bytes the parts of #534 (8d687453) carry
+        hashlib.sha256(recipe).hexdigest()
+        == "251c8397bda9df3c355aa978ebbc251c34289953a08984ba3c1816ce728ae6af"
+    )
+    summary = json.loads((parts / f"{A}_000" / "summary.json").read_text())
+    pinned = Bank.from_json(positions).fingerprint()
+    assert (
+        summary["position_bank_sha256"]
+        == pinned
+        != Bank.from_braindecode().fingerprint()
+    )
+
+    assert corpus_mod.main([*convert, "--accept-unverified"]) == 0
+    summary = json.loads((parts / f"{B}_000" / "summary.json").read_text())
+    failed = [f"sub-01/eeg/{bad}"]
+    assert summary["unverified_files"] == failed
+    root = zarr.open_group(parts / f"{B}_000" / "samples.zarr", mode="r")
+    assert root.attrs["unverified_files"] == failed
+
+    merge = ["merge", *base, "--out", str(parts), "--name", "demo"]
+    assert corpus_mod.main([*merge, "--dest", str(tmp_path / "rel")]) == 0
+    store = zarr.open_group(tmp_path / "rel" / "demo" / "demo.zarr", mode="r")
+    # the corpus order (B first), then the shard number: not the plan's order
+    shards = [b["shard"] for b in store.attrs["buckets"]]
+    assert shards == [f"{B}_000", f"{A}_000", f"{A}_001"]
+    assert store.attrs["licences"] == {A: "CC-BY-4.0", B: "CC0-1.0"}
+    licences = [store[str(k)].attrs["licence"] for k in range(3)]
+    assert licences == ["CC0-1.0", "CC-BY-4.0", "CC-BY-4.0"]
+
+
+def test_the_part_records_the_unverified_files_of_its_own_subjects(tmp_path, bank):
+    make_bids(tmp_path / A, [("1", "01", 25), ("10", "01", 25)])
+    eeg = "sub-10/eeg/sub-10_task-rest_run-01_eeg.eeg"
+    write_manifest(tmp_path / A, bad={"participants.tsv", eeg.split("/")[-1]})
+    # sub-1 is not sub-10; a dataset-level file is every shard's
+    for subject, failed in [
+        ("1", ["participants.tsv"]),
+        ("10", ["participants.tsv", eeg]),
+    ]:
+        out = tmp_path / "parts" / subject
+        summary = convert_shard(
+            A, [subject], tmp_path, out, bank=bank, accept_unverified=True
+        )
+        assert summary["unverified_files"] == failed
+
+
+@pytest.fixture
+def plan(tmp_path, monkeypatch):
+    """A plan of one shard for A and one for B in the working directory; no part converted."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "plan").mkdir()
+    (tmp_path / "plan" / "shards.tsv").write_text(
+        "shard_id\tdataset\tmode\tsubjects\n"
+        + "".join(f"{d}_000\t{d}\toffline\tall\n" for d in (A, B))
+    )
+
+    def convert_shard(dataset, *args, **kwargs):
+        if dataset == A:
+            raise SystemExit("no recordings found" + "." * 400)
+        return {"n_sessions": 1}
+
+    monkeypatch.setattr(corpus_convert, "convert_shard", convert_shard)
+    monkeypatch.setattr(Bank, "from_braindecode", classmethod(lambda cls: None))
+    return tmp_path
+
+
+def test_a_failing_shard_is_reported_and_the_others_convert(plan, capsys):
+    assert corpus_mod.main(["convert", f"{A},{B}", "--out", str(plan)]) == 1
+    out = capsys.readouterr().out
+    prefix = f"PROBLEM {A}_000: "
+    lines = [line for line in out.splitlines() if line.startswith(prefix)]
+    assert lines[0].startswith(f"{prefix}SystemExit('no recordings found...")
+    assert [len(line) for line in lines] == [len(prefix) + 300]  # cut at 300
+    assert "convert: 1 part(s), 1 sessions, 1 problem(s)" in out
+
+
+def test_a_dataset_missing_from_the_plan_is_reported_by_the_first_process(plan, capsys):
+    convert = ["convert", f"{B},{C}", "--out", ".", "--n-shards", "2", "--shard"]
+    assert [corpus_mod.main([*convert, k]) for k in "01"] == [1, 0]
+    assert capsys.readouterr().out.count(f"PROBLEM {C}: not in the plan") == 1
+
+
+@pytest.mark.parametrize("flag", ["--positions", "--positions-json"])
+def test_the_converter_takes_the_bank_under_both_names(monkeypatch, flag):
+    seen = {}
+    monkeypatch.setattr(Bank, "from_json", classmethod(lambda cls, path: path))
+    monkeypatch.setattr(
+        corpus_convert, "convert_shard", lambda *a, **kw: seen.update(kw)
+    )
+    argv = ["--dataset", A, "--cache-dir", "c", "--out", "o", flag, "bank.json"]
+    monkeypatch.setattr("sys.argv", ["corpus_convert", *argv])
+    corpus_convert.main()
+    assert seen["bank"] == "bank.json"
+
+
+@pytest.mark.parametrize(
+    "argv, code, message",
+    [
+        (["convert", f"{B},{C}"], 1, f"PROBLEM {C}: not in the plan (not on disk"),
+        (
+            ["convert", C, "--shard", "0"],
+            1,
+            f"PROBLEM {C}: not in the plan (not on disk",
+        ),
+        (["convert", B, "--shard", "1"], 1, "CONVERT REFUSED: shard 1 of 1"),
+        (
+            ["convert", B, "--out", "none"],
+            1,
+            "CONVERT REFUSED: none/plan/shards.tsv: no plan",
+        ),
+        (
+            ["merge", B, "--out", "none"],
+            1,
+            "MERGE REFUSED: none/plan/shards.tsv: no plan",
+        ),
+        (
+            ["merge", f"{B},{C}"],
+            1,
+            f"MERGE REFUSED: not in the plan (not on disk, or shards not run): {C}",
+        ),
+        (
+            ["merge", f"{A},{B}"],
+            1,
+            f"MERGE REFUSED: 2 part(s) without _DONE: {A}_000, {B}_000; convert them, "
+            "or remove from shards.tsv a shard that cannot write any session "
+            "(its dataset's only shard: leave the dataset out of the corpus)",
+        ),
+        (["shards", B, "--max-gb", "0"], 2, "--max-gb must be positive"),
+        (["shards", B, "--max-gb", "-1"], 2, "--max-gb must be positive"),
+    ],
+)
+def test_the_command_line_refuses_with_a_message(plan, capsys, argv, code, message):
+    try:  # the last --out wins
+        result = corpus_mod.main(
+            ["--out", ".", "--name", "demo", "--dest", "rel", *argv]
+        )
+    except SystemExit as err:
+        result = err.code
+    captured = capsys.readouterr()
+    assert result == code and message in captured.out + captured.err

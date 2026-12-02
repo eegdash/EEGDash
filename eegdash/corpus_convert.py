@@ -144,7 +144,7 @@ class Bank:
             raise ImportError(
                 "the default position bank needs a braindecode with "
                 "braindecode.models.reve.RevePositionBank (the version the corpus "
-                "export was validated on is 2.1.0); pass a --positions-json bank instead"
+                "export was validated on is 2.1.0); pass a --positions bank instead"
             ) from err
 
         bank = RevePositionBank()
@@ -613,6 +613,7 @@ class ZarrGroupWriter:
         (self.out / "summary.json").write_text(
             json.dumps(summary, indent=1, default=str)
         )
+        (self.out / "recipe.json").write_text(json.dumps(RECIPE, indent=1) + "\n")
         (self.out / "_DONE").write_text(time.strftime("%Y-%m-%d %H:%M:%S"))
 
 
@@ -760,8 +761,15 @@ def convert_shard(
     bank: Bank | None = None,
     compress: bool = True,
     bids_root: Path | None = None,
+    accept_unverified: bool = False,
 ) -> dict:
-    """Convert one subject shard and publish it after all its files are written."""
+    """Convert one subject shard and publish it after all its files are written.
+
+    A dataset whose raw files are not all verified, or a catalogue dataset with
+    no manifest, is refused, the failed files named; *accept_unverified* converts
+    it and records the shard's unverified files in the part (all its recordings
+    when there is no manifest).
+    """
     out = Path(out)
     cache_dir = Path(cache_dir)
     root = Path(bids_root) if bids_root else cache_dir / dataset
@@ -771,18 +779,31 @@ def convert_shard(
             f"{dataset} uses an OpenEEGBench evaluation set and must not be pretrained on"
         )
     local = bids_root is not None or bool(LOCAL_DATASET_ID.fullmatch(dataset))
-    files = None
+    files, unverified, unlisted = None, [], False
     if (offline and not bids_root) or (local and LOCAL_DATASET_ID.fullmatch(root.name)):
         from eegdash import EEGDashCorpus
 
         report = EEGDashCorpus(root.name, cache_dir=root.parent).status().datasets[0]
         if report.served_as:
             root = root.with_name(report.served_as)
-        if report.entries or LOCAL_DATASET_ID.fullmatch(root.name):
-            if not report.ok:
-                raise ValueError(
-                    f"{dataset}: verify the raw cache first: {report.problems}"
-                )
+        failed = sorted(
+            path
+            for path, entry in report.entries.items()
+            if entry.get("state") not in ("present", "absent")
+        )
+        if not report.ok and not accept_unverified:
+            why = list(report.problems)
+            if failed:
+                why.append(f"{len(failed)} file(s) not verified, first: {failed[:5]}")
+            raise ValueError(f"{dataset}: verify the raw cache first: {'; '.join(why)}")
+        mine = {f"sub-{s}" for s in subjects or ()}
+        unverified = [  # another subject's files are another shard's; the dataset's, every shard's
+            p
+            for p in failed
+            if not mine or not p.startswith("sub-") or p.split("/")[0] in mine
+        ]
+        unlisted = not report.entries and not LOCAL_DATASET_ID.fullmatch(root.name)
+        if not unlisted:
             files = {
                 path
                 for path, entry in report.entries.items()
@@ -824,6 +845,8 @@ def convert_shard(
         if local
         else discover_records(cache_dir, root.name, subjects, offline)
     )
+    if unlisted:  # accepted without a manifest: none of the shard's files was verified
+        unverified = sorted(map(record_file, recs))
     print(
         f"== {dataset} subjects={subjects or 'all'} offline={offline}: {len(recs)} recordings"
     )
@@ -832,6 +855,8 @@ def convert_shard(
     with TemporaryDirectory(dir=out.parent, prefix=".convert-") as tmp:
         staged = Path(tmp) / out.name
         writer = ZarrGroupWriter(staged, dataset, bank, compress)
+        if unverified:
+            writer.root.attrs["unverified_files"] = unverified
         skipped, dropped_names, aligned_names, sfreqs = (
             [],
             Counter(),
@@ -888,6 +913,7 @@ def convert_shard(
             channels_dropped_no_position=dict(dropped_names.most_common()),
             channels_aligned_from_dataset=dict(aligned_names.most_common()),
             sfreq_native_hist=dict(sfreqs),
+            unverified_files=unverified,
             elapsed_s=round(time.time() - t0, 1),
         )
         if not writer.manifest:
@@ -926,6 +952,7 @@ def main():
         "--n-jobs", type=int, default=1, help="threads for MNE filter/resample"
     )
     ap.add_argument(
+        "--positions",
         "--positions-json",
         default=None,
         help="position bank JSON (default: braindecode's cached copy)",
@@ -941,8 +968,13 @@ def main():
         help="read this local BIDS tree directly, not through EEGDash "
         "(datasets EEGDash does not carry, e.g. I-CARE); --dataset then only names the output",
     )
+    ap.add_argument(
+        "--accept-unverified",
+        action="store_true",
+        help="also a dataset whose raw files are not all verified; they are recorded in the part",
+    )
     a = ap.parse_args()
-    bank = Bank.from_json(a.positions_json) if a.positions_json else None
+    bank = Bank.from_json(a.positions) if a.positions else None
     convert_shard(
         a.dataset,
         a.subjects,
@@ -953,6 +985,7 @@ def main():
         bank=bank,
         compress=not a.no_compress,
         bids_root=Path(a.bids_root) if a.bids_root else None,
+        accept_unverified=a.accept_unverified,
     )
 
 

@@ -35,8 +35,9 @@ the raw datasets it was converted from, fetched through EEGDash. The corpus tabl
 lists the |v0_datasets| datasets, one row each: the dataset id, EEGDash's id for it,
 the name, paradigm and archive, subjects, sessions, hours, mean channel count, native
 sampling rate, size of the raw copy, licence and the terms it sets. This table ships
-with EEGDash: use the name ``"eegdash-corpus-v0"`` in Python, with no separate CSV
-download. The object fetches the raw archive files, not the converted Zarr store.
+with EEGDash's development version (:ref:`corpus-raw`): use the name
+``"eegdash-corpus-v0"`` in Python, with no separate CSV download. The object fetches the
+raw archive files, not the converted Zarr store.
 
 2.1 The converted store
 -----------------------
@@ -59,7 +60,8 @@ samples of |recipe_window| seconds at |recipe_sfreq| Hz (|recipe_points| points)
 float32 microvolts, band-passed |recipe_band| Hz (|v0_capped_band| Hz for the
 |v0_capped| datasets recorded at |v0_capped_rates| Hz) and not normalised, with each
 session's per-channel mean and standard deviation stored beside them and the electrode
-positions in metres. In all |v0_hours| hours from |v0_subjects| subjects, |v0_size|.
+positions in metres. In all |v0_hours| hours from |v0_subjects| subjects, |v0_download|
+to download.
 
 **How it was built.** The code that converted the raw datasets into the store and
 trained REVE on it is published in `eegdash/eegdash-corpus
@@ -75,9 +77,11 @@ whole store, ``download.sh`` of the code repository goes on until every file is 
 
 .. code-block:: bash
 
-   hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --local-dir eegdash-corpus-v0          # everything, 3.6 TB
+   hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --local-dir eegdash-corpus-v0          # everything, 3.78 TB
    hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --local-dir eegdash-corpus-v0 \
-       --include "eegdash-corpus-v0.zarr/zarr.json" "eegdash-corpus-v0.zarr/0/**"                    # the root and bucket 0
+       --include "eegdash-corpus-v0.zarr/zarr.json"                                                  # the root
+   hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --local-dir eegdash-corpus-v0 \
+       --include "eegdash-corpus-v0.zarr/0/**"                                                       # bucket 0
 
 **Load** with ``zarr`` (version 3 or later):
 
@@ -111,8 +115,17 @@ at tag |v0_tag|, is |v0_sums_sha256|.
 **Train.** :ref:`corpus-pretraining-reve` pretrains REVE on the store in three steps:
 download, install, pretrain.
 
+.. _corpus-raw:
+
 2.2 The raw datasets
 --------------------
+
+Until the next EEGDash release, the code of this section needs EEGDash's development
+version; the store above needs no EEGDash:
+
+.. code-block:: bash
+
+   pip install git+https://github.com/eegdash/EEGDash.git
 
 The raw copy is what the converter turned into the store: the archives' own files,
 fetched through EEGDash into a cache that mirrors each archive's layout. The ids of the
@@ -123,10 +136,10 @@ are. One object, :class:`~eegdash.corpus.EEGDashCorpus`, plans, downloads, verif
 reports the whole list, from the command line or from Python. A path to a CSV
 with a ``dataset_id`` column works too, for a custom corpus.
 
-The Python interface accepts the shipped name directly; the current command-line
-interface accepts a CSV path or comma-separated dataset ids, not a corpus name.
-For the CLI commands below, first save the optional corpus table linked above as
-``eegdash-corpus-v0.csv``. No separate table is needed for the Python example.
+Both interfaces accept the shipped name, ``eegdash-corpus-v0``, as well as a CSV path or
+comma-separated dataset ids. The CLI commands below read the optional corpus table linked
+above, saved as ``eegdash-corpus-v0.csv``; with the name in its place, no table is needed.
+No separate table is needed for the Python example.
 
 **Plan.** The files each dataset needs, from EEGDash's catalogue, without downloading:
 

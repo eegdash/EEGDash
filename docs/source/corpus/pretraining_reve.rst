@@ -21,7 +21,7 @@ machines; the same commands work on one machine with fewer GPUs, only slower. Th
 hold the details this page leaves out.
 
 **Before you start.** A Linux machine with NVIDIA GPUs and Python 3.11, about 4 TB of
-free disk (the store is |v0_size|), and a Hugging Face account that accepted the terms
+free disk (the download is |v0_download|), and a Hugging Face account that accepted the terms
 of the store (:ref:`corpus-download`). Where there is no ``python3.11`` command, any Python
 3.11 does in its place in the two ``venv`` lines below, a conda environment's ``python``
 for instance.
@@ -51,7 +51,7 @@ five minutes: with that client the script still finishes, pausing now and then.
 The download runs for hours, so start it where it survives a logout (``tmux``,
 ``screen`` or a job); run again after an interruption, it goes on where it stopped.
 ``VERIFY=1 JOBS=16 bash download.sh /data`` also checks every file against the published
-SHA-256 list and ends with ``checksums OK``. On an HPC cluster the download took
+SHA-256 list and prints ``checksums OK`` (then the ``DATA=`` line). On an HPC cluster the download took
 about 5.5 hours (near 200 MB/s) and the check about 3.5 hours.
 
 ``download.sh``:
@@ -59,7 +59,7 @@ about 5.5 hours (near 200 MB/s) and the check about 3.5 hours.
 .. code-block:: bash
 
    #!/bin/bash
-   # Download eegdash-corpus-v0, the converted Zarr store (3.6 TB, 44,801 files), from Hugging Face.
+   # Download eegdash-corpus-v0, the converted Zarr store (3.78 TB, 44,801 files), from Hugging Face.
    #
    #   bash download.sh /data                      # -> /data/eegdash-corpus-v0/eegdash-corpus-v0.zarr
    #   VERIFY=1 JOBS=16 bash download.sh /data     # also check every file against the published SHA-256 list
@@ -159,7 +159,7 @@ The GPUs of each machine are counted as on one machine, so 4 machines with 4 GPU
    #   NNODES=4 NODE_RANK=0 MAIN_HOST=node01 DATA=... CKPT=... bash pretrain.sh     # on node01; NODE_RANK=1, 2, 3 on the others
    #
    # REVE's patched code is expected beside this repository (../reve_eeg, as the Quick start clones it); REVE_EEG names
-   # another place. Run again with the same CKPT, it continues after the last saved epoch. It writes $CKPT/run/encoder.pth (the
+   # another place. Run again with the same CKPT and SEED, it continues after the last saved epoch. It writes $CKPT/run/encoder.pth (the
    # pretrained encoder) and $CKPT/run/loss.csv. Every other setting (SEED, EPOCHS, ENCODER=small, WORKERS,
    # MIXED_PRECISION, ...) is train.sh's, which this script calls: its header lists them.
    set -euo pipefail
@@ -172,7 +172,7 @@ The GPUs of each machine are counted as on one machine, so 4 machines with 4 GPU
    grep -q "PATCH 8" "$REVE_EEG/src/utils/data_loading.py" 2> /dev/null || {
      echo "no patched reve_eeg at $REVE_EEG: clone it at 06a7059 and run patches/apply_patches.sh (README, Quick start)" >&2; exit 1; }
 
-   GPUS=${GPUS:-$(nvidia-smi -L | wc -l)}                    # the GPUs of this machine
+   GPUS=${GPUS:-$(nvidia-smi -L | wc -l)}                    # the GPUs of this machine; fewer than it has: also set CUDA_VISIBLE_DEVICES
    export NNODES=${NNODES:-1}
    export NPROC=$((NNODES * GPUS))                           # processes over all machines, one per GPU
    if [ "$NNODES" -gt 1 ]; then                              # where the machines find each other
@@ -262,7 +262,9 @@ The released model's scores are the OpenEEGBench leaderboard's; CHB-MIT, which t
 leaderboard does not score, is the released weights run through the same scoring.
 
 To use the encoder, convert it to braindecode's format with ``scripts/export_encoder.py``
-from the code repository, then fine-tune it as in
+from the code repository, which needs braindecode (not in ``requirements-pretraining.txt``):
+install it in an environment of its own, since braindecode 2 needs torch 2.6 or later and
+would replace the training environment's torch 2.5.1. Then fine-tune it as in
 :ref:`the REVE fine-tuning tutorial <sphx_glr_generated_auto_examples_tutorials_70_transfer_foundation_plot_75_finetune_reve.py>`.
 
 5. Settings of the scripts
@@ -319,8 +321,8 @@ Every setting is an environment variable written before the command, as ``DATA``
      - The store, ``…/eegdash-corpus-v0.zarr``; ``download.sh`` prints the path.
    * - ``CKPT``
      - required
-     - The directory the run writes to. Run again with the same one, the run continues
-       after its last saved epoch.
+     - The directory the run writes to. Run again with the same one and the same
+       ``SEED``, the run continues after its last saved epoch.
    * - ``SEED``
      - ``2``
      - Seeds the weights and the batch order. The paper's two runs used 2 and 3.
@@ -332,7 +334,10 @@ Every setting is an environment variable written before the command, as ``DATA``
      - The patched checkout of REVE's code, by default beside this repository.
    * - ``GPUS``
      - all of the machine's
-     - The number of GPUs to use on each machine.
+     - The number of GPUs to use on each machine. It sets only the process count:
+       REVE's code sizes its sampler and learning-rate schedule from the GPUs it sees,
+       so to use fewer than the machine has, also set ``CUDA_VISIBLE_DEVICES`` to that
+       many (``GPUS=2 CUDA_VISIBLE_DEVICES=0,1``).
    * - ``NNODES``
      - ``1``
      - The number of machines.
@@ -354,7 +359,8 @@ Every setting is an environment variable written before the command, as ``DATA``
 these settings on; they can be set on the ``pretrain.sh`` line too. Called by itself,
 ``train.sh`` needs ``DATA``, ``RUN``, ``CKPT``, ``REVE_EEG`` and ``SEED``, and takes
 ``NNODES`` (default 1) and ``NPROC``, the number of processes over all machines
-(default 1).
+(default 1); with fewer than every GPU of a machine, set ``CUDA_VISIBLE_DEVICES`` as
+for ``GPUS``.
 
 .. list-table::
    :header-rows: 1
@@ -403,4 +409,4 @@ these settings on; they can be set on the ``pretrain.sh`` line too. Called by it
 
 A run writes under ``$CKPT``: ``run/encoder.pth`` (the pretrained encoder, at the end),
 ``run/encoder_epoch_<k>.pth`` (the snapshots), ``run/loss.csv`` (one row per epoch) and
-``states/$RUN/`` (a state per epoch, to continue from).
+``states/$RUN/`` (the newest epoch states, at most five, and ``last``, to continue from).

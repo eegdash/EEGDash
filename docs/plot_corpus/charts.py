@@ -98,22 +98,6 @@ def kpis_universe(rows: list[dict[str, str]]) -> tuple[str, str]:
     return kpi_html(boxes), status_summary(rows)
 
 
-def kpis_intro(rows: list[dict[str, str]]) -> tuple[str, str]:
-    """The Introduction's row: what the release holds, in three numbers, against the datasets tracked; the landing
-    page breaks the rest down by status and the v0 page measures the store.
-    """
-    k = kpis(rows)
-    boxes = [
-        (f"{k['v0_datasets']}", "datasets released (v0)", CONVERTED),
-        (f"{k['v0_hours']:,.0f}", "hours", CONVERTED),
-        (f"{k['v0_subjects']:,}", "subjects", CONVERTED),
-        (f"{k['datasets']}", "datasets tracked", None),
-    ]
-    cap = (f"EEGDash Corpus v0: {k['v0_datasets']} datasets, {k['v0_hours']:,.0f} h from {k['v0_subjects']:,} subjects, "
-           f"of the {k['datasets']} datasets tracked.")  # fmt: skip
-    return kpi_html(boxes), cap
-
-
 def store_kpis(
     rows: list[dict[str, str]],
     buckets: list[dict[str, str]],
@@ -222,7 +206,7 @@ def takeaways(rows, buckets, electrodes) -> tuple[str, str]:
             "h",
             "of EEG, ready to train on",
             f"{sessions:,} sessions, {STORE['v0_samples']} samples of 10 s at 200 Hz in one Zarr store "
-            f"({STORE['v0_size']}); no unpacking, no per-dataset collation.",
+            f"({STORE['v0_download']} to download); no unpacking, no per-dataset collation.",
             _mini_bars(
                 sorted(by_paradigm.items(), key=lambda p: -p[1])[:4]
                 + [
@@ -312,7 +296,7 @@ def pipeline(rows, buckets) -> tuple[str, str]:
         for i, (t, b, s) in enumerate(steps, 1)
     )
     cap = (f"From {k['datasets']} tracked datasets to one Zarr store of {len(buckets):,} channel sets: "
-           "EEGDash fetches and verifies, one recipe converts, EEGDash merges, REVE trains.")  # fmt: skip
+           "EEGDash fetches and verifies, one recipe converts, the parts merge into one store, REVE trains.")  # fmt: skip
     return f'<ol class="corpus-flow">{items}</ol>', cap
 
 
@@ -388,7 +372,13 @@ def dataset_flow(rows, buckets) -> tuple[str, str]:
             "corpus-sf-band",
         )
         + _sankey_rib(
-            x_trk + 6, top, total * sc, x_fet, top, total * sc, "corpus-sf-band"
+            x_trk + 6,
+            top,
+            k["v0_datasets"] * sc,
+            x_fet,
+            top,
+            k["v0_datasets"] * sc,
+            "corpus-sf-band",
         )
         + _sankey_rib(
             x_fet + 6,
@@ -424,10 +414,10 @@ def dataset_flow(rows, buckets) -> tuple[str, str]:
         + _sankey_node(
             x_fet,
             "Fetched + verified",
-            f"{k['datasets']}",
+            f"{k['v0_datasets']}",
             "EEGDash cache, checksummed",
             top,
-            total * sc,
+            k["v0_datasets"] * sc,
         )
         + _sankey_node(
             x_con,
@@ -435,7 +425,7 @@ def dataset_flow(rows, buckets) -> tuple[str, str]:
             f"{k['v0_datasets']}",
             f"{k['v0_hours']:,.0f} h, {STORE['v0_samples']} samples",
             top,
-            total * sc,
+            k["v0_datasets"] * sc,
         )
         + f'<text class="corpus-sf-nt" x="{x_store}" y="16">One Zarr store</text>'
         + f'<text class="corpus-sf-nb" x="{x_store}" y="48">{len(buckets):,}</text>'
@@ -450,7 +440,7 @@ def dataset_flow(rows, buckets) -> tuple[str, str]:
         f"<li><b>{n}</b><span>{v}</span></li>"
         for n, v in [
             ("Tracked", f"{k['datasets']}"),
-            ("Fetched + verified", f"{k['datasets']}"),
+            ("Fetched + verified", f"{k['v0_datasets']}"),
             ("Converted (v0)", f"{k['v0_datasets']}"),
             (
                 "not in v0",
@@ -559,7 +549,7 @@ def store_arch() -> tuple[str, str]:
         'aria-label="Window length in seconds"></label></div>'
     )
     return body, (
-        "From one recording to REVE: EEGDash fetches, verifies and converts; the store carries "
+        "From one recording to REVE: EEGDash fetches and verifies, one recipe converts; the store carries "
         "samples, per-session statistics and positions; normalisation happens at load."
     )
 
@@ -567,7 +557,7 @@ def store_arch() -> tuple[str, str]:
 def hero_wave(traces: dict) -> tuple[str, str]:
     """The hero traces: real EEG from one corpus recording, not a drawn waveform.
 
-    ``traces`` is ``docs/plot_corpus/data/example_traces.json`` (the paper Fig. 2 example: Perceive/imagine,
+    ``traces`` is ``docs/plot_corpus/data/example_traces.json`` (the paper Fig. 3 example: Perceive/imagine,
     participant 1, 70-80 s). Six converted channels are stacked as in an EEG viewer, x is the 10 s window,
     one channel is picked out in the corpus orange; each lane is scaled to its own range, as viewers do.
     """
@@ -605,7 +595,7 @@ def hero_wave(traces: dict) -> tuple[str, str]:
     )
     return body, (
         "Real traces, not a drawing: six channels of one corpus recording (Perceive/imagine, "
-        "participant 1, seconds 70-80), converted at 200 Hz, as in the paper's Fig. 2."
+        "participant 1, seconds 70-80), converted at 200 Hz, as in the paper's Fig. 3."
     )
 
 
@@ -689,8 +679,8 @@ def reve_arch(electrodes) -> tuple[str, str]:
     <span class="corpus-reve-arrow">&rarr;</span>
     {_reve_block("glob", "Global token", "one vector per sample", "A single global token, trained by attention pooling alongside, summarises the sample. This is the embedding released for downstream use.", "attention pooling | frozen or fine-tuned")}
    </div>
-   <p class="corpus-reve-loss">Trained on this corpus: 2 seeds &times; 17 epochs, 23.5 h on 16 A40 GPUs; the loss falls
-   3-4&times; in epoch 1, then halves again (paper Fig. 5, below).</p></div>
+   <p class="corpus-reve-loss">Trained on this corpus: 2 seeds &times; 17 epochs, 23.5 h on 16 A40 GPUs (seed 2) and
+   29.7 h on 16 V100 GPUs (seed 3); the loss falls 3-4&times; in epoch 1, then halves again (paper Fig. 5, below).</p></div>
   <div class="corpus-reve-detail" id="corpus-reve-detail" aria-live="polite">
    <b id="corpus-reve-detail-t">One encoder, any cap</b><span id="corpus-reve-detail-b">Hover or tap a block: positions, not a fixed
    channel list, let one model read all 632 channel sets of the corpus.</span><span class="corpus-reve-kv" id="corpus-reve-detail-kv"></span></div>

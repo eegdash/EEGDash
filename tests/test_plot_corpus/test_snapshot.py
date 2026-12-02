@@ -113,10 +113,11 @@ def test_committed_row_counts():
         "200",
         "0.5–90",
     )
-    assert (nums["v0_tag"], nums["v0_files"], nums["v0_size"]) == (
+    assert nums["check_bench_tasks"] == "seven" and "(0.273 against 0.325)" in nums["check_bench_gap"]
+    assert (nums["v0_tag"], nums["v0_files"], nums["v0_download"]) == (
         "v1.0",
         "44,801",
-        "3.60 TB",
+        "3.78 TB",
     )
 
 
@@ -242,7 +243,7 @@ def test_reason_on_exactly_the_sixteen_rows_out_of_the_corpus():
         "gated (competition): redistribution forbidden": 1,
         "held out for evaluation (an OpenEEGBench test task)": 1,
         "an fMRI accession with no EEG": 1,
-        "recorded at 100 Hz, below REVE's 200 Hz input": 1,
+        "the card's deposit is a 100 Hz copy of a 250 Hz original, below REVE's 200 Hz input": 1,
         "a release-card entry that names no dataset": 1,
     }
 
@@ -264,6 +265,26 @@ def test_three_pages_and_their_links():
         "pretraining_reve",
     ]
     assert ".. grid:: 1 1 3 3" in index
+    # the landing page: one link bar with four links, and no corpus-object code (the v0 page has it)
+    assert re.findall(r'<nav class="corpus-[\w-]+"', index) == [
+        '<nav class="corpus-pills"'
+    ]
+    assert re.findall(r'<a (?:class="[^"]+" )?href="([^"]+)">([^<]+)</a>', index.split("</nav>")[0]) == [
+        ("v0.html#corpus-download", "Download the corpus"), ("https://arxiv.org/abs/2611.06356", "Paper"),
+        ("https://github.com/eegdash/eegdash-corpus", "Code"), ("#cite", "Cite")]  # fmt: skip
+    assert "EEGDashCorpus" not in index
+    # the share links close the landing page, after Cite; the Introduction has none
+    assert index.index("\nCite\n====") < index.index('class="corpus-share"')
+    assert "corpus-share" not in (RST / "introduction.rst").read_text()
+    # its quick start is copied from the v0 page's Download section: every code line is there as written
+    v0 = (RST / "v0.rst").read_text()
+    blocks = re.findall(
+        r"^( *)\.\. code-block:: (?:bash|python)\n\n((?:(?:\1 +.*)?\n)+)", index, re.M
+    )
+    lines = [ln.strip() for _, b in blocks for ln in b.splitlines() if ln.strip()]
+    assert len(blocks) == 2 and all(ln in v0 for ln in lines), [
+        ln for ln in lines if ln not in v0
+    ]
     sources = list((DOCS / "source").rglob("*.rst")) + [DOCS / "source" / "conf.py"]
     stale = [str(p) for p in sources if re.search(r"corpus/(v1|progress|coverage)\b|<(progress|coverage)>|"
                                                      r"corpus-(progress|coverage)|corpus-v1",
@@ -433,8 +454,10 @@ def test_download_section():
         and "LICENSES.csv" in section
     )
     for line in (
-        "hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --local-dir eegdash-corpus-v0          # everything, 3.6 TB",
-        '--include "eegdash-corpus-v0.zarr/zarr.json" "eegdash-corpus-v0.zarr/0/**"',
+        "hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --local-dir eegdash-corpus-v0          # everything, 3.78 TB",
+        '--include "eegdash-corpus-v0.zarr/zarr.json"   ',
+        '--include "eegdash-corpus-v0.zarr/0/**"   ',
+        "pip install git+https://github.com/eegdash/EEGDash.git",
         'root = zarr.open_group("eegdash-corpus-v0/eegdash-corpus-v0.zarr", mode="r")',
         "z = np.clip((x - mean) / sd, -15, 15)",
         'without_nc_gpl = {"CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0"}',
@@ -461,6 +484,7 @@ def test_download_section():
         "hf download EEGDash/eegdash-corpus-v0 --repo-type dataset --local-dir eegdash-corpus-v0",
         'root = zarr.open_group("eegdash-corpus-v0/eegdash-corpus-v0.zarr", mode="r")',
         "from eegdash import EEGDashCorpus",
+        "pip install git+https://github.com/eegdash/EEGDash.git",
         'corpus = EEGDashCorpus("eegdash-corpus-v0", cache_dir="eegdash-cache")',
         'EEGDashDataset(dataset="nm000138", cache_dir="eegdash-cache")',
         ":ref:`corpus-download`",
@@ -542,6 +566,10 @@ def test_public_atlas_derives_reason_and_drops_note(rows):
         (
             "excluded from the corpus: names no dataset",
             "a release-card entry that names no dataset",
+        ),
+        (
+            "excluded from the corpus: the card's deposit nm000226 is a 100 Hz copy, below REVE's 200 Hz input",
+            "the card's deposit is a 100 Hz copy of a 250 Hz original, below REVE's 200 Hz input",
         ),
     ):
         assert sync_data.derive_reason(dict(out[5], note=note)) == words  # fmt: skip

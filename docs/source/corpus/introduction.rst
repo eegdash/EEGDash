@@ -51,13 +51,10 @@ Every dataset keeps its own licence, and the release is gated: access needs a Hu
 Face account that accepted its terms. Later versions will add public datasets beyond
 REVE's, chosen by licence and usability.
 
-4. In numbers
-=============
+4. At a glance
+==============
 
-What the release holds, against the datasets tracked; the v0 page measures the store
-itself.
-
-.. corpus-figure:: intro-kpis
+.. corpus-figure:: kpis
 
 5. How to get it
 ================
@@ -67,7 +64,7 @@ the v0 page gives the details.
 
 **The converted store.** The Zarr store of v0 is a gated dataset repository on Hugging
 Face: accept its terms with a Hugging Face account, log in with ``hf auth login``, then
-download it whole (|v0_size|) or in parts with ``--include``, and open it with ``zarr``:
+download it whole (|v0_download|) or in parts with ``--include``, and open it with ``zarr``:
 
 .. code-block:: bash
 
@@ -80,7 +77,12 @@ download it whole (|v0_size|) or in parts with ``--include``, and open it with `
 
 **Every raw dataset of the corpus.** Fetch the archives' own files through
 :class:`~eegdash.corpus.EEGDashCorpus`, not the converted Zarr store. The list of
-datasets ships with EEGDash, so no extra CSV download is needed:
+datasets ships with EEGDash's development version, so no extra CSV download is needed;
+until the next EEGDash release, install that version:
+
+.. code-block:: bash
+
+   pip install git+https://github.com/eegdash/EEGDash.git
 
 .. code-block:: python
 
@@ -92,9 +94,9 @@ datasets ships with EEGDash, so no extra CSV download is needed:
 
 The object plans files from the catalogue, downloads a few datasets at a time,
 verifies the cache by size or checksum, and reports its status. A custom CSV with a
-``dataset_id`` column works too. The command-line interface currently takes a CSV
-path or comma-separated ids rather than a corpus name; :ref:`corpus-download` gives
-those commands and the optional CSV download.
+``dataset_id`` column works too. The command-line interface takes the same name, a CSV
+path or comma-separated ids; :ref:`corpus-download` gives its commands and the optional
+CSV download.
 
 **One raw dataset.** Any dataset of the tables, by its EEGDash id, as an
 :class:`~eegdash.api.EEGDashDataset` whose recordings download when first read (here
@@ -120,7 +122,7 @@ training code is published in `eegdash/eegdash-corpus
 
 **Verify.** |check_loader_datasets| datasets compared against the authors' own loader
 sample by sample; REVE-Base, retrained from scratch on data converted by this pipeline,
-scores within |check_bench_gap| of the released weights on |check_bench_tasks| public
+trails the released weights by |check_bench_gap| on |check_bench_tasks| public
 OpenEEGBench tasks.
 
 7. Where the numbers come from

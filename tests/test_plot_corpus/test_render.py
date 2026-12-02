@@ -311,6 +311,8 @@ def test_takeaways_and_pipeline_come_from_rows(rows, buckets, electrodes):
         and 'id="corpus-win"' in arch
     )
     assert flow.count("corpus-sf-band") >= 3 and "One Zarr store" in flow
+    assert "<li><b>Fetched + verified</b><span>2</span></li>" in flow  # only the converted ones were fetched
+    assert "3.78 TB to download" in tk
     assert arch.count("corpus-arch-block") == 8 and "2,000 points" in arch
     concept = frags["concept"][0]
     assert (
@@ -323,7 +325,7 @@ def test_takeaways_and_pipeline_come_from_rows(rows, buckets, electrodes):
     assert (
         'id="corpus-reve-grid"' in reve and "Transformer x22" in reve and "55%" in reve
     )
-    assert "corpus-reve-dot" in reve and "23.5 h on 16 A40" in reve
+    assert "corpus-reve-dot" in reve and "23.5 h on 16 A40" in reve and "29.7 h on 16 V100" in reve
     wave = build_fragments(
         rows,
         buckets,

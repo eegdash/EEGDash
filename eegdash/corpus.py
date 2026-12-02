@@ -348,6 +348,7 @@ class DatasetReport:
 
     @property
     def ok(self) -> bool:
+        """Whether every tracked file is present or cleanly absent with no problems."""
         states = [e.get("state") for e in self.entries.values()]
         return not self.problems and bool(states) and all(s in _OK for s in states)
 
@@ -365,6 +366,7 @@ class DatasetReport:
         return sorted(sorted(paths) for paths in by_key.values() if len(paths) > 1)
 
     def row(self) -> dict[str, Any]:
+        """Return a flat summary dictionary for tabular or JSON reporting."""
         c = Counter(e.get("state") for e in self.entries.values())
         c["files"] = len(self.entries)
         present = sum(
@@ -395,6 +397,7 @@ class CorpusReport:
 
     @property
     def problems(self) -> list[str]:
+        """Flattened list of dataset-scoped problem descriptions."""
         return [f"{d.dataset_id}: {p}" for d in self.datasets for p in d.problems]
 
     @property
@@ -405,6 +408,7 @@ class CorpusReport:
         return all(d.ok for d in self.datasets)
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize the corpus report into a JSON-compatible dictionary."""
         return {
             "action": self.action,
             "ok": self.ok,
@@ -444,14 +448,32 @@ class CorpusReport:
 
 
 class EEGDashCorpus:
-    """Manage datasets in a shared EEGDash cache.
+    """Manage a corpus of EEGDash datasets and pre-converted Zarr stores.
 
-    *source* is a shipped corpus name, one or more dataset ids, or a CSV with a
-    ``dataset_id`` column. Multiple ids can be a sequence or a comma-separated
-    string. An optional ``n_subjects`` column sets the expected
-    minimum subject count. *cache_dir* defaults to
-    :func:`eegdash.paths.get_default_cache_dir`. The optional catalogue client
-    (*eeg_dash_instance*) is created on demand for online operations.
+    *source* is a shipped corpus name, one or more dataset ids, a DataFrame,
+    or a CSV with a ``dataset_id`` column. Multiple ids can be a sequence or a
+    comma-separated string. An optional ``n_subjects`` column sets the expected
+    minimum subject count.
+
+    Parameters
+    ----------
+    source : str, Path, DataFrame, or sequence of str
+        Corpus name (e.g. ``"eegdash-corpus-v0"``), path to a corpus CSV,
+        DataFrame with a ``dataset_id`` column, or sequence of dataset ids.
+    cache_dir : str or Path, optional
+        Local cache root. Defaults to :func:`eegdash.paths.get_default_cache_dir`.
+    eeg_dash_instance : EEGDash, optional
+        Catalogue client created on demand for online operations.
+    licence_tier : {"commercial", "permissive", "non-commercial", "all"}, optional
+        Filter corpus datasets to a named licence tier. Mutually exclusive with
+        *licences*.
+    licences : iterable of str, optional
+        Filter corpus datasets to an explicit set of SPDX licence identifiers.
+    name : str, optional
+        Explicit corpus identifier used by :meth:`bundle` and
+        :meth:`zarr_manifest`. Inferred automatically for shipped or server
+        corpora.
+
     """
 
     def __init__(
@@ -1062,7 +1084,30 @@ class EEGDashCorpus:
         buckets: Iterable[str | int] | None = None,
         manifest_url: str | Path | None = None,
     ) -> ZarrManifest:
-        """Fetch and filter the hosted Zarr store file list for this corpus."""
+        """Fetch and filter the hosted Zarr store file list for this corpus.
+
+        Parameters
+        ----------
+        licence_tier : {"commercial", "permissive", "non-commercial", "all"}, optional
+            Named licence tier override. Defaults to the corpus's own
+            ``licence_tier`` when set.
+        licences : iterable of str, optional
+            Explicit SPDX licence identifiers to keep.
+        datasets : iterable of str, optional
+            Restrict the file list to specific dataset identifiers.
+        buckets : iterable of str or int, optional
+            Restrict the file list to specific Zarr bucket identifiers.
+        manifest_url : str or Path, optional
+            Direct path or HTTPS URL to a Zarr file list (JSON, CSV, TSV, or
+            ``SHA256SUMS``). When omitted, resolves from
+            ``bundle()["external_artifacts"]`` on the EEGDash server.
+
+        Returns
+        -------
+        ZarrManifest
+            Filtered manifest ready for inspection or :meth:`download_zarr`.
+
+        """
         corpus_id = self.name or "corpus"
         eff_tier = licence_tier if licence_tier is not None else self.licence_tier
         eff_licences = (
@@ -1094,7 +1139,35 @@ class EEGDashCorpus:
         verify: str = "size",
         s3_client: Any = None,
     ) -> ZarrDownloadReport:
-        """Download the pre-converted Zarr v3 store (or a licence/bucket subset)."""
+        """Download the pre-converted Zarr v3 store (or a licence/bucket subset).
+
+        Parameters
+        ----------
+        dest : str or Path, optional
+            Destination directory. Defaults to ``<cache_dir>/<corpus_name>``.
+        licence_tier : {"commercial", "permissive", "non-commercial", "all"}, optional
+            Named licence tier override.
+        licences : iterable of str, optional
+            Explicit SPDX licence identifiers to keep.
+        datasets : iterable of str, optional
+            Restrict downloads to specific dataset identifiers.
+        buckets : iterable of str or int, optional
+            Restrict downloads to specific Zarr bucket identifiers.
+        manifest_url : str or Path, optional
+            Override URL or local path to the Zarr file-list manifest.
+        n_jobs : int, default 8
+            Number of parallel download worker threads.
+        verify : {"size", "hash", "none"}, default "size"
+            Integrity verification level applied during and before download.
+        s3_client : boto3 client, optional
+            Custom S3 client (mainly for testing or custom endpoints).
+
+        Returns
+        -------
+        ZarrDownloadReport
+            Download summary with counts of downloaded, skipped, and failed files.
+
+        """
         manifest = self.zarr_manifest(
             licence_tier=licence_tier,
             licences=licences,
@@ -1115,7 +1188,22 @@ class EEGDashCorpus:
         *,
         root: Any = None,
     ) -> ZarrCorpusStore:
-        """Open a local pre-converted Zarr v3 store with licence and normalization helpers."""
+        """Open a local pre-converted Zarr v3 store with licence and normalization helpers.
+
+        Parameters
+        ----------
+        store_path : str or Path, optional
+            Path to ``<corpus>.zarr``. Defaults to
+            ``<cache_dir>/<corpus_name>/<corpus_name>.zarr``.
+        root : zarr.Group, optional
+            Pre-opened Zarr group (primarily for testing).
+
+        Returns
+        -------
+        ZarrCorpusStore
+            Read-only store wrapper preserving the released Zarr v3 layout.
+
+        """
         if store_path is None:
             corpus_name = self.name or "corpus"
             store_path = self.cache_dir / corpus_name / f"{corpus_name}.zarr"
@@ -1135,6 +1223,7 @@ class EEGDashCorpus:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run the ``python -m eegdash.corpus`` command-line interface."""
     parser = argparse.ArgumentParser(
         prog="python -m eegdash.corpus",
         description="Plan, download, verify and report a corpus of EEGDash datasets.",

@@ -168,19 +168,23 @@ class ZarrManifest:
 
     @property
     def total_bytes(self) -> int:
+        """Total declared byte size across all files in the manifest."""
         return sum(f.size or 0 for f in self.files)
 
     @property
     def buckets(self) -> list[str]:
+        """Sorted list of bucket identifiers present in the manifest."""
         seen = {f.bucket for f in self.files if f.bucket is not None}
         return sorted(seen, key=lambda b: (0, int(b)) if b.isdigit() else (1, b))
 
     @property
     def datasets(self) -> list[str]:
+        """Sorted list of unique dataset identifiers present in the manifest."""
         return sorted({f.dataset for f in self.files if f.dataset})
 
     @property
     def licence_counts(self) -> dict[str, int]:
+        """Number of unique datasets per SPDX licence in the manifest."""
         by_ds = {f.dataset: f.licence for f in self.files if f.dataset and f.licence}
         return dict(sorted(Counter(by_ds.values()).items()))
 
@@ -192,7 +196,27 @@ class ZarrManifest:
         datasets: Iterable[str] | None = None,
         buckets: Iterable[str | int] | None = None,
     ) -> ZarrManifest:
-        """Return a filtered manifest while keeping root store metadata files."""
+        """Return a filtered manifest while keeping root store metadata files.
+
+        Parameters
+        ----------
+        licence_tier : str, optional
+            Named licence tier (``"commercial"``, ``"permissive"``,
+            ``"non-commercial"``, or ``"all"``). Mutually exclusive with
+            *licences*.
+        licences : iterable of str, optional
+            Explicit set of allowed SPDX licence identifiers.
+        datasets : iterable of str, optional
+            Restrict bucket files to these dataset identifiers.
+        buckets : iterable of str or int, optional
+            Restrict bucket files to these bucket identifiers.
+
+        Returns
+        -------
+        ZarrManifest
+            Filtered manifest retaining store-level root metadata files.
+
+        """
         allowed_licences = resolve_licences(
             licence_tier=licence_tier, licences=licences
         )
@@ -244,6 +268,7 @@ class ZarrDownloadReport:
 
     @property
     def ok(self) -> bool:
+        """Whether all manifest files downloaded or verified without errors."""
         return not self.failed
 
 
@@ -679,14 +704,17 @@ class ZarrCorpusStore:
 
     @property
     def attrs(self) -> dict[str, Any]:
+        """Copy of the root Zarr group's attributes."""
         return dict(self._root.attrs)
 
     @property
     def licences(self) -> dict[str, str]:
+        """Mapping from dataset identifier to SPDX licence string."""
         return dict(self._root.attrs.get("licences") or {})
 
     @property
     def n_samples(self) -> int:
+        """Total number of windows recorded in the store's root metadata."""
         return int(self._root.attrs.get("n_samples") or 0)
 
     def buckets(
@@ -696,7 +724,24 @@ class ZarrCorpusStore:
         licences: Iterable[str] | None = None,
         datasets: Iterable[str] | None = None,
     ) -> list[dict[str, Any]]:
-        """Return bucket metadata rows filtered by licence tier, SPDX set, or datasets."""
+        """Return bucket metadata rows filtered by licence tier, SPDX set, or datasets.
+
+        Parameters
+        ----------
+        licence_tier : str, optional
+            Named licence tier (``"commercial"``, ``"permissive"``,
+            ``"non-commercial"``, or ``"all"``).
+        licences : iterable of str, optional
+            Explicit set of allowed SPDX licence identifiers.
+        datasets : iterable of str, optional
+            Restrict buckets to these dataset identifiers.
+
+        Returns
+        -------
+        list of dict
+            Matching bucket metadata dictionaries with resolved ``"licence"``.
+
+        """
         allowed_licences = resolve_licences(
             licence_tier=licence_tier, licences=licences
         )

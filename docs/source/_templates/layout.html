@@ -228,6 +228,17 @@
   <!-- End Google Analytics 4 -->
 {% endblock %}
 
+{% block docs_body %}
+  {%- if pagename.startswith('corpus/') %}
+  <nav class="corpus corpus-subnav d-print-none" aria-label="Corpus pages">
+    {%- for slug, label in [('index', 'Overview'), ('introduction', 'Introduction'), ('v0', 'Corpus v0'), ('pretraining_reve', 'Pretraining REVE')] %}
+    <a href="{{ pathto('corpus/' + slug) }}"{% if pagename == 'corpus/' + slug %} aria-current="page"{% endif %}>{{ label }}</a>
+    {%- endfor %}
+  </nav>
+  {%- endif %}
+  {{ super() }}
+{% endblock docs_body %}
+
 {% block body %}
   {{ super() }}
 

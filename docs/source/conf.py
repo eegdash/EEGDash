@@ -240,6 +240,7 @@ html_sidebars = {
     "dataset_summary": [],
     "api": [],
     "installation": [],
+    "corpus/*": [],  # Corpus pages use the horizontal corpus-subnav bar
     # sphinx-gallery pages render a large code preview; the sidebar adds
     # ~15 KB of chrome above the fold for no navigation gain (gallery
     # pages already have their own previous/next nav injected).

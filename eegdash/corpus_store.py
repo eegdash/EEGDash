@@ -13,18 +13,19 @@ keeping the released ``eegdash-corpus-v0.zarr`` on-disk schema unchanged.
 from __future__ import annotations
 
 import csv
-import hashlib
 import io
-import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Iterator
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 
 import numpy as np
 import requests
+
+from . import downloader
 
 
 def _validate_relpath(relpath: str) -> str:
@@ -37,23 +38,6 @@ def _validate_relpath(relpath: str) -> str:
     return pure.as_posix()
 
 
-def _join_remote_url(base_url: str | None, relpath: str) -> str | None:
-    if not base_url:
-        return None
-    if base_url.startswith("s3://"):
-        return f"{base_url.rstrip('/')}/{relpath.lstrip('/')}"
-    base = base_url if base_url.endswith("/") else f"{base_url}/"
-    return urljoin(base, relpath.lstrip("/"))
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 @dataclass(frozen=True)
 class ZarrFileEntry:
     """One file in a pre-converted Zarr v3 store file list."""
@@ -64,11 +48,6 @@ class ZarrFileEntry:
     bucket: str | None = None
     dataset: str | None = None
     licence: str | None = None
-    url: str | None = None
-
-    def resolved_url(self, base_url: str | None = None) -> str | None:
-        """Return explicit ``url`` or join ``path`` against *base_url*."""
-        return self.url or _join_remote_url(base_url, self.path)
 
 
 @dataclass(frozen=True)
@@ -156,12 +135,6 @@ class ZarrDownloadReport:
     downloaded: int = 0
     skipped: int = 0
     bytes_downloaded: int = 0
-    failed: dict[str, str] = field(default_factory=dict)
-
-    @property
-    def ok(self) -> bool:
-        """Whether all listed files downloaded or verified without errors."""
-        return not self.failed
 
 
 def fetch_zarr_file_list(
@@ -201,7 +174,6 @@ def fetch_zarr_file_list(
             bucket=row.get("bucket") or None,
             dataset=row.get("dataset") or None,
             licence=row.get("licence") or None,
-            url=row.get("url") or None,
         )
         for row in csv.DictReader(io.StringIO(resp.text))
     )
@@ -210,99 +182,30 @@ def fetch_zarr_file_list(
     )
 
 
-def _is_already_valid(path: Path, entry: ZarrFileEntry, verify: str) -> bool:
-    if not path.is_file():
-        return False
-    if entry.size is not None and path.stat().st_size != entry.size:
-        return False
-    if verify == "hash" and entry.sha256:
-        return _sha256_file(path).lower() == entry.sha256.lower()
-    return True
-
-
-def _download_one(
-    entry: ZarrFileEntry,
+def _fetch(
+    fs: downloader.S3Client,
+    base_url: str,
     dest: Path,
-    base_url: str | None,
-    *,
-    verify: str,
-    s3_client: Any,
-    session: requests.Session,
-) -> tuple[str, int, str | None]:
-    target = dest / entry.path
-    if _is_already_valid(target, entry, verify):
-        return "skipped", 0, None
-
-    url = entry.resolved_url(base_url)
-    if not url:
-        return "failed", 0, f"No download URL or file-list base_url for {entry.path}"
-
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f"{target.name}.{uuid.uuid4().hex}.tmp")
-    written = 0
-    try:
-        if url.startswith("s3://"):
-            parsed = urlparse(url)
-            bucket = parsed.netloc
-            key = parsed.path.lstrip("/")
-            body = s3_client.get_object(Bucket=bucket, Key=key)["Body"]
-            with tmp.open("wb") as fh:
-                for chunk in body.iter_chunks(chunk_size=1 << 20):
-                    fh.write(chunk)
-                    written += len(chunk)
-        else:
-            with session.get(url, stream=True, timeout=120) as resp:
-                resp.raise_for_status()
-                with tmp.open("wb") as fh:
-                    for chunk in resp.iter_content(chunk_size=1 << 20):
-                        if chunk:
-                            fh.write(chunk)
-                            written += len(chunk)
-
-        if entry.size is not None and written != entry.size:
-            raise OSError(
-                f"Size mismatch for {entry.path}: got {written}, expected {entry.size}"
-            )
-        if verify == "hash" and entry.sha256:
-            got = _sha256_file(tmp)
-            if got.lower() != entry.sha256.lower():
-                raise OSError(
-                    f"SHA-256 mismatch for {entry.path}: got {got}, expected {entry.sha256}"
-                )
-        tmp.replace(target)
-        return "downloaded", written, None
-    except Exception as exc:  # noqa: BLE001
-        return "failed", 0, str(exc)
-    finally:
-        tmp.unlink(missing_ok=True)
-
-
-def _make_unsigned_s3_client() -> Any:
-    import boto3  # noqa: PLC0415
-    from botocore import UNSIGNED  # noqa: PLC0415
-    from botocore.config import Config  # noqa: PLC0415
-
-    return boto3.client("s3", config=Config(signature_version=UNSIGNED))
-
-
-def _download_entry_task(
+    verify_hash: bool,
     entry: ZarrFileEntry,
-    *,
-    dest_path: Path,
-    base_url: str | None,
-    verify: str,
-    s3_client: Any,
-    session: requests.Session,
-) -> tuple[ZarrFileEntry, str, int, str | None]:
-    status, nbytes, err = _download_one(
-        entry,
-        dest_path,
-        base_url,
-        verify=verify,
-        s3_client=s3_client,
-        session=session,
-    )
-    return entry, status, nbytes, err
+) -> str | Exception:
+    """Fetch *entry* unless its file is already there: "skipped", "downloaded" or the error."""
+    target = dest / entry.path
+    key = f"SHA256-s{entry.size}--{entry.sha256}"
+    try:
+        downloader.verify_file(target, key, verify_hash=verify_hash)
+    except OSError:  # absent, or not the listed file
+        pass
+    else:
+        return "skipped"
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fs.get_file(
+            f"{base_url}/{entry.path}", target, annex_key=key, verify_hash=verify_hash
+        )
+    except Exception as exc:  # a missing object is a 403, botocore's are not OSError
+        return exc
+    return "downloaded"
 
 
 def download_zarr_files(
@@ -311,64 +214,49 @@ def download_zarr_files(
     *,
     n_jobs: int = 8,
     verify: str = "size",
-    s3_client: Any = None,
-    session: requests.Session | None = None,
 ) -> ZarrDownloadReport:
-    """Download all files in *file_list* into *dest* over AWS S3 or HTTPS."""
-    if verify not in ("size", "hash", "none"):
-        raise ValueError(f"verify must be 'size', 'hash', or 'none'; got {verify!r}")
+    """Download the files of *file_list* from its ``s3://`` base URL into *dest*.
 
-    dest_path = Path(dest)
-    dest_path.mkdir(parents=True, exist_ok=True)
-    http = session or requests.Session()
-
-    needs_s3 = any(
-        (e.resolved_url(file_list.base_url) or "").startswith("s3://")
-        for e in file_list.files
-    )
-    if needs_s3 and s3_client is None:
-        s3_client = _make_unsigned_s3_client()
-
-    report = ZarrDownloadReport(dest=dest_path, total_files=len(file_list.files))
-
+    A file already in *dest* with the listed size (and SHA-256, with
+    ``verify="hash"``) is skipped. Each download goes through
+    :meth:`eegdash.downloader.S3Client.get_file`, which retries and publishes a
+    file only once it matches the list. Every file is tried; then one
+    ``OSError`` names the files that failed, and a rerun fetches only those.
+    """
+    if verify not in ("size", "hash"):
+        raise ValueError(f"verify must be 'size' or 'hash'; got {verify!r}")
+    base_url = file_list.base_url or ""
+    if not base_url.startswith("s3://"):
+        raise ValueError(f"the file list's base_url must be s3://...; got {base_url!r}")
+    dest = Path(dest)
     workers = max(1, int(n_jobs))
-    if workers == 1 or len(file_list.files) <= 1:
-        results = [
-            _download_entry_task(
-                e,
-                dest_path=dest_path,
-                base_url=file_list.base_url,
-                verify=verify,
-                s3_client=s3_client,
-                session=http,
-            )
-            for e in file_list.files
-        ]
-    else:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [
-                pool.submit(
-                    _download_entry_task,
-                    e,
-                    dest_path=dest_path,
-                    base_url=file_list.base_url,
-                    verify=verify,
-                    s3_client=s3_client,
-                    session=http,
-                )
-                for e in file_list.files
-            ]
-            results = [fut.result() for fut in futures]
-
-    for entry, status, nbytes, err in results:
-        if status == "downloaded":
-            report.downloaded += 1
-            report.bytes_downloaded += nbytes
-        elif status == "skipped":
-            report.skipped += 1
-        else:
-            report.failed[entry.path] = err or "download failed"
-    return report
+    fetch = partial(
+        _fetch,
+        downloader.get_s3_filesystem(max_concurrency=workers),
+        base_url.rstrip("/"),
+        dest,
+        verify == "hash",
+    )
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(fetch, file_list.files))
+    failed = [
+        f"{e.path} ({type(r).__name__}: {r})"
+        for e, r in zip(file_list.files, results)
+        if isinstance(r, Exception)
+    ]
+    if failed:
+        raise OSError(
+            f"{len(failed)} of {len(results)} files failed to download into {dest} "
+            f"(rerun to resume): {'; '.join(failed[:5])}"
+        )
+    fetched = [e for e, r in zip(file_list.files, results) if r == "downloaded"]
+    return ZarrDownloadReport(
+        dest=dest,
+        total_files=len(results),
+        downloaded=len(fetched),
+        skipped=len(results) - len(fetched),
+        bytes_downloaded=sum(e.size for e in fetched),
+    )
 
 
 class ZarrCorpusStore:

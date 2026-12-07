@@ -1056,7 +1056,6 @@ class EEGDashCorpus:
         buckets: Iterable[str | int] | None = None,
         n_jobs: int = 8,
         verify: str = "size",
-        s3_client: Any = None,
     ) -> ZarrDownloadReport:
         """Download the pre-converted Zarr v3 store (or a licence/bucket subset).
 
@@ -1072,15 +1071,19 @@ class EEGDashCorpus:
             Restrict downloads to specific Zarr bucket identifiers.
         n_jobs : int, default 8
             Number of parallel download worker threads.
-        verify : {"size", "hash", "none"}, default "size"
-            Integrity verification level applied during and before download.
-        s3_client : boto3 client, optional
-            Custom S3 client (mainly for testing or custom endpoints).
+        verify : {"size", "hash"}, default "size"
+            Check of a file already on disk and of each download: its size, or
+            its size and SHA-256.
 
         Returns
         -------
         ZarrDownloadReport
-            Download summary with counts of downloaded, skipped, and failed files.
+            Counts of downloaded and skipped files.
+
+        Raises
+        ------
+        OSError
+            When a file fails, after every file was tried; a rerun resumes.
 
         """
         file_list = self.zarr_file_list(
@@ -1089,9 +1092,7 @@ class EEGDashCorpus:
             buckets=buckets,
         )
         target = Path(dest) if dest is not None else self.cache_dir / self.name
-        return download_zarr_files(
-            file_list, target, n_jobs=n_jobs, verify=verify, s3_client=s3_client
-        )
+        return download_zarr_files(file_list, target, n_jobs=n_jobs, verify=verify)
 
     def open_zarr(
         self,

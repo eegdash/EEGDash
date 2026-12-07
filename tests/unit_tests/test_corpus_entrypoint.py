@@ -10,9 +10,10 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 import requests
+from botocore.exceptions import ClientError
 
-from eegdash import EEGDash, EEGDashCorpus
-from eegdash.corpus_store import ZarrCorpusStore, download_zarr_files
+from eegdash import EEGDash, EEGDashCorpus, downloader
+from eegdash.corpus_store import ZarrCorpusStore
 from eegdash.http_api_client import EEGDashAPIClient
 
 
@@ -25,13 +26,19 @@ def _mock_response(payload, status_code: int = 200):
     return resp
 
 
-def _corpus(monkeypatch, csv_text: str, href: str = "https://host/files.csv", **kw):
+def _corpus(
+    monkeypatch,
+    csv_text: str,
+    href: str = "https://host/files.csv",
+    base_url: str = "s3://eegdash-corpus/v0",
+    **kw,
+):
     """The shipped v0 corpus whose server record points to *csv_text* at *href*."""
     client = EEGDashAPIClient(api_url="https://data.eegdash.org")
     client.get_corpus_bundle = MagicMock(
         return_value={
             "external_artifacts": {
-                "zarr_manifest": {"href": href, "base_url": "s3://eegdash-corpus/v0"}
+                "zarr_manifest": {"href": href, "base_url": base_url}
             }
         }
     )
@@ -43,7 +50,17 @@ def _corpus(monkeypatch, csv_text: str, href: str = "https://host/files.csv", **
     return EEGDashCorpus("eegdash-corpus-v0", eeg_dash_instance=api, **kw)
 
 
+class _Body:
+    def __init__(self, data: bytes):
+        self.data = data
+
+    def iter_chunks(self, chunk_size: int):
+        yield self.data
+
+
 class _FakeS3:
+    """boto3's get_object over a dict; a missing key is a 403, as on a public bucket."""
+
     def __init__(self, objects: dict[str, bytes]):
         self.objects = objects
         self.calls: list[str] = []
@@ -52,14 +69,11 @@ class _FakeS3:
         uri = f"{Bucket}/{Key}"
         self.calls.append(uri)
         if uri not in self.objects:
-            raise KeyError(uri)
+            error = {"Error": {"Code": "AccessDenied"}}
+            error["ResponseMetadata"] = {"HTTPStatusCode": 403}
+            raise ClientError(error, "GetObject")
         data = self.objects[uri]
-
-        class _Body:
-            def iter_chunks(self, chunk_size: int = 1 << 20):
-                yield data
-
-        return {"Body": _Body()}
+        return {"Body": _Body(data), "ContentLength": len(data)}
 
 
 class _FakeZarrGroup:
@@ -191,7 +205,7 @@ def test_zarr_file_list_resolves_the_href_against_the_api(monkeypatch, href, url
         corpus.zarr_file_list()
 
 
-def test_download_zarr_files_s3_resumable_and_hash_verified(
+def test_download_zarr_resumes_verifies_and_raises_naming_the_failed_file(
     monkeypatch, tmp_path: Path
 ):
     root_bytes = b'{"zarr_format": 3}'
@@ -203,40 +217,48 @@ def test_download_zarr_files_s3_resumable_and_hash_verified(
         f"eegdash-corpus-v0.zarr/0/data/c/0,{len(chunk_bytes)},"
         f"{hashlib.sha256(chunk_bytes).hexdigest()},0,ds001,CC0-1.0\n"
     )
-
+    key = "eegdash-corpus/v0/eegdash-corpus-v0.zarr/0/data/c/0"
     s3 = _FakeS3(
         {
             "eegdash-corpus/v0/eegdash-corpus-v0.zarr/zarr.json": root_bytes,
-            "eegdash-corpus/v0/eegdash-corpus-v0.zarr/0/data/c/0": chunk_bytes,
+            key: chunk_bytes,
         }
     )
-
+    fs = downloader.S3Client()
+    fs._client = s3
+    monkeypatch.setattr(downloader, "get_s3_filesystem", lambda **kw: fs)
     corpus = _corpus(monkeypatch, csv_text, cache_dir=tmp_path)
-    dest = tmp_path / "zarr-out"
-    rep1 = corpus.download_zarr(
-        dest,
-        n_jobs=2,
-        verify="hash",
-        s3_client=s3,
-    )
-    assert rep1.ok
-    assert rep1.downloaded == 2
-    assert rep1.skipped == 0
-    assert (dest / "eegdash-corpus-v0.zarr/zarr.json").read_bytes() == root_bytes
+    store = tmp_path / "eegdash-corpus-v0" / "eegdash-corpus-v0.zarr"
+    chunk = store / "0/data/c/0"
 
-    # Second run skips already-valid files with zero S3 calls
+    rep = corpus.download_zarr(n_jobs=2, verify="hash")
+    assert (rep.downloaded, rep.skipped, rep.bytes_downloaded) == (2, 0, 34)
+    assert (store / "zarr.json").read_bytes() == root_bytes
+
+    # a rerun reads nothing; a file of the right size but wrong bytes is
+    # skipped by the size check and fetched again by the hash check
     s3.calls.clear()
-    rep2 = download_zarr_files(
-        corpus.zarr_file_list(),
-        dest,
-        n_jobs=2,
-        verify="hash",
-        s3_client=s3,
-    )
-    assert rep2.ok
-    assert rep2.downloaded == 0
-    assert rep2.skipped == 2
-    assert s3.calls == []
+    chunk.write_bytes(b"x" * len(chunk_bytes))
+    assert corpus.download_zarr().skipped == 2 and s3.calls == []
+    assert corpus.download_zarr(verify="hash").downloaded == 1
+    assert chunk.read_bytes() == chunk_bytes
+
+    # a missing object, then a short one: every file tried, one error naming
+    # the file, nothing left in its folder; a rerun fetches only that file
+    chunk.unlink()
+    for stored in (None, chunk_bytes[:-1]):
+        s3.objects.pop(key, None)
+        if stored is not None:
+            s3.objects[key] = stored
+        with pytest.raises(OSError, match="1 of 2 files .*0/data/c/0"):
+            corpus.download_zarr()
+        assert list(chunk.parent.iterdir()) == []
+    s3.objects[key] = chunk_bytes
+    s3.calls.clear()
+    assert corpus.download_zarr().downloaded == 1 and s3.calls == [key]
+
+    with pytest.raises(ValueError, match="s3://"):
+        _corpus(monkeypatch, csv_text, base_url="https://host/").download_zarr(tmp_path)
 
 
 def test_zarr_corpus_store_filtering_and_reve_normalization(tmp_path: Path):

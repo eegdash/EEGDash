@@ -563,5 +563,8 @@ def test_named_corpus(tmp_path):
     corpus = EEGDashCorpus("eegdash-corpus-v0", cache_dir=tmp_path)
     assert len(corpus.ids) == 77 and "ds004395" in corpus.ids
     assert corpus.table.loc["ds004395", "n_subjects"] == "364"
+    reve = EEGDashCorpus("eegdash-corpus-reve-v0", cache_dir=tmp_path)
+    assert reve.name == "eegdash-corpus-reve-v0"
+    assert set(reve.ids) - set(corpus.ids) == {"nm000115"} and len(reve.ids) == 78
     with pytest.raises(ValueError, match="neither a file nor a corpus"):
         EEGDashCorpus("eegdash-corpus-v9", cache_dir=tmp_path)

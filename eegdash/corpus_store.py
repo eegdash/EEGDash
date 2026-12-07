@@ -2,7 +2,7 @@
 # License: BSD-3-Clause
 # Copyright the EEGDash contributors.
 
-"""Server-hosted Zarr corpus file lists and Zarr v3 store loading.
+"""Server-hosted Zarr corpus file lists and Zarr v3 store metadata.
 
 Provides the client-side entry point for serving pre-converted Zarr v3 corpora
 (e.g. hosted on AWS S3 with file lists published via
@@ -19,10 +19,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterable, Iterator
+from typing import Any, Iterable
 from urllib.parse import urljoin
 
-import numpy as np
 import requests
 
 from . import downloader
@@ -259,43 +258,40 @@ def download_zarr_files(
     )
 
 
-class ZarrCorpusStore:
-    """Read-only wrapper over a released EEGDash Zarr v3 store.
+class ZarrCorpusMetadata:
+    """The root metadata of a released EEGDash Zarr v3 store.
 
-    Preserves the released ``eegdash-corpus-v0.zarr`` on-disk schema unchanged
-    (``root.attrs["buckets"]``, ``root.attrs["licences"]``, ``b["data"]``,
-    ``b["stats"]``, ``b["session"]``, ``b["positions"]``) and provides licence
-    filtering and recipe-defined per-session normalization.
+    Reads the root group's attributes as
+    :func:`eegdash.corpus_merge.merge_parts` writes them (``datasets``,
+    ``licences``, ``n_samples``, ``buckets``); no array is read. The metadata
+    describe the whole store, whatever part of it was downloaded.
     """
 
-    def __init__(self, store_path: str | Path, *, root: Any = None):
+    def __init__(self, store_path: str | Path):
+        try:
+            import zarr  # noqa: PLC0415
+        except ImportError as exc:
+            raise ImportError(
+                "Opening a Zarr corpus store requires zarr>=3 "
+                "(install with `pip install 'zarr>=3'`)."
+            ) from exc
         self.path = Path(store_path)
-        if root is not None:
-            self._root = root
-        else:
-            try:
-                import zarr  # noqa: PLC0415
-            except ImportError as exc:
-                raise ImportError(
-                    "Opening a Zarr corpus store requires zarr>=3 "
-                    "(install with `pip install 'zarr>=3'`)."
-                ) from exc
-            self._root = zarr.open_group(str(self.path), mode="r")
+        self._attrs = dict(zarr.open_group(str(self.path), mode="r").attrs)
 
     @property
-    def attrs(self) -> dict[str, Any]:
-        """Copy of the root Zarr group's attributes."""
-        return dict(self._root.attrs)
+    def datasets(self) -> list[str]:
+        """Dataset identifiers held by the store."""
+        return list(self._attrs.get("datasets") or [])
 
     @property
     def licences(self) -> dict[str, str]:
         """Mapping from dataset identifier to SPDX licence string."""
-        return dict(self._root.attrs.get("licences") or {})
+        return dict(self._attrs.get("licences") or {})
 
     @property
     def n_samples(self) -> int:
         """Total number of windows recorded in the store's root metadata."""
-        return int(self._root.attrs.get("n_samples") or 0)
+        return int(self._attrs.get("n_samples") or 0)
 
     def buckets(
         self,
@@ -330,7 +326,7 @@ class ZarrCorpusStore:
         )
         ds_licences = self.licences
         selected: list[dict[str, Any]] = []
-        for row in self._root.attrs.get("buckets") or ():
+        for row in self._attrs.get("buckets") or ():
             dsid = str(row.get("dataset", ""))
             lic = row.get("licence") or ds_licences.get(dsid)
             if allowed_licences is not None and lic not in allowed_licences:
@@ -340,62 +336,9 @@ class ZarrCorpusStore:
             selected.append(dict(row, licence=lic))
         return selected
 
-    def read_sample(
-        self,
-        bucket: str | int,
-        index: int,
-        *,
-        normalize: bool = True,
-        clip: float | None = 15.0,
-    ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
-        """Load one window ``(x, positions, metadata)`` from *bucket* at *index*.
-
-        When *normalize* is ``True``, applies REVE's per-session z-score
-        normalization using ``b["stats"][session_idx]`` and clips to
-        ``[-clip, clip]`` (matching the published ``eegdash-corpus-v0`` recipe).
-        """
-        grp = self._root[str(bucket)]
-        x = np.asarray(grp["data"][index], dtype=np.float32)
-        session_idx = int(grp["session"][index])
-        if normalize:
-            mean, sd = grp["stats"][session_idx]
-            mean = np.asarray(mean, dtype=np.float32)
-            sd = np.asarray(sd, dtype=np.float32)
-            safe_sd = np.where(sd == 0, 1.0, sd)
-            x = (x - mean) / safe_sd
-            if clip is not None:
-                x = np.clip(x, -clip, clip)
-        positions = np.asarray(grp["positions"][:], dtype=np.float32)
-        meta = {
-            "bucket": str(bucket),
-            "index": int(index),
-            "session": session_idx,
-            "dataset": grp.attrs.get("dataset"),
-            "licence": grp.attrs.get("licence"),
-            "source": grp.attrs.get("source"),
-            "channels": list(grp.attrs.get("channels") or ()),
-        }
-        return x, positions, meta
-
-    def iter_samples(
-        self,
-        *,
-        licences: Iterable[str] | None = None,
-        datasets: Iterable[str] | None = None,
-        normalize: bool = True,
-        clip: float | None = 15.0,
-    ) -> Iterator[tuple[np.ndarray, np.ndarray, dict[str, Any]]]:
-        """Iterate ``(x, positions, metadata)`` across all matching buckets."""
-        for row in self.buckets(licences=licences, datasets=datasets):
-            bucket_id = str(row["bucket"])
-            grp = self._root[bucket_id]
-            n = int(grp["data"].shape[0])
-            for idx in range(n):
-                yield self.read_sample(bucket_id, idx, normalize=normalize, clip=clip)
-
 
 __all__ = [
-    "ZarrCorpusStore",
+    "ZarrCorpusMetadata",
     "ZarrDownloadReport",
     "ZarrFileEntry",
     "ZarrFileList",

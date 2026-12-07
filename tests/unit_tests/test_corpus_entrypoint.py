@@ -13,7 +13,8 @@ import requests
 from botocore.exceptions import ClientError
 
 from eegdash import EEGDash, EEGDashCorpus, downloader
-from eegdash.corpus_store import ZarrCorpusStore
+from eegdash.corpus_convert import WINDOW, Bank, Prepared, ZarrGroupWriter
+from eegdash.corpus_merge import merge_parts
 from eegdash.http_api_client import EEGDashAPIClient
 
 
@@ -74,15 +75,6 @@ class _FakeS3:
             raise ClientError(error, "GetObject")
         data = self.objects[uri]
         return {"Body": _Body(data), "ContentLength": len(data)}
-
-
-class _FakeZarrGroup:
-    def __init__(self, attrs: dict, children: dict):
-        self.attrs = attrs
-        self._children = children
-
-    def __getitem__(self, key: str):
-        return self._children[key]
 
 
 def test_http_client_and_eegdash_corpus_api_methods():
@@ -261,69 +253,26 @@ def test_download_zarr_resumes_verifies_and_raises_naming_the_failed_file(
         _corpus(monkeypatch, csv_text, base_url="https://host/").download_zarr(tmp_path)
 
 
-def test_zarr_corpus_store_filtering_and_reve_normalization(tmp_path: Path):
-    data = np.array([[[10.0, 100.0], [20.0, -100.0]]], dtype=np.float32)  # (1, 2, 2)
-    stats = np.array(
-        [[[10.0, 0.0], [2.0, 2.0]]], dtype=np.float32
-    )  # (1, 2, C) -> mean, sd
-    session = np.array([0], dtype=np.int64)
-    positions = np.array([[0.0, 0.0, 0.08], [0.05, 0.0, 0.06]], dtype=np.float32)
+def test_open_zarr_reads_the_metadata_of_a_merged_store(tmp_path: Path):
+    pytest.importorskip("zarr")
+    bank = Bank(["Cz", "Pz"], np.array([[0, 0, 0.1], [0, -0.05, 0.09]], "float32"))
+    licences = {"ds999901": "CC0-1.0", "ds999902": "CC-BY-NC-4.0"}
+    for dsid in licences:
+        writer = ZarrGroupWriter(tmp_path / dsid, dsid, bank, compress=False)
+        signal = np.ones((2 * WINDOW + 1, 2), dtype="<f4")
+        positions = bank.positions(["Cz", "Pz"])
+        writer.append(
+            Prepared(signal, ["Cz", "Pz"], [], 200.0, positions=positions), "x", {}
+        )
+        writer.finalize({})
+    parts = [tmp_path / dsid for dsid in licences]
+    merge_parts(parts, tmp_path, "eegdash-corpus-v0", link="copy", licences=licences)
 
-    b0 = _FakeZarrGroup(
-        attrs={
-            "dataset": "ds001",
-            "licence": "CC0-1.0",
-            "source": "NEMAR",
-            "channels": ["Cz", "C4"],
-        },
-        children={
-            "data": data,
-            "stats": stats,
-            "session": session,
-            "positions": positions,
-        },
-    )
-    b1 = _FakeZarrGroup(
-        attrs={
-            "dataset": "ds002",
-            "licence": "CC-BY-NC-4.0",
-            "source": "OpenNeuro",
-            "channels": ["Cz", "C4"],
-        },
-        children={
-            "data": data,
-            "stats": stats,
-            "session": session,
-            "positions": positions,
-        },
-    )
-    root = _FakeZarrGroup(
-        attrs={
-            "n_samples": 2,
-            "licences": {"ds001": "CC0-1.0", "ds002": "CC-BY-NC-4.0"},
-            "buckets": [
-                {"bucket": 0, "dataset": "ds001", "n_samples": 1},
-                {"bucket": 1, "dataset": "ds002", "n_samples": 1},
-            ],
-        },
-        children={"0": b0, "1": b1},
-    )
-
-    store = ZarrCorpusStore(tmp_path / "eegdash-corpus-v0.zarr", root=root)
-    assert len(store.buckets()) == 2
-    assert [b["dataset"] for b in store.buckets(licences={"CC0-1.0"})] == ["ds001"]
-
-    x_norm, pos, meta = store.read_sample(0, 0, normalize=True, clip=15.0)
-    # Channel 0: (10-10)/2=0, (20-10)/2=5; Channel 1: (100-0)/2=50 -> clipped to 15, -50 -> -15
-    np.testing.assert_allclose(
-        x_norm, np.array([[0.0, 15.0], [5.0, -15.0]], dtype=np.float32)
-    )
-    assert pos.shape == (2, 3)
-    assert meta["dataset"] == "ds001"
-    assert meta["channels"] == ["Cz", "C4"]
-
-    x_raw, _, _ = store.read_sample(0, 0, normalize=False)
-    np.testing.assert_allclose(x_raw, data[0])
-
-    samples = list(store.iter_samples(licences={"CC0-1.0"}))
-    assert len(samples) == 1
+    meta = EEGDashCorpus("eegdash-corpus-v0", cache_dir=tmp_path).open_zarr()
+    assert meta.datasets == ["ds999901", "ds999902"]
+    assert meta.licences == licences
+    assert meta.n_samples == 4
+    assert [b["dataset"] for b in meta.buckets(licences={"CC0-1.0"})] == ["ds999901"]
+    assert [b["licence"] for b in meta.buckets(datasets=["ds999902"])] == [
+        "CC-BY-NC-4.0"
+    ]

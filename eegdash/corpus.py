@@ -50,7 +50,7 @@ from . import downloader
 from .const import CORPUS_EEG_EXTENSIONS, LOCAL_DATASET_ID
 from .corpus_merge import MergeReport, merge_parts
 from .corpus_store import (
-    ZarrCorpusStore,
+    ZarrCorpusMetadata,
     ZarrDownloadReport,
     ZarrFileList,
     download_zarr_files,
@@ -1094,26 +1094,20 @@ class EEGDashCorpus:
         target = Path(dest) if dest is not None else self.cache_dir / self.name
         return download_zarr_files(file_list, target, n_jobs=n_jobs, verify=verify)
 
-    def open_zarr(
-        self,
-        store_path: str | Path | None = None,
-        *,
-        root: Any = None,
-    ) -> ZarrCorpusStore:
-        """Open a local pre-converted Zarr v3 store with licence and normalization helpers.
+    def open_zarr(self, store_path: str | Path | None = None) -> ZarrCorpusMetadata:
+        """Read the root metadata of a local pre-converted Zarr v3 store.
 
         Parameters
         ----------
         store_path : str or Path, optional
             Path to ``<corpus>.zarr``. Defaults to
-            ``<cache_dir>/<corpus_name>/<corpus_name>.zarr``.
-        root : zarr.Group, optional
-            Pre-opened Zarr group (primarily for testing).
+            ``<cache_dir>/<corpus_name>/<corpus_name>.zarr``, where
+            :meth:`download_zarr` puts it.
 
         Returns
         -------
-        ZarrCorpusStore
-            Read-only store wrapper preserving the released Zarr v3 layout.
+        ZarrCorpusMetadata
+            The store's datasets, licences, buckets and sample count.
 
         """
         if store_path is None:
@@ -1123,7 +1117,7 @@ class EEGDashCorpus:
                     "(e.g. 'eegdash-corpus-v0')"
                 )
             store_path = self.cache_dir / self.name / f"{self.name}.zarr"
-        return ZarrCorpusStore(store_path, root=root)
+        return ZarrCorpusMetadata(store_path)
 
     def records(self) -> Iterator[Any]:
         """Every recording (:class:`EEGDashRaw`) of every dataset, offline."""

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -47,6 +48,24 @@ class ZarrFileEntry:
     bucket: str | None = None
     dataset: str | None = None
     licence: str | None = None
+
+
+def _entry(line: int, row: dict[str, str]) -> ZarrFileEntry:
+    """File-list row *line*; refused unless its size is a byte count and its SHA-256 64 hex digits."""
+    size, sha256 = row["size"] or "", row["sha256"] or ""
+    if not size.isdigit() or not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
+        raise ValueError(
+            f"file list row {line} ({row['path']!r}): size must be a byte count and "
+            f"sha256 64 hex digits; got size={size!r}, sha256={sha256!r}"
+        )
+    return ZarrFileEntry(
+        path=_validate_relpath(row["path"] or ""),
+        size=int(size),
+        sha256=sha256,
+        bucket=row.get("bucket") or None,
+        dataset=row.get("dataset") or None,
+        licence=row.get("licence") or None,
+    )
 
 
 @dataclass(frozen=True)
@@ -165,17 +184,10 @@ def fetch_zarr_file_list(
         )
     resp = requests.get(urljoin(f"{client._client.api_url}/", art["href"]), timeout=60)
     resp.raise_for_status()
-    files = tuple(
-        ZarrFileEntry(
-            path=_validate_relpath(row["path"]),
-            size=int(row["size"]),
-            sha256=row["sha256"],
-            bucket=row.get("bucket") or None,
-            dataset=row.get("dataset") or None,
-            licence=row.get("licence") or None,
-        )
-        for row in csv.DictReader(io.StringIO(resp.text))
-    )
+    reader = csv.DictReader(io.StringIO(resp.text))
+    if missing := {"path", "size", "sha256"} - set(reader.fieldnames or ()):
+        raise ValueError(f"{corpus_id}: the file list has no {sorted(missing)} column")
+    files = tuple(_entry(line, row) for line, row in enumerate(reader, start=2))
     return ZarrFileList(corpus_id, files, base_url=art.get("base_url")).filter(
         licences=licences, datasets=datasets, buckets=buckets
     )

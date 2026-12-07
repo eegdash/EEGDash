@@ -131,14 +131,15 @@ def test_corpus_from_server_resolves_and_filters_private():
     assert full.ids == ["ds001", "ds002"]
 
 
+H = "0" * 64  # a well-formed SHA-256
 _FILE_LIST = (
     "path,size,sha256,bucket,dataset,licence\n"
-    "eegdash-corpus-v0.zarr/zarr.json,12,abc,,,\n"
-    "eegdash-corpus-v0-buckets.csv,5,abc,,,\n"
-    "eegdash-corpus-v0-manifest.csv,5,abc,,,\n"
-    "eegdash-corpus-v0-licences.csv,5,abc,,,\n"
-    "eegdash-corpus-v0.zarr/0/zarr.json,20,def,0,ds001,CC0-1.0\n"
-    "eegdash-corpus-v0.zarr/1/zarr.json,30,ghi,1,ds002,CC-BY-NC-4.0\n"
+    f"eegdash-corpus-v0.zarr/zarr.json,12,{H},,,\n"
+    f"eegdash-corpus-v0-buckets.csv,5,{H},,,\n"
+    f"eegdash-corpus-v0-manifest.csv,5,{H},,,\n"
+    f"eegdash-corpus-v0-licences.csv,5,{H},,,\n"
+    f"eegdash-corpus-v0.zarr/0/zarr.json,20,{H},0,ds001,CC0-1.0\n"
+    f"eegdash-corpus-v0.zarr/1/zarr.json,30,{H},1,ds002,CC-BY-NC-4.0\n"
 )
 
 
@@ -167,12 +168,22 @@ def test_zarr_file_list_refuses_unsafe_paths_and_filters_without_buckets(
     assert file_list.buckets == ["0", "1"]
     assert file_list.licence_counts == {"CC-BY-NC-4.0": 1, "CC0-1.0": 1}
 
-    corpus = _corpus(monkeypatch, "path,size,sha256\n../escape.json,1,abc\n")
+    corpus = _corpus(monkeypatch, f"path,size,sha256\n../escape.json,1,{H}\n")
     with pytest.raises(ValueError, match="Unsafe relative path"):
         corpus.zarr_file_list()
 
+    # a size and a SHA-256 on every row: an empty one would skip the hash check
+    for text, error in [
+        ("path,size\nx.zarr/zarr.json,1\n", r"no \['sha256'\] column"),
+        ("path,size,sha256\nx.zarr/zarr.json,1,\n", "row 2 .*sha256=''"),
+        ("path,size,sha256\nx.zarr/zarr.json,1,abc\n", "row 2 .*sha256='abc'"),
+        (f"path,size,sha256\nx.zarr/zarr.json,,{H}\n", "row 2 .*size=''"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            _corpus(monkeypatch, text).zarr_file_list()
+
     # write_file_list's own columns: the whole list, but no subset
-    corpus = _corpus(monkeypatch, "path,size,sha256\nx.zarr/zarr.json,1,abc\n")
+    corpus = _corpus(monkeypatch, f"path,size,sha256\nx.zarr/zarr.json,1,{H}\n")
     assert len(corpus.zarr_file_list().files) == 1
     with pytest.raises(ValueError, match="no bucket column"):
         corpus.zarr_file_list(datasets=["ds001"])

@@ -21,6 +21,8 @@ EEGDash queries return a **PyTorch Dataset**. The format plugs directly into PyT
 ## Data preprocessing
 
 EEGDash datasets are [braindecode](https://braindecode.org/stable/index.html) datasets, which are themselves PyTorch datasets. Any preprocessing that works on a braindecode dataset works on an EEGDash dataset. See the braindecode tutorials for the available options.
+For Riemannian deep learning on EEG covariance (SPD) matrices, such as SPDNet,
+TSMNet or Tensor-CSPNet, see [SPD Learn](https://spdlearn.org/).
 
 ## EEG-Dash usage
 

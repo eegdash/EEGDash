@@ -60,7 +60,10 @@ class _Body:
 
 
 class _FakeS3:
-    """boto3's get_object over a dict; a missing key is a 403, as on a public bucket."""
+    """boto3's get_object over a dict; a missing key is a 403, as on a public bucket.
+
+    A stored exception is raised as it is.
+    """
 
     def __init__(self, objects: dict[str, bytes]):
         self.objects = objects
@@ -74,6 +77,8 @@ class _FakeS3:
             error["ResponseMetadata"] = {"HTTPStatusCode": 403}
             raise ClientError(error, "GetObject")
         data = self.objects[uri]
+        if isinstance(data, Exception):
+            raise data
         return {"Body": _Body(data), "ContentLength": len(data)}
 
 
@@ -172,8 +177,11 @@ def test_zarr_file_list_refuses_unsafe_paths_and_filters_without_buckets(
     with pytest.raises(ValueError, match="no bucket column"):
         corpus.zarr_file_list(datasets=["ds001"])
 
+    unnamed = EEGDashCorpus(["ds001"], eeg_dash_instance=corpus.client)
     with pytest.raises(ValueError, match="named corpus"):
-        EEGDashCorpus(["ds001"], eeg_dash_instance=corpus.client).zarr_file_list()
+        unnamed.zarr_file_list()
+    with pytest.raises(ValueError, match="named corpus"):
+        unnamed.open_zarr()
 
 
 @pytest.mark.parametrize(
@@ -202,14 +210,18 @@ def test_download_zarr_resumes_verifies_and_raises_naming_the_failed_file(
 ):
     root_bytes = b'{"zarr_format": 3}'
     chunk_bytes = b"0123456789abcdef"
-    csv_text = (
+    csv_text = (  # the chunk first: its failure must not stop the root's download
         "path,size,sha256,bucket,dataset,licence\n"
-        f"eegdash-corpus-v0.zarr/zarr.json,{len(root_bytes)},"
-        f"{hashlib.sha256(root_bytes).hexdigest()},,,\n"
         f"eegdash-corpus-v0.zarr/0/data/c/0,{len(chunk_bytes)},"
         f"{hashlib.sha256(chunk_bytes).hexdigest()},0,ds001,CC0-1.0\n"
+        f"eegdash-corpus-v0.zarr/zarr.json,{len(root_bytes)},"
+        f"{hashlib.sha256(root_bytes).hexdigest()},,,\n"
     )
     key = "eegdash-corpus/v0/eegdash-corpus-v0.zarr/0/data/c/0"
+    bad_request = ClientError(
+        {"Error": {"Code": "BadRequest"}, "ResponseMetadata": {"HTTPStatusCode": 400}},
+        "GetObject",
+    )
     s3 = _FakeS3(
         {
             "eegdash-corpus/v0/eegdash-corpus-v0.zarr/zarr.json": root_bytes,
@@ -235,16 +247,19 @@ def test_download_zarr_resumes_verifies_and_raises_naming_the_failed_file(
     assert corpus.download_zarr(verify="hash").downloaded == 1
     assert chunk.read_bytes() == chunk_bytes
 
-    # a missing object, then a short one: every file tried, one error naming
-    # the file, nothing left in its folder; a rerun fetches only that file
-    chunk.unlink()
-    for stored in (None, chunk_bytes[:-1]):
+    # a missing object, a short one, then a botocore error that is no OSError:
+    # every file tried (the root still lands), one error naming the file,
+    # nothing left in its folder; a rerun fetches only that file
+    for stored in (None, chunk_bytes[:-1], bad_request):
+        chunk.unlink(missing_ok=True)
+        (store / "zarr.json").unlink()
         s3.objects.pop(key, None)
         if stored is not None:
             s3.objects[key] = stored
         with pytest.raises(OSError, match="1 of 2 files .*0/data/c/0"):
             corpus.download_zarr()
         assert list(chunk.parent.iterdir()) == []
+        assert (store / "zarr.json").read_bytes() == root_bytes
     s3.objects[key] = chunk_bytes
     s3.calls.clear()
     assert corpus.download_zarr().downloaded == 1 and s3.calls == [key]

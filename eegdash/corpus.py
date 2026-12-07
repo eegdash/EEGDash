@@ -1017,7 +1017,6 @@ class EEGDashCorpus:
         licences: Iterable[str] | None = None,
         datasets: Iterable[str] | None = None,
         buckets: Iterable[str | int] | None = None,
-        manifest_url: str | Path | None = None,
     ) -> ZarrManifest:
         """Fetch and filter the hosted Zarr store file list for this corpus.
 
@@ -1029,10 +1028,6 @@ class EEGDashCorpus:
             Restrict the file list to specific dataset identifiers.
         buckets : iterable of str or int, optional
             Restrict the file list to specific Zarr bucket identifiers.
-        manifest_url : str or Path, optional
-            Direct path or HTTPS URL to a Zarr file list (JSON, CSV, TSV, or
-            ``SHA256SUMS``). When omitted, resolves from
-            ``bundle()["external_artifacts"]`` on the EEGDash server.
 
         Returns
         -------
@@ -1041,14 +1036,12 @@ class EEGDashCorpus:
 
         """
         corpus_id = self.name or "corpus"
-        client = None if manifest_url is not None else self._get_client()
         return fetch_zarr_manifest(
             corpus_id,
             licences=licences,
             datasets=datasets,
             buckets=buckets,
-            manifest_url=manifest_url,
-            client=client,
+            client=self._get_client(),
         )
 
     def download_zarr(
@@ -1058,7 +1051,6 @@ class EEGDashCorpus:
         licences: Iterable[str] | None = None,
         datasets: Iterable[str] | None = None,
         buckets: Iterable[str | int] | None = None,
-        manifest_url: str | Path | None = None,
         n_jobs: int = 8,
         verify: str = "size",
         s3_client: Any = None,
@@ -1075,8 +1067,6 @@ class EEGDashCorpus:
             Restrict downloads to specific dataset identifiers.
         buckets : iterable of str or int, optional
             Restrict downloads to specific Zarr bucket identifiers.
-        manifest_url : str or Path, optional
-            Override URL or local path to the Zarr file-list manifest.
         n_jobs : int, default 8
             Number of parallel download worker threads.
         verify : {"size", "hash", "none"}, default "size"
@@ -1094,7 +1084,6 @@ class EEGDashCorpus:
             licences=licences,
             datasets=datasets,
             buckets=buckets,
-            manifest_url=manifest_url,
         )
         target = (
             Path(dest) if dest is not None else self.cache_dir / (self.name or "corpus")

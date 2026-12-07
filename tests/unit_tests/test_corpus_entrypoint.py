@@ -15,7 +15,6 @@ from eegdash.corpus_store import (
     ZarrCorpusStore,
     download_zarr_manifest,
     fetch_zarr_manifest,
-    parse_zarr_manifest,
 )
 from eegdash.http_api_client import EEGDashAPIClient
 
@@ -27,6 +26,18 @@ def _mock_response(payload, status_code: int = 200):
     resp.text = payload if isinstance(payload, str) else json.dumps(payload)
     resp.raise_for_status = MagicMock()
     return resp
+
+
+def _client_with_file_list(csv_text: str, base_url: str = "s3://eegdash-corpus/v0"):
+    """A catalogue client whose corpus record points to *csv_text*."""
+    client = MagicMock()
+    client.get_corpus_bundle.return_value = {
+        "external_artifacts": {
+            "zarr_manifest": {"href": "https://host/files.csv", "base_url": base_url}
+        }
+    }
+    client._session.get.return_value = _mock_response(csv_text)
+    return client
 
 
 class _FakeS3:
@@ -106,34 +117,30 @@ def test_corpus_from_server_resolves_and_filters_private():
     assert full.ids == ["ds001", "ds002"]
 
 
-def test_parse_manifest_formats_and_path_traversal_guard():
+def test_zarr_manifest_reads_the_csv_and_refuses_unsafe_paths():
     csv_text = (
         "path,size,sha256,bucket,dataset,licence\n"
         "eegdash-corpus-v0.zarr/zarr.json,12,abc,,,\n"
         "eegdash-corpus-v0.zarr/0/zarr.json,20,def,0,ds001,CC0-1.0\n"
         "eegdash-corpus-v0.zarr/1/zarr.json,30,ghi,1,ds002,CC-BY-NC-4.0\n"
     )
-    manifest = parse_zarr_manifest(
-        csv_text, corpus_id="eegdash-corpus-v0", base_url="s3://eegdash-zarr/v0"
+    corpus = EEGDashCorpus(
+        "eegdash-corpus-v0", eeg_dash_instance=_client_with_file_list(csv_text)
     )
+    manifest = corpus.zarr_manifest()
     assert manifest.total_bytes == 62
     assert manifest.buckets == ["0", "1"]
     assert manifest.licence_counts == {"CC-BY-NC-4.0": 1, "CC0-1.0": 1}
 
-    comm = manifest.filter(licences={"CC0-1.0"})
+    comm = corpus.zarr_manifest(licences={"CC0-1.0"})
     assert [f.path for f in comm.files] == [
         "eegdash-corpus-v0.zarr/zarr.json",
         "eegdash-corpus-v0.zarr/0/zarr.json",
     ]
 
-    sums_text = "deadbeef  eegdash-corpus-v0.zarr/zarr.json\n"
-    sums_manifest = parse_zarr_manifest(sums_text, corpus_id="eegdash-corpus-v0")
-    assert sums_manifest.files[0].sha256 == "deadbeef"
-
+    corpus.client = _client_with_file_list("path,size,sha256\n../escape.json,1,abc\n")
     with pytest.raises(ValueError, match="Unsafe relative path"):
-        parse_zarr_manifest(
-            {"files": [{"path": "../escape.json"}]}, corpus_id="eegdash-corpus-v0"
-        )
+        corpus.zarr_manifest()
 
 
 def test_fetch_zarr_manifest_from_server_bundle_and_missing_error():
@@ -147,26 +154,17 @@ def test_fetch_zarr_manifest_from_server_bundle_and_missing_error():
             },
         },
     }
-    manifest_json = {
-        "corpus_id": "eegdash-corpus-v0",
-        "base_url": "s3://eegdash-corpus/v0",
-        "files": [
-            {"path": "eegdash-corpus-v0.zarr/zarr.json", "size": 10},
-            {
-                "path": "eegdash-corpus-v0.zarr/0/zarr.json",
-                "size": 20,
-                "bucket": "0",
-                "dataset": "ds001",
-                "licence": "CC0-1.0",
-            },
-        ],
-    }
+    csv_text = (
+        "path,size,sha256,bucket,dataset,licence\n"
+        "eegdash-corpus-v0.zarr/zarr.json,10,abc,,,\n"
+        "eegdash-corpus-v0.zarr/0/zarr.json,20,def,0,ds001,CC0-1.0\n"
+    )
 
     fake_client = MagicMock()
     fake_client.api_url = "https://data.eegdash.org"
     fake_client.get_corpus_bundle.return_value = bundle
     fake_session = MagicMock()
-    fake_session.get.return_value = _mock_response(manifest_json)
+    fake_session.get.return_value = _mock_response(csv_text)
 
     manifest = fetch_zarr_manifest(
         "eegdash-corpus-v0",
@@ -174,7 +172,7 @@ def test_fetch_zarr_manifest_from_server_bundle_and_missing_error():
         session=fake_session,
     )
     assert len(manifest.files) == 2
-    assert manifest.source_url == (
+    assert fake_session.get.call_args.args[0] == (
         "https://data.eegdash.org/static/catalog/eegdash/corpora/"
         "eegdash-corpus-v0/zarr-all.json"
     )
@@ -193,27 +191,13 @@ def test_fetch_zarr_manifest_from_server_bundle_and_missing_error():
 def test_download_zarr_manifest_s3_resumable_and_hash_verified(tmp_path: Path):
     root_bytes = b'{"zarr_format": 3}'
     chunk_bytes = b"0123456789abcdef"
-    manifest_payload = {
-        "corpus_id": "eegdash-corpus-v0",
-        "base_url": "s3://eegdash-corpus/v0",
-        "files": [
-            {
-                "path": "eegdash-corpus-v0.zarr/zarr.json",
-                "size": len(root_bytes),
-                "sha256": hashlib.sha256(root_bytes).hexdigest(),
-            },
-            {
-                "path": "eegdash-corpus-v0.zarr/0/data/c/0",
-                "size": len(chunk_bytes),
-                "sha256": hashlib.sha256(chunk_bytes).hexdigest(),
-                "bucket": "0",
-                "dataset": "ds001",
-                "licence": "CC0-1.0",
-            },
-        ],
-    }
-    manifest_file = tmp_path / "manifest.json"
-    manifest_file.write_text(json.dumps(manifest_payload), encoding="utf-8")
+    csv_text = (
+        "path,size,sha256,bucket,dataset,licence\n"
+        f"eegdash-corpus-v0.zarr/zarr.json,{len(root_bytes)},"
+        f"{hashlib.sha256(root_bytes).hexdigest()},,,\n"
+        f"eegdash-corpus-v0.zarr/0/data/c/0,{len(chunk_bytes)},"
+        f"{hashlib.sha256(chunk_bytes).hexdigest()},0,ds001,CC0-1.0\n"
+    )
 
     s3 = _FakeS3(
         {
@@ -222,11 +206,14 @@ def test_download_zarr_manifest_s3_resumable_and_hash_verified(tmp_path: Path):
         }
     )
 
-    corpus = EEGDashCorpus("eegdash-corpus-v0", cache_dir=tmp_path)
+    corpus = EEGDashCorpus(
+        "eegdash-corpus-v0",
+        cache_dir=tmp_path,
+        eeg_dash_instance=_client_with_file_list(csv_text),
+    )
     dest = tmp_path / "zarr-out"
     rep1 = corpus.download_zarr(
         dest,
-        manifest_url=manifest_file,
         n_jobs=2,
         verify="hash",
         s3_client=s3,
@@ -239,7 +226,7 @@ def test_download_zarr_manifest_s3_resumable_and_hash_verified(tmp_path: Path):
     # Second run skips already-valid files with zero S3 calls
     s3.calls.clear()
     rep2 = download_zarr_manifest(
-        parse_zarr_manifest(manifest_payload, corpus_id="eegdash-corpus-v0"),
+        corpus.zarr_manifest(),
         dest,
         n_jobs=2,
         verify="hash",

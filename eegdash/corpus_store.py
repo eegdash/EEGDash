@@ -15,7 +15,6 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
-import json
 import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -78,8 +77,8 @@ class ZarrFileEntry:
     """One file in a pre-converted Zarr v3 store manifest."""
 
     path: str
-    size: int | None = None
-    sha256: str | None = None
+    size: int
+    sha256: str
     bucket: str | None = None
     dataset: str | None = None
     licence: str | None = None
@@ -97,18 +96,16 @@ class ZarrFileEntry:
 
 @dataclass(frozen=True)
 class ZarrManifest:
-    """Server-hosted or local file list describing a pre-converted Zarr v3 store."""
+    """The hosted file list of a pre-converted Zarr v3 store."""
 
     corpus_id: str
     files: tuple[ZarrFileEntry, ...]
-    store_name: str = ""
     base_url: str | None = None
-    source_url: str | None = None
 
     @property
     def total_bytes(self) -> int:
         """Total declared byte size across all files in the manifest."""
-        return sum(f.size or 0 for f in self.files)
+        return sum(f.size for f in self.files)
 
     @property
     def buckets(self) -> list[str]:
@@ -184,9 +181,7 @@ class ZarrManifest:
         return ZarrManifest(
             corpus_id=self.corpus_id,
             files=tuple(kept),
-            store_name=self.store_name,
             base_url=self.base_url,
-            source_url=self.source_url,
         )
 
 
@@ -207,201 +202,61 @@ class ZarrDownloadReport:
         return not self.failed
 
 
-def parse_zarr_manifest(
-    payload: str | bytes | dict[str, Any],
-    *,
-    corpus_id: str,
-    source_url: str | None = None,
-    base_url: str | None = None,
-) -> ZarrManifest:
-    """Parse a JSON, CSV/TSV, or SHA256SUMS Zarr file list into :class:`ZarrManifest`."""
-    if isinstance(payload, bytes):
-        payload = payload.decode("utf-8")
-
-    if isinstance(payload, dict):
-        data = payload
-    else:
-        text = payload.strip()
-        if text.startswith("{"):
-            data = json.loads(text)
-        elif "," in text.splitlines()[0] and "path" in text.splitlines()[0].lower():
-            return _parse_delimited_manifest(
-                text,
-                delimiter=",",
-                corpus_id=corpus_id,
-                source_url=source_url,
-                base_url=base_url,
-            )
-        elif "\t" in text.splitlines()[0] and "path" in text.splitlines()[0].lower():
-            return _parse_delimited_manifest(
-                text,
-                delimiter="\t",
-                corpus_id=corpus_id,
-                source_url=source_url,
-                base_url=base_url,
-            )
-        else:
-            return _parse_sha256sums_manifest(
-                text,
-                corpus_id=corpus_id,
-                source_url=source_url,
-                base_url=base_url,
-            )
-
-    raw_files = data.get("files") or []
-    entries = tuple(
-        ZarrFileEntry(
-            path=_validate_relpath(str(row["path"])),
-            size=int(row["size"]) if row.get("size") not in (None, "") else None,
-            sha256=str(row["sha256"]).strip() if row.get("sha256") else None,
-            bucket=str(row["bucket"]).strip()
-            if row.get("bucket") not in (None, "")
-            else None,
-            dataset=str(row["dataset"]).strip() if row.get("dataset") else None,
-            licence=str(row.get("licence") or row.get("license") or "").strip() or None,
-            url=str(row["url"]).strip() if row.get("url") else None,
-        )
-        for row in raw_files
-    )
-    return ZarrManifest(
-        corpus_id=str(data.get("corpus_id") or corpus_id),
-        files=entries,
-        store_name=str(data.get("store_name") or f"{corpus_id}.zarr"),
-        base_url=data.get("base_url") or base_url,
-        source_url=source_url,
-    )
-
-
-def _parse_delimited_manifest(
-    text: str,
-    *,
-    delimiter: str,
-    corpus_id: str,
-    source_url: str | None,
-    base_url: str | None,
-) -> ZarrManifest:
-    reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
-    entries: list[ZarrFileEntry] = []
-    for row in reader:
-        path = row.get("path") or ""
-        if not path.strip():
-            continue
-        entries.append(
-            ZarrFileEntry(
-                path=_validate_relpath(path),
-                size=int(row["size"]) if row.get("size") not in (None, "") else None,
-                sha256=(row.get("sha256") or "").strip() or None,
-                bucket=(row.get("bucket") or "").strip() or None,
-                dataset=(row.get("dataset") or "").strip() or None,
-                licence=(row.get("licence") or row.get("license") or "").strip()
-                or None,
-                url=(row.get("url") or "").strip() or None,
-            )
-        )
-    return ZarrManifest(
-        corpus_id=corpus_id,
-        files=tuple(entries),
-        store_name=f"{corpus_id}.zarr",
-        base_url=base_url,
-        source_url=source_url,
-    )
-
-
-def _parse_sha256sums_manifest(
-    text: str,
-    *,
-    corpus_id: str,
-    source_url: str | None,
-    base_url: str | None,
-) -> ZarrManifest:
-    entries: list[ZarrFileEntry] = []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        parts = line.split(None, 1)
-        if len(parts) != 2:
-            continue
-        digest, rel = parts[0].strip(), parts[1].strip().lstrip("*")
-        entries.append(ZarrFileEntry(path=_validate_relpath(rel), sha256=digest))
-    return ZarrManifest(
-        corpus_id=corpus_id,
-        files=tuple(entries),
-        store_name=f"{corpus_id}.zarr",
-        base_url=base_url,
-        source_url=source_url,
-    )
-
-
 def fetch_zarr_manifest(
     corpus_id: str,
     *,
     licences: Iterable[str] | None = None,
     datasets: Iterable[str] | None = None,
     buckets: Iterable[str | int] | None = None,
-    manifest_url: str | Path | None = None,
     client: Any = None,
     session: requests.Session | None = None,
 ) -> ZarrManifest:
-    """Load and optionally filter a Zarr store file-list manifest.
+    """Load and optionally filter the corpus's hosted Zarr file list.
 
-    When *manifest_url* is omitted, resolves the file list from
-    ``client.get_corpus_bundle(corpus_id)["external_artifacts"]``.
+    The list is the CSV ``client.get_corpus_bundle(corpus_id)["external_artifacts"]
+    ["zarr_manifest"]["href"]`` points to: the ``path,size,sha256`` columns
+    :func:`eegdash.corpus.write_file_list` writes, plus ``bucket,dataset,licence``.
     """
-    base_url: str | None = None
-    source_url: str | None = None
+    if client is None:
+        from .http_api_client import get_client  # noqa: PLC0415
 
-    if manifest_url is not None:
-        maybe_path = Path(manifest_url)
-        if isinstance(manifest_url, Path) or (
-            not str(manifest_url).startswith(("http://", "https://"))
-            and maybe_path.is_file()
-        ):
-            payload = maybe_path.read_text(encoding="utf-8")
-            source_url = str(maybe_path)
-        else:
-            source_url = str(manifest_url)
-            http = session or requests.Session()
-            resp = http.get(source_url, timeout=60)
-            resp.raise_for_status()
-            payload = resp.text
-    else:
-        if client is None:
-            from .http_api_client import get_client  # noqa: PLC0415
-
-            client = get_client()
-        bundle = client.get_corpus_bundle(corpus_id)
-        if not bundle:
-            raise LookupError(
-                f"Corpus bundle {corpus_id!r} was not found on the EEGDash server."
-            )
-        art = (bundle.get("external_artifacts") or {}).get("zarr_manifest")
-        if not isinstance(art, dict) or not art.get("href"):
-            raise LookupError(
-                f"Corpus {corpus_id!r} does not publish a hosted Zarr file list in "
-                "bundle['external_artifacts'] yet (expected key 'zarr_manifest')."
-            )
-        href = str(art["href"])
-        api_base = getattr(client, "api_url", "") or str(
-            bundle.get("public_base_url") or ""
+        client = get_client()
+    bundle = client.get_corpus_bundle(corpus_id)
+    if not bundle:
+        raise LookupError(
+            f"Corpus bundle {corpus_id!r} was not found on the EEGDash server."
         )
-        source_url = (
-            href
-            if href.startswith(("http://", "https://"))
-            else urljoin(api_base.rstrip("/") + "/", href.lstrip("/"))
+    art = (bundle.get("external_artifacts") or {}).get("zarr_manifest")
+    if not isinstance(art, dict) or not art.get("href"):
+        raise LookupError(
+            f"Corpus {corpus_id!r} does not publish a hosted Zarr file list in "
+            "bundle['external_artifacts'] yet (expected key 'zarr_manifest')."
         )
-        base_url = art.get("base_url")
-        http = session or getattr(client, "_session", None) or requests.Session()
-        resp = http.get(source_url, timeout=60)
-        resp.raise_for_status()
-        payload = resp.text
-
-    manifest = parse_zarr_manifest(
-        payload,
-        corpus_id=corpus_id,
-        source_url=source_url,
-        base_url=base_url,
+    href = str(art["href"])
+    api_base = getattr(client, "api_url", "") or str(
+        bundle.get("public_base_url") or ""
     )
+    source_url = (
+        href
+        if href.startswith(("http://", "https://"))
+        else urljoin(api_base.rstrip("/") + "/", href.lstrip("/"))
+    )
+    http = session or getattr(client, "_session", None) or requests.Session()
+    resp = http.get(source_url, timeout=60)
+    resp.raise_for_status()
+    files = tuple(
+        ZarrFileEntry(
+            path=_validate_relpath(row["path"]),
+            size=int(row["size"]),
+            sha256=row["sha256"],
+            bucket=row.get("bucket") or None,
+            dataset=row.get("dataset") or None,
+            licence=row.get("licence") or None,
+            url=row.get("url") or None,
+        )
+        for row in csv.DictReader(io.StringIO(resp.text))
+    )
+    manifest = ZarrManifest(corpus_id, files, base_url=art.get("base_url"))
     if licences is not None or datasets is not None or buckets is not None:
         manifest = manifest.filter(
             licences=licences,
@@ -714,5 +569,4 @@ __all__ = [
     "ZarrManifest",
     "download_zarr_manifest",
     "fetch_zarr_manifest",
-    "parse_zarr_manifest",
 ]

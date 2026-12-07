@@ -1035,9 +1035,12 @@ class EEGDashCorpus:
             Filtered file list ready for inspection or :meth:`download_zarr`.
 
         """
-        corpus_id = self.name or "corpus"
+        if not self.name:
+            raise ValueError(
+                "zarr_file_list() requires a named corpus (e.g. 'eegdash-corpus-v0')"
+            )
         return fetch_zarr_file_list(
-            corpus_id,
+            self.name,
             licences=licences,
             datasets=datasets,
             buckets=buckets,
@@ -1085,9 +1088,7 @@ class EEGDashCorpus:
             datasets=datasets,
             buckets=buckets,
         )
-        target = (
-            Path(dest) if dest is not None else self.cache_dir / (self.name or "corpus")
-        )
+        target = Path(dest) if dest is not None else self.cache_dir / self.name
         return download_zarr_files(
             file_list, target, n_jobs=n_jobs, verify=verify, s3_client=s3_client
         )
@@ -1115,8 +1116,12 @@ class EEGDashCorpus:
 
         """
         if store_path is None:
-            corpus_name = self.name or "corpus"
-            store_path = self.cache_dir / corpus_name / f"{corpus_name}.zarr"
+            if not self.name:
+                raise ValueError(
+                    "open_zarr() requires a store_path or a named corpus "
+                    "(e.g. 'eegdash-corpus-v0')"
+                )
+            store_path = self.cache_dir / self.name / f"{self.name}.zarr"
         return ZarrCorpusStore(store_path, root=root)
 
     def records(self) -> Iterator[Any]:

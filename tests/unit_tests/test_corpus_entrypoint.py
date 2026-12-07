@@ -117,30 +117,52 @@ def test_corpus_from_server_resolves_and_filters_private():
     assert full.ids == ["ds001", "ds002"]
 
 
-def test_zarr_file_list_reads_the_csv_and_refuses_unsafe_paths():
-    csv_text = (
-        "path,size,sha256,bucket,dataset,licence\n"
-        "eegdash-corpus-v0.zarr/zarr.json,12,abc,,,\n"
-        "eegdash-corpus-v0.zarr/0/zarr.json,20,def,0,ds001,CC0-1.0\n"
-        "eegdash-corpus-v0.zarr/1/zarr.json,30,ghi,1,ds002,CC-BY-NC-4.0\n"
-    )
-    corpus = EEGDashCorpus(
-        "eegdash-corpus-v0", eeg_dash_instance=_client_with_file_list(csv_text)
-    )
-    file_list = corpus.zarr_file_list()
-    assert file_list.total_bytes == 62
-    assert file_list.buckets == ["0", "1"]
-    assert file_list.licence_counts == {"CC-BY-NC-4.0": 1, "CC0-1.0": 1}
+_FILE_LIST = (
+    "path,size,sha256,bucket,dataset,licence\n"
+    "eegdash-corpus-v0.zarr/zarr.json,12,abc,,,\n"
+    "eegdash-corpus-v0-buckets.csv,5,abc,,,\n"
+    "eegdash-corpus-v0-manifest.csv,5,abc,,,\n"
+    "eegdash-corpus-v0-licences.csv,5,abc,,,\n"
+    "eegdash-corpus-v0.zarr/0/zarr.json,20,def,0,ds001,CC0-1.0\n"
+    "eegdash-corpus-v0.zarr/1/zarr.json,30,ghi,1,ds002,CC-BY-NC-4.0\n"
+)
 
-    comm = corpus.zarr_file_list(licences={"CC0-1.0"})
-    assert [f.path for f in comm.files] == [
+
+@pytest.mark.parametrize(
+    "subset", [{"datasets": ["ds001"]}, {"buckets": [0]}, {"licences": ["CC0-1.0"]}]
+)
+def test_zarr_file_list_keeps_the_files_without_a_bucket_under_every_filter(subset):
+    client = _client_with_file_list(_FILE_LIST)
+    corpus = EEGDashCorpus("eegdash-corpus-v0", eeg_dash_instance=client)
+    assert [f.path for f in corpus.zarr_file_list(**subset).files] == [
         "eegdash-corpus-v0.zarr/zarr.json",
+        "eegdash-corpus-v0-buckets.csv",
+        "eegdash-corpus-v0-manifest.csv",
+        "eegdash-corpus-v0-licences.csv",
         "eegdash-corpus-v0.zarr/0/zarr.json",
     ]
+
+
+def test_zarr_file_list_refuses_unsafe_paths_and_filters_without_buckets():
+    client = _client_with_file_list(_FILE_LIST)
+    corpus = EEGDashCorpus("eegdash-corpus-v0", eeg_dash_instance=client)
+    file_list = corpus.zarr_file_list()
+    assert file_list.total_bytes == 77
+    assert file_list.buckets == ["0", "1"]
+    assert file_list.licence_counts == {"CC-BY-NC-4.0": 1, "CC0-1.0": 1}
 
     corpus.client = _client_with_file_list("path,size,sha256\n../escape.json,1,abc\n")
     with pytest.raises(ValueError, match="Unsafe relative path"):
         corpus.zarr_file_list()
+
+    # write_file_list's own columns: the whole list, but no subset
+    corpus.client = _client_with_file_list("path,size,sha256\nx.zarr/zarr.json,1,abc\n")
+    assert len(corpus.zarr_file_list().files) == 1
+    with pytest.raises(ValueError, match="no bucket column"):
+        corpus.zarr_file_list(datasets=["ds001"])
+
+    with pytest.raises(ValueError, match="named corpus"):
+        EEGDashCorpus(["ds001"], eeg_dash_instance=client).zarr_file_list()
 
 
 def test_fetch_zarr_file_list_from_server_bundle_and_missing_error():

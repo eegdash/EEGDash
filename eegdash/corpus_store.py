@@ -26,17 +26,6 @@ from urllib.parse import urljoin, urlparse
 import numpy as np
 import requests
 
-_ROOT_FILENAMES = frozenset(
-    {
-        "zarr.json",
-        "LICENSES.csv",
-        "LICENCES.csv",
-        "README.md",
-        "recipe.json",
-        "SHA256SUMS",
-    }
-)
-
 
 def _validate_relpath(relpath: str) -> str:
     cleaned = relpath.strip().lstrip("/")
@@ -46,13 +35,6 @@ def _validate_relpath(relpath: str) -> str:
     if pure.is_absolute() or ".." in pure.parts:
         raise ValueError(f"Unsafe relative path in Zarr file list: {relpath!r}")
     return pure.as_posix()
-
-
-def _is_root_metadata(relpath: str, bucket: str | None) -> bool:
-    if bucket is not None and str(bucket).strip() != "":
-        return False
-    name = PurePosixPath(relpath).name
-    return name in _ROOT_FILENAMES or name.endswith("-SHA256SUMS")
 
 
 def _join_remote_url(base_url: str | None, relpath: str) -> str | None:
@@ -83,11 +65,6 @@ class ZarrFileEntry:
     dataset: str | None = None
     licence: str | None = None
     url: str | None = None
-
-    @property
-    def is_root(self) -> bool:
-        """Whether this file belongs to store-level metadata rather than a bucket."""
-        return _is_root_metadata(self.path, self.bucket)
 
     def resolved_url(self, base_url: str | None = None) -> str | None:
         """Return explicit ``url`` or join ``path`` against *base_url*."""
@@ -131,58 +108,43 @@ class ZarrFileList:
         datasets: Iterable[str] | None = None,
         buckets: Iterable[str | int] | None = None,
     ) -> ZarrFileList:
-        """Return a filtered file list while keeping root store metadata files.
+        """Keep the files of these licences, datasets and buckets, and every file without a bucket.
+
+        The files without a bucket (the store's root ``zarr.json`` and the tables
+        beside the store, which :func:`eegdash.corpus_merge.merge_parts` reads
+        with ``base=``) are kept whatever the filter. Raises ``ValueError`` when
+        a filter is given and no file has a bucket (a list without a ``bucket``
+        column).
 
         Parameters
         ----------
         licences : iterable of str, optional
-            Explicit set of allowed SPDX licence identifiers.
+            SPDX licence identifiers to keep.
         datasets : iterable of str, optional
-            Restrict bucket files to these dataset identifiers.
+            Dataset identifiers to keep.
         buckets : iterable of str or int, optional
-            Restrict bucket files to these bucket identifiers.
+            Bucket identifiers to keep.
 
         Returns
         -------
         ZarrFileList
-            Filtered file list retaining store-level root metadata files.
+            The kept files, with the same ``base_url``.
 
         """
-        allowed_licences = (
-            frozenset(str(x).strip() for x in licences)
-            if licences is not None
-            else None
+        keep = {"licence": licences, "dataset": datasets, "bucket": buckets}
+        keep = {
+            k: {str(x).strip() for x in v} for k, v in keep.items() if v is not None
+        }
+        if keep and not any(f.bucket for f in self.files):
+            raise ValueError(
+                f"{self.corpus_id}: the file list has no bucket column to filter on"
+            )
+        files = tuple(
+            f
+            for f in self.files
+            if f.bucket is None or all(getattr(f, k) in v for k, v in keep.items())
         )
-        allowed_datasets = (
-            frozenset(str(d).strip() for d in datasets)
-            if datasets is not None
-            else None
-        )
-        allowed_buckets = (
-            frozenset(str(b).strip() for b in buckets) if buckets is not None else None
-        )
-
-        kept: list[ZarrFileEntry] = []
-        for entry in self.files:
-            if entry.is_root:
-                kept.append(entry)
-                continue
-            if allowed_licences is not None:
-                if entry.licence is None or entry.licence not in allowed_licences:
-                    continue
-            if allowed_datasets is not None:
-                if entry.dataset is None or entry.dataset not in allowed_datasets:
-                    continue
-            if allowed_buckets is not None:
-                if entry.bucket is None or entry.bucket not in allowed_buckets:
-                    continue
-            kept.append(entry)
-
-        return ZarrFileList(
-            corpus_id=self.corpus_id,
-            files=tuple(kept),
-            base_url=self.base_url,
-        )
+        return ZarrFileList(self.corpus_id, files, base_url=self.base_url)
 
 
 @dataclass
@@ -256,14 +218,9 @@ def fetch_zarr_file_list(
         )
         for row in csv.DictReader(io.StringIO(resp.text))
     )
-    file_list = ZarrFileList(corpus_id, files, base_url=art.get("base_url"))
-    if licences is not None or datasets is not None or buckets is not None:
-        file_list = file_list.filter(
-            licences=licences,
-            datasets=datasets,
-            buckets=buckets,
-        )
-    return file_list
+    return ZarrFileList(corpus_id, files, base_url=art.get("base_url")).filter(
+        licences=licences, datasets=datasets, buckets=buckets
+    )
 
 
 def _is_already_valid(path: Path, entry: ZarrFileEntry, verify: str) -> bool:

@@ -1,5 +1,5 @@
-"""The committed data copy and the pages: hashes match the manifest, row counts are the corpus's, the pages describe one
-release (v0) on two pages under a landing page, every page key and substitution exists, nothing names an unreleased store.
+"""The committed data copy and the pages: hashes match the manifest, row counts are the corpus's, the pages describe v0
+on two pages and reve-v0 on one under a landing page, every page key and substitution exists, nothing names an unreleased store.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from .conftest import DOCS, REPO_ROOT, source_rows, table_rows, write_csv
 
 DATA = DOCS / "plot_corpus" / "data"
 RST = DOCS / "source" / "corpus"
-PAGES = ["index", "introduction", "pretraining_reve", "v0"]
+PAGES = ["index", "introduction", "pretraining_reve", "reve_v0", "v0"]
 HF_URL = "https://huggingface.co/datasets/EEGDash/eegdash-corpus-v0"
 CODE_URL = "https://github.com/eegdash/eegdash-corpus"
 TABLE_LINK = ":download:`eegdash-corpus-v0.csv </_static/corpus_generated/eegdash-corpus-v0.csv>`"
@@ -251,8 +251,8 @@ def test_reason_on_exactly_the_sixteen_rows_out_of_the_corpus():
     }
 
 
-def test_three_pages_and_their_links():
-    """Introduction, EEGDash Corpus v0 and the pretraining tutorial under the landing page; no page links a removed
+def test_four_pages_and_their_links():
+    """Introduction, EEGDash Corpus v0, EEGDash Corpus reve-v0 and the pretraining tutorial under the landing page; no page links a removed
     one (Coverage, whose table moved into the Introduction).
     """
     assert sorted(p.stem for p in RST.glob("*.rst")) == sorted(PAGES)
@@ -261,7 +261,8 @@ def test_three_pages_and_their_links():
         1
     )
     assert [line.strip() for line in toc.strip().splitlines()] == [
-        "Introduction <introduction>", "EEGDash Corpus v0 <v0>", "Pretraining REVE <pretraining_reve>"]  # fmt: skip
+        "Introduction <introduction>", "EEGDash Corpus v0 <v0>", "EEGDash Corpus reve-v0 <reve_v0>",
+        "Pretraining REVE <pretraining_reve>"]  # fmt: skip
     assert re.findall(r":link: (\w+)", index) == [
         "introduction",
         "v0",

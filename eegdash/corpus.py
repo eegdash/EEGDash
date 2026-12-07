@@ -52,9 +52,9 @@ from .corpus_merge import MergeReport, merge_parts
 from .corpus_store import (
     ZarrCorpusStore,
     ZarrDownloadReport,
-    ZarrManifest,
-    download_zarr_manifest,
-    fetch_zarr_manifest,
+    ZarrFileList,
+    download_zarr_files,
+    fetch_zarr_file_list,
 )
 from .dataset._source_inference import nemar_twin_of
 from .logging import logger
@@ -460,7 +460,7 @@ class EEGDashCorpus:
         Catalogue client created on demand for online operations.
     name : str, optional
         Explicit corpus identifier used by :meth:`bundle` and
-        :meth:`zarr_manifest`. Inferred automatically for shipped or server
+        :meth:`zarr_file_list`. Inferred automatically for shipped or server
         corpora.
 
     """
@@ -1011,13 +1011,13 @@ class EEGDashCorpus:
             )
         return self._get_client().get_corpus_bundle(self.name)
 
-    def zarr_manifest(
+    def zarr_file_list(
         self,
         *,
         licences: Iterable[str] | None = None,
         datasets: Iterable[str] | None = None,
         buckets: Iterable[str | int] | None = None,
-    ) -> ZarrManifest:
+    ) -> ZarrFileList:
         """Fetch and filter the hosted Zarr store file list for this corpus.
 
         Parameters
@@ -1031,12 +1031,12 @@ class EEGDashCorpus:
 
         Returns
         -------
-        ZarrManifest
-            Filtered manifest ready for inspection or :meth:`download_zarr`.
+        ZarrFileList
+            Filtered file list ready for inspection or :meth:`download_zarr`.
 
         """
         corpus_id = self.name or "corpus"
-        return fetch_zarr_manifest(
+        return fetch_zarr_file_list(
             corpus_id,
             licences=licences,
             datasets=datasets,
@@ -1080,7 +1080,7 @@ class EEGDashCorpus:
             Download summary with counts of downloaded, skipped, and failed files.
 
         """
-        manifest = self.zarr_manifest(
+        file_list = self.zarr_file_list(
             licences=licences,
             datasets=datasets,
             buckets=buckets,
@@ -1088,8 +1088,8 @@ class EEGDashCorpus:
         target = (
             Path(dest) if dest is not None else self.cache_dir / (self.name or "corpus")
         )
-        return download_zarr_manifest(
-            manifest, target, n_jobs=n_jobs, verify=verify, s3_client=s3_client
+        return download_zarr_files(
+            file_list, target, n_jobs=n_jobs, verify=verify, s3_client=s3_client
         )
 
     def open_zarr(

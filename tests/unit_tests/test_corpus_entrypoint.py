@@ -13,8 +13,8 @@ import pytest
 from eegdash import EEGDash, EEGDashCorpus
 from eegdash.corpus_store import (
     ZarrCorpusStore,
-    download_zarr_manifest,
-    fetch_zarr_manifest,
+    download_zarr_files,
+    fetch_zarr_file_list,
 )
 from eegdash.http_api_client import EEGDashAPIClient
 
@@ -117,7 +117,7 @@ def test_corpus_from_server_resolves_and_filters_private():
     assert full.ids == ["ds001", "ds002"]
 
 
-def test_zarr_manifest_reads_the_csv_and_refuses_unsafe_paths():
+def test_zarr_file_list_reads_the_csv_and_refuses_unsafe_paths():
     csv_text = (
         "path,size,sha256,bucket,dataset,licence\n"
         "eegdash-corpus-v0.zarr/zarr.json,12,abc,,,\n"
@@ -127,12 +127,12 @@ def test_zarr_manifest_reads_the_csv_and_refuses_unsafe_paths():
     corpus = EEGDashCorpus(
         "eegdash-corpus-v0", eeg_dash_instance=_client_with_file_list(csv_text)
     )
-    manifest = corpus.zarr_manifest()
-    assert manifest.total_bytes == 62
-    assert manifest.buckets == ["0", "1"]
-    assert manifest.licence_counts == {"CC-BY-NC-4.0": 1, "CC0-1.0": 1}
+    file_list = corpus.zarr_file_list()
+    assert file_list.total_bytes == 62
+    assert file_list.buckets == ["0", "1"]
+    assert file_list.licence_counts == {"CC-BY-NC-4.0": 1, "CC0-1.0": 1}
 
-    comm = corpus.zarr_manifest(licences={"CC0-1.0"})
+    comm = corpus.zarr_file_list(licences={"CC0-1.0"})
     assert [f.path for f in comm.files] == [
         "eegdash-corpus-v0.zarr/zarr.json",
         "eegdash-corpus-v0.zarr/0/zarr.json",
@@ -140,10 +140,10 @@ def test_zarr_manifest_reads_the_csv_and_refuses_unsafe_paths():
 
     corpus.client = _client_with_file_list("path,size,sha256\n../escape.json,1,abc\n")
     with pytest.raises(ValueError, match="Unsafe relative path"):
-        corpus.zarr_manifest()
+        corpus.zarr_file_list()
 
 
-def test_fetch_zarr_manifest_from_server_bundle_and_missing_error():
+def test_fetch_zarr_file_list_from_server_bundle_and_missing_error():
     bundle = {
         "corpus_id": "eegdash-corpus-v0",
         "public_base_url": "https://data.eegdash.org",
@@ -166,12 +166,12 @@ def test_fetch_zarr_manifest_from_server_bundle_and_missing_error():
     fake_session = MagicMock()
     fake_session.get.return_value = _mock_response(csv_text)
 
-    manifest = fetch_zarr_manifest(
+    file_list = fetch_zarr_file_list(
         "eegdash-corpus-v0",
         client=fake_client,
         session=fake_session,
     )
-    assert len(manifest.files) == 2
+    assert len(file_list.files) == 2
     assert fake_session.get.call_args.args[0] == (
         "https://data.eegdash.org/static/catalog/eegdash/corpora/"
         "eegdash-corpus-v0/zarr-all.json"
@@ -185,10 +185,10 @@ def test_fetch_zarr_manifest_from_server_bundle_and_missing_error():
         },
     }
     with pytest.raises(LookupError, match="zarr_manifest"):
-        fetch_zarr_manifest("eegdash-corpus-v0", client=fake_client)
+        fetch_zarr_file_list("eegdash-corpus-v0", client=fake_client)
 
 
-def test_download_zarr_manifest_s3_resumable_and_hash_verified(tmp_path: Path):
+def test_download_zarr_files_s3_resumable_and_hash_verified(tmp_path: Path):
     root_bytes = b'{"zarr_format": 3}'
     chunk_bytes = b"0123456789abcdef"
     csv_text = (
@@ -225,8 +225,8 @@ def test_download_zarr_manifest_s3_resumable_and_hash_verified(tmp_path: Path):
 
     # Second run skips already-valid files with zero S3 calls
     s3.calls.clear()
-    rep2 = download_zarr_manifest(
-        corpus.zarr_manifest(),
+    rep2 = download_zarr_files(
+        corpus.zarr_file_list(),
         dest,
         n_jobs=2,
         verify="hash",

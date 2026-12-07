@@ -2,7 +2,7 @@
 # License: BSD-3-Clause
 # Copyright the EEGDash contributors.
 
-"""Server-hosted Zarr corpus manifests and Zarr v3 store loading.
+"""Server-hosted Zarr corpus file lists and Zarr v3 store loading.
 
 Provides the client-side entry point for serving pre-converted Zarr v3 corpora
 (e.g. hosted on AWS S3 with file lists published via
@@ -41,10 +41,10 @@ _ROOT_FILENAMES = frozenset(
 def _validate_relpath(relpath: str) -> str:
     cleaned = relpath.strip().lstrip("/")
     if not cleaned:
-        raise ValueError("Manifest file entry has an empty path")
+        raise ValueError("File-list entry has an empty path")
     pure = PurePosixPath(cleaned)
     if pure.is_absolute() or ".." in pure.parts:
-        raise ValueError(f"Unsafe relative path in Zarr manifest: {relpath!r}")
+        raise ValueError(f"Unsafe relative path in Zarr file list: {relpath!r}")
     return pure.as_posix()
 
 
@@ -74,7 +74,7 @@ def _sha256_file(path: Path) -> str:
 
 @dataclass(frozen=True)
 class ZarrFileEntry:
-    """One file in a pre-converted Zarr v3 store manifest."""
+    """One file in a pre-converted Zarr v3 store file list."""
 
     path: str
     size: int
@@ -95,7 +95,7 @@ class ZarrFileEntry:
 
 
 @dataclass(frozen=True)
-class ZarrManifest:
+class ZarrFileList:
     """The hosted file list of a pre-converted Zarr v3 store."""
 
     corpus_id: str
@@ -104,23 +104,23 @@ class ZarrManifest:
 
     @property
     def total_bytes(self) -> int:
-        """Total declared byte size across all files in the manifest."""
+        """Total declared byte size across all files in the file list."""
         return sum(f.size for f in self.files)
 
     @property
     def buckets(self) -> list[str]:
-        """Sorted list of bucket identifiers present in the manifest."""
+        """Sorted list of bucket identifiers present in the file list."""
         seen = {f.bucket for f in self.files if f.bucket is not None}
         return sorted(seen, key=lambda b: (0, int(b)) if b.isdigit() else (1, b))
 
     @property
     def datasets(self) -> list[str]:
-        """Sorted list of unique dataset identifiers present in the manifest."""
+        """Sorted list of unique dataset identifiers present in the file list."""
         return sorted({f.dataset for f in self.files if f.dataset})
 
     @property
     def licence_counts(self) -> dict[str, int]:
-        """Number of unique datasets per SPDX licence in the manifest."""
+        """Number of unique datasets per SPDX licence in the file list."""
         by_ds = {f.dataset: f.licence for f in self.files if f.dataset and f.licence}
         return dict(sorted(Counter(by_ds.values()).items()))
 
@@ -130,8 +130,8 @@ class ZarrManifest:
         licences: Iterable[str] | None = None,
         datasets: Iterable[str] | None = None,
         buckets: Iterable[str | int] | None = None,
-    ) -> ZarrManifest:
-        """Return a filtered manifest while keeping root store metadata files.
+    ) -> ZarrFileList:
+        """Return a filtered file list while keeping root store metadata files.
 
         Parameters
         ----------
@@ -144,8 +144,8 @@ class ZarrManifest:
 
         Returns
         -------
-        ZarrManifest
-            Filtered manifest retaining store-level root metadata files.
+        ZarrFileList
+            Filtered file list retaining store-level root metadata files.
 
         """
         allowed_licences = (
@@ -178,7 +178,7 @@ class ZarrManifest:
                     continue
             kept.append(entry)
 
-        return ZarrManifest(
+        return ZarrFileList(
             corpus_id=self.corpus_id,
             files=tuple(kept),
             base_url=self.base_url,
@@ -187,7 +187,7 @@ class ZarrManifest:
 
 @dataclass
 class ZarrDownloadReport:
-    """Outcome summary of :func:`download_zarr_manifest`."""
+    """Outcome summary of :func:`download_zarr_files`."""
 
     dest: Path
     total_files: int
@@ -198,11 +198,11 @@ class ZarrDownloadReport:
 
     @property
     def ok(self) -> bool:
-        """Whether all manifest files downloaded or verified without errors."""
+        """Whether all listed files downloaded or verified without errors."""
         return not self.failed
 
 
-def fetch_zarr_manifest(
+def fetch_zarr_file_list(
     corpus_id: str,
     *,
     licences: Iterable[str] | None = None,
@@ -210,7 +210,7 @@ def fetch_zarr_manifest(
     buckets: Iterable[str | int] | None = None,
     client: Any = None,
     session: requests.Session | None = None,
-) -> ZarrManifest:
+) -> ZarrFileList:
     """Load and optionally filter the corpus's hosted Zarr file list.
 
     The list is the CSV ``client.get_corpus_bundle(corpus_id)["external_artifacts"]
@@ -256,14 +256,14 @@ def fetch_zarr_manifest(
         )
         for row in csv.DictReader(io.StringIO(resp.text))
     )
-    manifest = ZarrManifest(corpus_id, files, base_url=art.get("base_url"))
+    file_list = ZarrFileList(corpus_id, files, base_url=art.get("base_url"))
     if licences is not None or datasets is not None or buckets is not None:
-        manifest = manifest.filter(
+        file_list = file_list.filter(
             licences=licences,
             datasets=datasets,
             buckets=buckets,
         )
-    return manifest
+    return file_list
 
 
 def _is_already_valid(path: Path, entry: ZarrFileEntry, verify: str) -> bool:
@@ -291,7 +291,7 @@ def _download_one(
 
     url = entry.resolved_url(base_url)
     if not url:
-        return "failed", 0, f"No download URL or manifest base_url for {entry.path}"
+        return "failed", 0, f"No download URL or file-list base_url for {entry.path}"
 
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f"{target.name}.{uuid.uuid4().hex}.tmp")
@@ -361,8 +361,8 @@ def _download_entry_task(
     return entry, status, nbytes, err
 
 
-def download_zarr_manifest(
-    manifest: ZarrManifest,
+def download_zarr_files(
+    file_list: ZarrFileList,
     dest: str | Path,
     *,
     n_jobs: int = 8,
@@ -370,7 +370,7 @@ def download_zarr_manifest(
     s3_client: Any = None,
     session: requests.Session | None = None,
 ) -> ZarrDownloadReport:
-    """Download all files in *manifest* into *dest* over AWS S3 or HTTPS."""
+    """Download all files in *file_list* into *dest* over AWS S3 or HTTPS."""
     if verify not in ("size", "hash", "none"):
         raise ValueError(f"verify must be 'size', 'hash', or 'none'; got {verify!r}")
 
@@ -379,26 +379,26 @@ def download_zarr_manifest(
     http = session or requests.Session()
 
     needs_s3 = any(
-        (e.resolved_url(manifest.base_url) or "").startswith("s3://")
-        for e in manifest.files
+        (e.resolved_url(file_list.base_url) or "").startswith("s3://")
+        for e in file_list.files
     )
     if needs_s3 and s3_client is None:
         s3_client = _make_unsigned_s3_client()
 
-    report = ZarrDownloadReport(dest=dest_path, total_files=len(manifest.files))
+    report = ZarrDownloadReport(dest=dest_path, total_files=len(file_list.files))
 
     workers = max(1, int(n_jobs))
-    if workers == 1 or len(manifest.files) <= 1:
+    if workers == 1 or len(file_list.files) <= 1:
         results = [
             _download_entry_task(
                 e,
                 dest_path=dest_path,
-                base_url=manifest.base_url,
+                base_url=file_list.base_url,
                 verify=verify,
                 s3_client=s3_client,
                 session=http,
             )
-            for e in manifest.files
+            for e in file_list.files
         ]
     else:
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -407,12 +407,12 @@ def download_zarr_manifest(
                     _download_entry_task,
                     e,
                     dest_path=dest_path,
-                    base_url=manifest.base_url,
+                    base_url=file_list.base_url,
                     verify=verify,
                     s3_client=s3_client,
                     session=http,
                 )
-                for e in manifest.files
+                for e in file_list.files
             ]
             results = [fut.result() for fut in futures]
 
@@ -566,7 +566,7 @@ __all__ = [
     "ZarrCorpusStore",
     "ZarrDownloadReport",
     "ZarrFileEntry",
-    "ZarrManifest",
-    "download_zarr_manifest",
-    "fetch_zarr_manifest",
+    "ZarrFileList",
+    "download_zarr_files",
+    "fetch_zarr_file_list",
 ]

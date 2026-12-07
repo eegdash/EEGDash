@@ -9,13 +9,10 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+import requests
 
 from eegdash import EEGDash, EEGDashCorpus
-from eegdash.corpus_store import (
-    ZarrCorpusStore,
-    download_zarr_files,
-    fetch_zarr_file_list,
-)
+from eegdash.corpus_store import ZarrCorpusStore, download_zarr_files
 from eegdash.http_api_client import EEGDashAPIClient
 
 
@@ -28,16 +25,22 @@ def _mock_response(payload, status_code: int = 200):
     return resp
 
 
-def _client_with_file_list(csv_text: str, base_url: str = "s3://eegdash-corpus/v0"):
-    """A catalogue client whose corpus record points to *csv_text*."""
-    client = MagicMock()
-    client.get_corpus_bundle.return_value = {
-        "external_artifacts": {
-            "zarr_manifest": {"href": "https://host/files.csv", "base_url": base_url}
+def _corpus(monkeypatch, csv_text: str, href: str = "https://host/files.csv", **kw):
+    """The shipped v0 corpus whose server record points to *csv_text* at *href*."""
+    client = EEGDashAPIClient(api_url="https://data.eegdash.org")
+    client.get_corpus_bundle = MagicMock(
+        return_value={
+            "external_artifacts": {
+                "zarr_manifest": {"href": href, "base_url": "s3://eegdash-corpus/v0"}
+            }
         }
-    }
-    client._session.get.return_value = _mock_response(csv_text)
-    return client
+    )
+    api = EEGDash.__new__(EEGDash)
+    api._client = client
+    monkeypatch.setattr(
+        requests, "get", MagicMock(return_value=_mock_response(csv_text))
+    )
+    return EEGDashCorpus("eegdash-corpus-v0", eeg_dash_instance=api, **kw)
 
 
 class _FakeS3:
@@ -131,9 +134,10 @@ _FILE_LIST = (
 @pytest.mark.parametrize(
     "subset", [{"datasets": ["ds001"]}, {"buckets": [0]}, {"licences": ["CC0-1.0"]}]
 )
-def test_zarr_file_list_keeps_the_files_without_a_bucket_under_every_filter(subset):
-    client = _client_with_file_list(_FILE_LIST)
-    corpus = EEGDashCorpus("eegdash-corpus-v0", eeg_dash_instance=client)
+def test_zarr_file_list_keeps_the_files_without_a_bucket_under_every_filter(
+    monkeypatch, subset
+):
+    corpus = _corpus(monkeypatch, _FILE_LIST)
     assert [f.path for f in corpus.zarr_file_list(**subset).files] == [
         "eegdash-corpus-v0.zarr/zarr.json",
         "eegdash-corpus-v0-buckets.csv",
@@ -143,74 +147,53 @@ def test_zarr_file_list_keeps_the_files_without_a_bucket_under_every_filter(subs
     ]
 
 
-def test_zarr_file_list_refuses_unsafe_paths_and_filters_without_buckets():
-    client = _client_with_file_list(_FILE_LIST)
-    corpus = EEGDashCorpus("eegdash-corpus-v0", eeg_dash_instance=client)
+def test_zarr_file_list_refuses_unsafe_paths_and_filters_without_buckets(
+    monkeypatch,
+):
+    corpus = _corpus(monkeypatch, _FILE_LIST)
     file_list = corpus.zarr_file_list()
     assert file_list.total_bytes == 77
     assert file_list.buckets == ["0", "1"]
     assert file_list.licence_counts == {"CC-BY-NC-4.0": 1, "CC0-1.0": 1}
 
-    corpus.client = _client_with_file_list("path,size,sha256\n../escape.json,1,abc\n")
+    corpus = _corpus(monkeypatch, "path,size,sha256\n../escape.json,1,abc\n")
     with pytest.raises(ValueError, match="Unsafe relative path"):
         corpus.zarr_file_list()
 
     # write_file_list's own columns: the whole list, but no subset
-    corpus.client = _client_with_file_list("path,size,sha256\nx.zarr/zarr.json,1,abc\n")
+    corpus = _corpus(monkeypatch, "path,size,sha256\nx.zarr/zarr.json,1,abc\n")
     assert len(corpus.zarr_file_list().files) == 1
     with pytest.raises(ValueError, match="no bucket column"):
         corpus.zarr_file_list(datasets=["ds001"])
 
     with pytest.raises(ValueError, match="named corpus"):
-        EEGDashCorpus(["ds001"], eeg_dash_instance=client).zarr_file_list()
+        EEGDashCorpus(["ds001"], eeg_dash_instance=corpus.client).zarr_file_list()
 
 
-def test_fetch_zarr_file_list_from_server_bundle_and_missing_error():
-    bundle = {
-        "corpus_id": "eegdash-corpus-v0",
-        "public_base_url": "https://data.eegdash.org",
-        "external_artifacts": {
-            "zarr_manifest": {
-                "href": "/static/catalog/eegdash/corpora/eegdash-corpus-v0/zarr-all.json",
-                "base_url": "s3://eegdash-corpus/v0",
-            },
-        },
-    }
-    csv_text = (
-        "path,size,sha256,bucket,dataset,licence\n"
-        "eegdash-corpus-v0.zarr/zarr.json,10,abc,,,\n"
-        "eegdash-corpus-v0.zarr/0/zarr.json,20,def,0,ds001,CC0-1.0\n"
-    )
+@pytest.mark.parametrize(
+    "href, url",
+    [
+        ("https://bucket.example/files.csv", "https://bucket.example/files.csv"),
+        (
+            "/static/corpora/files.csv",
+            "https://data.eegdash.org/static/corpora/files.csv",
+        ),
+    ],
+)
+def test_zarr_file_list_resolves_the_href_against_the_api(monkeypatch, href, url):
+    corpus = _corpus(monkeypatch, _FILE_LIST, href=href)
+    assert len(corpus.zarr_file_list().files) == 6
+    # a plain GET: the catalogue session's tokens do not leave for the bucket
+    requests.get.assert_called_once_with(url, timeout=60)
 
-    fake_client = MagicMock()
-    fake_client.api_url = "https://data.eegdash.org"
-    fake_client.get_corpus_bundle.return_value = bundle
-    fake_session = MagicMock()
-    fake_session.get.return_value = _mock_response(csv_text)
-
-    file_list = fetch_zarr_file_list(
-        "eegdash-corpus-v0",
-        client=fake_client,
-        session=fake_session,
-    )
-    assert len(file_list.files) == 2
-    assert fake_session.get.call_args.args[0] == (
-        "https://data.eegdash.org/static/catalog/eegdash/corpora/"
-        "eegdash-corpus-v0/zarr-all.json"
-    )
-
-    # Bundle without Zarr file list raises actionable LookupError
-    fake_client.get_corpus_bundle.return_value = {
-        "corpus_id": "eegdash-corpus-v0",
-        "external_artifacts": {
-            "bundle_lock": {"href": "/api/eegdash/corpora/eegdash-corpus-v0/bundle"}
-        },
-    }
+    corpus.client._client.get_corpus_bundle.return_value = {"external_artifacts": {}}
     with pytest.raises(LookupError, match="zarr_manifest"):
-        fetch_zarr_file_list("eegdash-corpus-v0", client=fake_client)
+        corpus.zarr_file_list()
 
 
-def test_download_zarr_files_s3_resumable_and_hash_verified(tmp_path: Path):
+def test_download_zarr_files_s3_resumable_and_hash_verified(
+    monkeypatch, tmp_path: Path
+):
     root_bytes = b'{"zarr_format": 3}'
     chunk_bytes = b"0123456789abcdef"
     csv_text = (
@@ -228,11 +211,7 @@ def test_download_zarr_files_s3_resumable_and_hash_verified(tmp_path: Path):
         }
     )
 
-    corpus = EEGDashCorpus(
-        "eegdash-corpus-v0",
-        cache_dir=tmp_path,
-        eeg_dash_instance=_client_with_file_list(csv_text),
-    )
+    corpus = _corpus(monkeypatch, csv_text, cache_dir=tmp_path)
     dest = tmp_path / "zarr-out"
     rep1 = corpus.download_zarr(
         dest,

@@ -170,19 +170,16 @@ def fetch_zarr_file_list(
     licences: Iterable[str] | None = None,
     datasets: Iterable[str] | None = None,
     buckets: Iterable[str | int] | None = None,
-    client: Any = None,
-    session: requests.Session | None = None,
+    client: Any,
 ) -> ZarrFileList:
     """Load and optionally filter the corpus's hosted Zarr file list.
 
     The list is the CSV ``client.get_corpus_bundle(corpus_id)["external_artifacts"]
     ["zarr_manifest"]["href"]`` points to: the ``path,size,sha256`` columns
     :func:`eegdash.corpus.write_file_list` writes, plus ``bucket,dataset,licence``.
+    *client* is an :class:`eegdash.EEGDash`; a relative ``href`` is resolved
+    against its API URL. The list is fetched without the client's headers.
     """
-    if client is None:
-        from .http_api_client import get_client  # noqa: PLC0415
-
-        client = get_client()
     bundle = client.get_corpus_bundle(corpus_id)
     if not bundle:
         raise LookupError(
@@ -194,17 +191,7 @@ def fetch_zarr_file_list(
             f"Corpus {corpus_id!r} does not publish a hosted Zarr file list in "
             "bundle['external_artifacts'] yet (expected key 'zarr_manifest')."
         )
-    href = str(art["href"])
-    api_base = getattr(client, "api_url", "") or str(
-        bundle.get("public_base_url") or ""
-    )
-    source_url = (
-        href
-        if href.startswith(("http://", "https://"))
-        else urljoin(api_base.rstrip("/") + "/", href.lstrip("/"))
-    )
-    http = session or getattr(client, "_session", None) or requests.Session()
-    resp = http.get(source_url, timeout=60)
+    resp = requests.get(urljoin(f"{client._client.api_url}/", art["href"]), timeout=60)
     resp.raise_for_status()
     files = tuple(
         ZarrFileEntry(

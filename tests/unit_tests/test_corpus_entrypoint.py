@@ -1,4 +1,4 @@
-"""Unit tests for server-backed Corpus API, licence tiers, and Zarr store entry point."""
+"""Unit tests for server-backed Corpus API and Zarr store entry point."""
 
 from __future__ import annotations
 
@@ -12,13 +12,10 @@ import pytest
 
 from eegdash import EEGDash, EEGDashCorpus
 from eegdash.corpus_store import (
-    LICENCE_TIERS,
     ZarrCorpusStore,
     download_zarr_manifest,
     fetch_zarr_manifest,
     parse_zarr_manifest,
-    resolve_licences,
-    resolve_zarr_manifest_artifact,
 )
 from eegdash.http_api_client import EEGDashAPIClient
 
@@ -93,43 +90,7 @@ def test_http_client_and_eegdash_corpus_api_methods():
     assert api.get_corpus_bundle("missing-corpus") is None
 
 
-def test_licence_tiers_on_shipped_v0_corpus():
-    full = EEGDashCorpus("eegdash-corpus-v0")
-    commercial = EEGDashCorpus("eegdash-corpus-v0", licence_tier="commercial")
-    permissive = EEGDashCorpus("eegdash-corpus-v0", licence_tier="permissive")
-    non_commercial = EEGDashCorpus("eegdash-corpus-v0", licence_tier="non-commercial")
-    cc0_only = EEGDashCorpus("eegdash-corpus-v0", licences={"CC0-1.0"})
-
-    assert full.name == "eegdash-corpus-v0"
-    assert len(full.ids) == 77
-    assert len(non_commercial.ids) == 77
-    assert len(commercial.ids) == 75
-    assert len(permissive.ids) == 63
-    assert len(cc0_only.ids) == 52
-
-    # Commercial tier excludes CC-BY-NC-4.0 and GPL-3.0
-    commercial_licences = set(commercial.table["licence"])
-    assert commercial_licences == LICENCE_TIERS["commercial"]
-    assert "CC-BY-NC-4.0" not in commercial_licences
-    assert "GPL-3.0" not in commercial_licences
-
-    summary = full.licence_summary()
-    assert summary["CC0-1.0"]["datasets"] == 52
-    assert summary["CC0-1.0"]["commercial"] is True
-    assert summary["CC-BY-NC-4.0"]["datasets"] == 1
-    assert summary["CC-BY-NC-4.0"]["commercial"] is False
-
-
-def test_resolve_licences_validation():
-    with pytest.raises(ValueError, match="not both"):
-        resolve_licences(licence_tier="commercial", licences={"CC0-1.0"})
-    with pytest.raises(ValueError, match="Unknown licence_tier"):
-        resolve_licences(licence_tier="unknown-tier")
-    with pytest.raises(ValueError, match="at least one"):
-        resolve_licences(licences=[])
-
-
-def test_corpus_from_server_resolves_and_filters_private_and_licences():
+def test_corpus_from_server_resolves_and_filters_private():
     fake_api = MagicMock()
     fake_api.get_corpus.return_value = {
         "corpus_id": "eegdash-corpus-v1",
@@ -143,11 +104,6 @@ def test_corpus_from_server_resolves_and_filters_private_and_licences():
     full = EEGDashCorpus.from_server("eegdash-corpus-v1", eeg_dash_instance=fake_api)
     assert full.name == "eegdash-corpus-v1"
     assert full.ids == ["ds001", "ds002"]
-
-    comm = EEGDashCorpus.from_server(
-        "eegdash-corpus-v1", licence_tier="commercial", eeg_dash_instance=fake_api
-    )
-    assert comm.ids == ["ds001"]
 
 
 def test_parse_manifest_formats_and_path_traversal_guard():
@@ -164,7 +120,7 @@ def test_parse_manifest_formats_and_path_traversal_guard():
     assert manifest.buckets == ["0", "1"]
     assert manifest.licence_counts == {"CC-BY-NC-4.0": 1, "CC0-1.0": 1}
 
-    comm = manifest.filter(licence_tier="commercial")
+    comm = manifest.filter(licences={"CC0-1.0"})
     assert [f.path for f in comm.files] == [
         "eegdash-corpus-v0.zarr/zarr.json",
         "eegdash-corpus-v0.zarr/0/zarr.json",
@@ -185,19 +141,12 @@ def test_fetch_zarr_manifest_from_server_bundle_and_missing_error():
         "corpus_id": "eegdash-corpus-v0",
         "public_base_url": "https://data.eegdash.org",
         "external_artifacts": {
-            "zarr_manifest_commercial": {
-                "href": "/static/catalog/eegdash/corpora/eegdash-corpus-v0/zarr-commercial.json",
-                "base_url": "s3://eegdash-corpus/v0",
-            },
             "zarr_manifest": {
                 "href": "/static/catalog/eegdash/corpora/eegdash-corpus-v0/zarr-all.json",
                 "base_url": "s3://eegdash-corpus/v0",
             },
         },
     }
-    key, _ = resolve_zarr_manifest_artifact(bundle, licence_tier="commercial")
-    assert key == "zarr_manifest_commercial"
-
     manifest_json = {
         "corpus_id": "eegdash-corpus-v0",
         "base_url": "s3://eegdash-corpus/v0",
@@ -221,14 +170,13 @@ def test_fetch_zarr_manifest_from_server_bundle_and_missing_error():
 
     manifest = fetch_zarr_manifest(
         "eegdash-corpus-v0",
-        licence_tier="commercial",
         client=fake_client,
         session=fake_session,
     )
     assert len(manifest.files) == 2
     assert manifest.source_url == (
         "https://data.eegdash.org/static/catalog/eegdash/corpora/"
-        "eegdash-corpus-v0/zarr-commercial.json"
+        "eegdash-corpus-v0/zarr-all.json"
     )
 
     # Bundle without Zarr file list raises actionable LookupError
@@ -278,7 +226,6 @@ def test_download_zarr_manifest_s3_resumable_and_hash_verified(tmp_path: Path):
     dest = tmp_path / "zarr-out"
     rep1 = corpus.download_zarr(
         dest,
-        licence_tier="commercial",
         manifest_url=manifest_file,
         n_jobs=2,
         verify="hash",
@@ -353,8 +300,8 @@ def test_zarr_corpus_store_filtering_and_reve_normalization(tmp_path: Path):
     )
 
     store = ZarrCorpusStore(tmp_path / "eegdash-corpus-v0.zarr", root=root)
-    assert len(store.buckets(licence_tier="non-commercial")) == 2
-    assert [b["dataset"] for b in store.buckets(licence_tier="commercial")] == ["ds001"]
+    assert len(store.buckets()) == 2
+    assert [b["dataset"] for b in store.buckets(licences={"CC0-1.0"})] == ["ds001"]
 
     x_norm, pos, meta = store.read_sample(0, 0, normalize=True, clip=15.0)
     # Channel 0: (10-10)/2=0, (20-10)/2=5; Channel 1: (100-0)/2=50 -> clipped to 15, -50 -> -15
@@ -368,5 +315,5 @@ def test_zarr_corpus_store_filtering_and_reve_normalization(tmp_path: Path):
     x_raw, _, _ = store.read_sample(0, 0, normalize=False)
     np.testing.assert_allclose(x_raw, data[0])
 
-    samples = list(store.iter_samples(licence_tier="commercial"))
+    samples = list(store.iter_samples(licences={"CC0-1.0"}))
     assert len(samples) == 1

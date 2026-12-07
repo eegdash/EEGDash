@@ -2,7 +2,7 @@
 # License: BSD-3-Clause
 # Copyright the EEGDash contributors.
 
-"""Server-hosted Zarr corpus manifests, licence tiers, and Zarr v3 store loading.
+"""Server-hosted Zarr corpus manifests and Zarr v3 store loading.
 
 Provides the client-side entry point for serving pre-converted Zarr v3 corpora
 (e.g. hosted on AWS S3 with file lists published via
@@ -27,39 +27,6 @@ from urllib.parse import urljoin, urlparse
 import numpy as np
 import requests
 
-# Named licence tiers for corpus subsetting.
-# ``None`` means no licence exclusion (full public corpus).
-LICENCE_TIERS: dict[str, frozenset[str] | None] = {
-    "commercial": frozenset({"CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0"}),
-    "permissive": frozenset({"CC0-1.0", "CC-BY-4.0"}),
-    "non-commercial": None,
-    "all": None,
-}
-
-# Candidate keys looked up inside ``CorpusBundle["external_artifacts"]``.
-_TIER_ARTIFACT_KEYS: dict[str | None, tuple[str, ...]] = {
-    "commercial": (
-        "zarr_manifest_commercial",
-        "zarr_files_commercial",
-        "zarr_manifest",
-        "zarr_files",
-    ),
-    "permissive": (
-        "zarr_manifest_permissive",
-        "zarr_manifest_commercial",
-        "zarr_manifest",
-        "zarr_files",
-    ),
-    "non-commercial": (
-        "zarr_manifest_non_commercial",
-        "zarr_files_non_commercial",
-        "zarr_manifest",
-        "zarr_files",
-    ),
-    "all": ("zarr_manifest", "zarr_files"),
-    None: ("zarr_manifest", "zarr_files"),
-}
-
 _ROOT_FILENAMES = frozenset(
     {
         "zarr.json",
@@ -70,33 +37,6 @@ _ROOT_FILENAMES = frozenset(
         "SHA256SUMS",
     }
 )
-
-
-def resolve_licences(
-    *,
-    licence_tier: str | None = None,
-    licences: Iterable[str] | None = None,
-) -> frozenset[str] | None:
-    """Resolve *licence_tier* or an explicit *licences* set into allowed SPDX ids.
-
-    Returns ``None`` when no licence restriction applies.
-    """
-    if licence_tier is not None and licences is not None:
-        raise ValueError("Pass either licence_tier or licences, not both")
-    if licence_tier is not None:
-        key = licence_tier.strip().lower()
-        if key not in LICENCE_TIERS:
-            known = ", ".join(sorted(LICENCE_TIERS))
-            raise ValueError(
-                f"Unknown licence_tier {licence_tier!r}; choose from: {known}"
-            )
-        return LICENCE_TIERS[key]
-    if licences is not None:
-        resolved = frozenset(str(x).strip() for x in licences if str(x).strip())
-        if not resolved:
-            raise ValueError("licences must contain at least one SPDX identifier")
-        return resolved
-    return None
 
 
 def _validate_relpath(relpath: str) -> str:
@@ -163,7 +103,6 @@ class ZarrManifest:
     files: tuple[ZarrFileEntry, ...]
     store_name: str = ""
     base_url: str | None = None
-    tier: str | None = None
     source_url: str | None = None
 
     @property
@@ -191,7 +130,6 @@ class ZarrManifest:
     def filter(
         self,
         *,
-        licence_tier: str | None = None,
         licences: Iterable[str] | None = None,
         datasets: Iterable[str] | None = None,
         buckets: Iterable[str | int] | None = None,
@@ -200,10 +138,6 @@ class ZarrManifest:
 
         Parameters
         ----------
-        licence_tier : str, optional
-            Named licence tier (``"commercial"``, ``"permissive"``,
-            ``"non-commercial"``, or ``"all"``). Mutually exclusive with
-            *licences*.
         licences : iterable of str, optional
             Explicit set of allowed SPDX licence identifiers.
         datasets : iterable of str, optional
@@ -217,8 +151,10 @@ class ZarrManifest:
             Filtered manifest retaining store-level root metadata files.
 
         """
-        allowed_licences = resolve_licences(
-            licence_tier=licence_tier, licences=licences
+        allowed_licences = (
+            frozenset(str(x).strip() for x in licences)
+            if licences is not None
+            else None
         )
         allowed_datasets = (
             frozenset(str(d).strip() for d in datasets)
@@ -250,7 +186,6 @@ class ZarrManifest:
             files=tuple(kept),
             store_name=self.store_name,
             base_url=self.base_url,
-            tier=licence_tier or self.tier,
             source_url=self.source_url,
         )
 
@@ -278,7 +213,6 @@ def parse_zarr_manifest(
     corpus_id: str,
     source_url: str | None = None,
     base_url: str | None = None,
-    tier: str | None = None,
 ) -> ZarrManifest:
     """Parse a JSON, CSV/TSV, or SHA256SUMS Zarr file list into :class:`ZarrManifest`."""
     if isinstance(payload, bytes):
@@ -297,7 +231,6 @@ def parse_zarr_manifest(
                 corpus_id=corpus_id,
                 source_url=source_url,
                 base_url=base_url,
-                tier=tier,
             )
         elif "\t" in text.splitlines()[0] and "path" in text.splitlines()[0].lower():
             return _parse_delimited_manifest(
@@ -306,7 +239,6 @@ def parse_zarr_manifest(
                 corpus_id=corpus_id,
                 source_url=source_url,
                 base_url=base_url,
-                tier=tier,
             )
         else:
             return _parse_sha256sums_manifest(
@@ -314,7 +246,6 @@ def parse_zarr_manifest(
                 corpus_id=corpus_id,
                 source_url=source_url,
                 base_url=base_url,
-                tier=tier,
             )
 
     raw_files = data.get("files") or []
@@ -337,7 +268,6 @@ def parse_zarr_manifest(
         files=entries,
         store_name=str(data.get("store_name") or f"{corpus_id}.zarr"),
         base_url=data.get("base_url") or base_url,
-        tier=data.get("tier") or tier,
         source_url=source_url,
     )
 
@@ -349,7 +279,6 @@ def _parse_delimited_manifest(
     corpus_id: str,
     source_url: str | None,
     base_url: str | None,
-    tier: str | None,
 ) -> ZarrManifest:
     reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
     entries: list[ZarrFileEntry] = []
@@ -374,7 +303,6 @@ def _parse_delimited_manifest(
         files=tuple(entries),
         store_name=f"{corpus_id}.zarr",
         base_url=base_url,
-        tier=tier,
         source_url=source_url,
     )
 
@@ -385,7 +313,6 @@ def _parse_sha256sums_manifest(
     corpus_id: str,
     source_url: str | None,
     base_url: str | None,
-    tier: str | None,
 ) -> ZarrManifest:
     entries: list[ZarrFileEntry] = []
     for line in text.splitlines():
@@ -402,33 +329,13 @@ def _parse_sha256sums_manifest(
         files=tuple(entries),
         store_name=f"{corpus_id}.zarr",
         base_url=base_url,
-        tier=tier,
         source_url=source_url,
     )
-
-
-def resolve_zarr_manifest_artifact(
-    bundle: dict[str, Any],
-    *,
-    licence_tier: str | None = None,
-) -> tuple[str, dict[str, Any]] | None:
-    """Locate the Zarr file-list artifact pointer inside a ``CorpusBundle`` lockfile."""
-    tier_key = licence_tier.strip().lower() if licence_tier else None
-    if tier_key is not None and tier_key not in LICENCE_TIERS:
-        known = ", ".join(sorted(LICENCE_TIERS))
-        raise ValueError(f"Unknown licence_tier {licence_tier!r}; choose from: {known}")
-    ext = bundle.get("external_artifacts") or {}
-    for key in _TIER_ARTIFACT_KEYS.get(tier_key, ("zarr_manifest", "zarr_files")):
-        art = ext.get(key)
-        if isinstance(art, dict) and art.get("href"):
-            return key, art
-    return None
 
 
 def fetch_zarr_manifest(
     corpus_id: str,
     *,
-    licence_tier: str | None = None,
     licences: Iterable[str] | None = None,
     datasets: Iterable[str] | None = None,
     buckets: Iterable[str | int] | None = None,
@@ -441,10 +348,8 @@ def fetch_zarr_manifest(
     When *manifest_url* is omitted, resolves the file list from
     ``client.get_corpus_bundle(corpus_id)["external_artifacts"]``.
     """
-    resolve_licences(licence_tier=licence_tier, licences=licences)
     base_url: str | None = None
     source_url: str | None = None
-    pre_filtered_by_server = False
 
     if manifest_url is not None:
         maybe_path = Path(manifest_url)
@@ -470,17 +375,12 @@ def fetch_zarr_manifest(
             raise LookupError(
                 f"Corpus bundle {corpus_id!r} was not found on the EEGDash server."
             )
-        found = resolve_zarr_manifest_artifact(bundle, licence_tier=licence_tier)
-        if found is None:
+        art = (bundle.get("external_artifacts") or {}).get("zarr_manifest")
+        if not isinstance(art, dict) or not art.get("href"):
             raise LookupError(
                 f"Corpus {corpus_id!r} does not publish a hosted Zarr file list in "
-                "bundle['external_artifacts'] yet (expected key 'zarr_manifest', "
-                "'zarr_manifest_commercial', or 'zarr_manifest_non_commercial')."
+                "bundle['external_artifacts'] yet (expected key 'zarr_manifest')."
             )
-        art_key, art = found
-        pre_filtered_by_server = bool(
-            licence_tier and art_key.endswith(licence_tier.replace("-", "_"))
-        )
         href = str(art["href"])
         api_base = getattr(client, "api_url", "") or str(
             bundle.get("public_base_url") or ""
@@ -501,16 +401,9 @@ def fetch_zarr_manifest(
         corpus_id=corpus_id,
         source_url=source_url,
         base_url=base_url,
-        tier=licence_tier,
     )
-    if (
-        (licence_tier is not None and not pre_filtered_by_server)
-        or licences is not None
-        or datasets is not None
-        or buckets is not None
-    ):
+    if licences is not None or datasets is not None or buckets is not None:
         manifest = manifest.filter(
-            licence_tier=None if pre_filtered_by_server else licence_tier,
             licences=licences,
             datasets=datasets,
             buckets=buckets,
@@ -720,17 +613,13 @@ class ZarrCorpusStore:
     def buckets(
         self,
         *,
-        licence_tier: str | None = None,
         licences: Iterable[str] | None = None,
         datasets: Iterable[str] | None = None,
     ) -> list[dict[str, Any]]:
-        """Return bucket metadata rows filtered by licence tier, SPDX set, or datasets.
+        """Return bucket metadata rows filtered by SPDX set or datasets.
 
         Parameters
         ----------
-        licence_tier : str, optional
-            Named licence tier (``"commercial"``, ``"permissive"``,
-            ``"non-commercial"``, or ``"all"``).
         licences : iterable of str, optional
             Explicit set of allowed SPDX licence identifiers.
         datasets : iterable of str, optional
@@ -742,8 +631,10 @@ class ZarrCorpusStore:
             Matching bucket metadata dictionaries with resolved ``"licence"``.
 
         """
-        allowed_licences = resolve_licences(
-            licence_tier=licence_tier, licences=licences
+        allowed_licences = (
+            frozenset(str(x).strip() for x in licences)
+            if licences is not None
+            else None
         )
         allowed_datasets = (
             frozenset(str(d).strip() for d in datasets)
@@ -802,16 +693,13 @@ class ZarrCorpusStore:
     def iter_samples(
         self,
         *,
-        licence_tier: str | None = None,
         licences: Iterable[str] | None = None,
         datasets: Iterable[str] | None = None,
         normalize: bool = True,
         clip: float | None = 15.0,
     ) -> Iterator[tuple[np.ndarray, np.ndarray, dict[str, Any]]]:
         """Iterate ``(x, positions, metadata)`` across all matching buckets."""
-        for row in self.buckets(
-            licence_tier=licence_tier, licences=licences, datasets=datasets
-        ):
+        for row in self.buckets(licences=licences, datasets=datasets):
             bucket_id = str(row["bucket"])
             grp = self._root[bucket_id]
             n = int(grp["data"].shape[0])
@@ -820,7 +708,6 @@ class ZarrCorpusStore:
 
 
 __all__ = [
-    "LICENCE_TIERS",
     "ZarrCorpusStore",
     "ZarrDownloadReport",
     "ZarrFileEntry",
@@ -828,6 +715,4 @@ __all__ = [
     "download_zarr_manifest",
     "fetch_zarr_manifest",
     "parse_zarr_manifest",
-    "resolve_licences",
-    "resolve_zarr_manifest_artifact",
 ]

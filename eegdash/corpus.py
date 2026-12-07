@@ -50,13 +50,11 @@ from . import downloader
 from .const import CORPUS_EEG_EXTENSIONS, LOCAL_DATASET_ID
 from .corpus_merge import MergeReport, merge_parts
 from .corpus_store import (
-    LICENCE_TIERS,
     ZarrCorpusStore,
     ZarrDownloadReport,
     ZarrManifest,
     download_zarr_manifest,
     fetch_zarr_manifest,
-    resolve_licences,
 )
 from .dataset._source_inference import nemar_twin_of
 from .logging import logger
@@ -348,7 +346,6 @@ class DatasetReport:
 
     @property
     def ok(self) -> bool:
-        """Whether every tracked file is present or cleanly absent with no problems."""
         states = [e.get("state") for e in self.entries.values()]
         return not self.problems and bool(states) and all(s in _OK for s in states)
 
@@ -366,7 +363,6 @@ class DatasetReport:
         return sorted(sorted(paths) for paths in by_key.values() if len(paths) > 1)
 
     def row(self) -> dict[str, Any]:
-        """Return a flat summary dictionary for tabular or JSON reporting."""
         c = Counter(e.get("state") for e in self.entries.values())
         c["files"] = len(self.entries)
         present = sum(
@@ -397,7 +393,6 @@ class CorpusReport:
 
     @property
     def problems(self) -> list[str]:
-        """Flattened list of dataset-scoped problem descriptions."""
         return [f"{d.dataset_id}: {p}" for d in self.datasets for p in d.problems]
 
     @property
@@ -408,7 +403,6 @@ class CorpusReport:
         return all(d.ok for d in self.datasets)
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize the corpus report into a JSON-compatible dictionary."""
         return {
             "action": self.action,
             "ok": self.ok,
@@ -464,11 +458,6 @@ class EEGDashCorpus:
         Local cache root. Defaults to :func:`eegdash.paths.get_default_cache_dir`.
     eeg_dash_instance : EEGDash, optional
         Catalogue client created on demand for online operations.
-    licence_tier : {"commercial", "permissive", "non-commercial", "all"}, optional
-        Filter corpus datasets to a named licence tier. Mutually exclusive with
-        *licences*.
-    licences : iterable of str, optional
-        Filter corpus datasets to an explicit set of SPDX licence identifiers.
     name : str, optional
         Explicit corpus identifier used by :meth:`bundle` and
         :meth:`zarr_manifest`. Inferred automatically for shipped or server
@@ -482,13 +471,8 @@ class EEGDashCorpus:
         *,
         cache_dir: str | Path | None = None,
         eeg_dash_instance: Any = None,
-        licence_tier: str | None = None,
-        licences: Iterable[str] | None = None,
         name: str | None = None,
     ):
-        allowed_licences = resolve_licences(
-            licence_tier=licence_tier, licences=licences
-        )
         inferred_name: str | None = name
         if isinstance(source, str):
             path, named = Path(source), _CORPORA / f"{source}.csv"
@@ -524,19 +508,7 @@ class EEGDashCorpus:
         else:
             table = pd.DataFrame({"dataset_id": list(source)})
         table["dataset_id"] = table["dataset_id"].astype(str).str.strip()
-        table = table[table["dataset_id"] != ""]
-        if allowed_licences is not None:
-            lic_col = (
-                "licence"
-                if "licence" in table.columns
-                else ("license" if "license" in table.columns else None)
-            )
-            if lic_col is None:
-                raise ValueError(
-                    "Licence filtering requires a 'licence' column in the corpus table"
-                )
-            table = table[table[lic_col].astype(str).str.strip().isin(allowed_licences)]
-        self.table = table.set_index("dataset_id")
+        self.table = table[table["dataset_id"] != ""].set_index("dataset_id")
         self.ids: list[str] = self.table.index.tolist()
         if not self.ids:
             raise ValueError("EEGDashCorpus needs at least one dataset id")
@@ -544,8 +516,6 @@ class EEGDashCorpus:
             dup = sorted(set(self.table.index[self.table.index.duplicated()]))
             raise ValueError(f"duplicate dataset ids in the corpus: {dup}")
         self.name: str | None = inferred_name
-        self.licence_tier: str | None = licence_tier
-        self.allowed_licences: frozenset[str] | None = allowed_licences
         self.cache_dir = Path(cache_dir or get_default_cache_dir())
         self.client = eeg_dash_instance
 
@@ -554,15 +524,13 @@ class EEGDashCorpus:
         cls,
         corpus_id: str,
         *,
-        licence_tier: str | None = None,
-        licences: Iterable[str] | None = None,
         cache_dir: str | Path | None = None,
         eeg_dash_instance: Any = None,
     ) -> EEGDashCorpus:
         """Instantiate a corpus from the EEGDash server (``GET /api/{db}/corpora/{id}``).
 
-        Allows new corpora and commercial/non-commercial splits registered on
-        ``data.eegdash.org`` to be resolved without shipping a new local CSV.
+        Allows new corpora registered on ``data.eegdash.org`` to be resolved
+        without shipping a new local CSV.
         """
         client = eeg_dash_instance
         if client is None:
@@ -606,8 +574,6 @@ class EEGDashCorpus:
             pd.DataFrame(rows),
             cache_dir=cache_dir,
             eeg_dash_instance=client,
-            licence_tier=licence_tier,
-            licences=licences,
             name=corpus_id,
         )
 
@@ -1045,40 +1011,9 @@ class EEGDashCorpus:
             )
         return self._get_client().get_corpus_bundle(self.name)
 
-    def licence_summary(self) -> dict[str, dict[str, Any]]:
-        """Summarize dataset counts, declared hours, and commercial tier by SPDX licence."""
-        lic_col = (
-            "licence"
-            if "licence" in self.table.columns
-            else ("license" if "license" in self.table.columns else None)
-        )
-        if lic_col is None:
-            return {}
-        commercial_set = LICENCE_TIERS["commercial"] or frozenset()
-        summary: dict[str, dict[str, Any]] = {}
-        for _, row in self.table.iterrows():
-            lic = str(row.get(lic_col, "")).strip() or "unknown"
-            bucket = summary.setdefault(
-                lic,
-                {
-                    "datasets": 0,
-                    "hours": 0.0,
-                    "commercial": lic in commercial_set,
-                },
-            )
-            bucket["datasets"] += 1
-            raw_hours = str(row.get("hours", "")).strip()
-            if raw_hours:
-                try:
-                    bucket["hours"] = round(bucket["hours"] + float(raw_hours), 2)
-                except ValueError:
-                    pass
-        return {k: summary[k] for k in sorted(summary)}
-
     def zarr_manifest(
         self,
         *,
-        licence_tier: str | None = None,
         licences: Iterable[str] | None = None,
         datasets: Iterable[str] | None = None,
         buckets: Iterable[str | int] | None = None,
@@ -1088,9 +1023,6 @@ class EEGDashCorpus:
 
         Parameters
         ----------
-        licence_tier : {"commercial", "permissive", "non-commercial", "all"}, optional
-            Named licence tier override. Defaults to the corpus's own
-            ``licence_tier`` when set.
         licences : iterable of str, optional
             Explicit SPDX licence identifiers to keep.
         datasets : iterable of str, optional
@@ -1109,17 +1041,10 @@ class EEGDashCorpus:
 
         """
         corpus_id = self.name or "corpus"
-        eff_tier = licence_tier if licence_tier is not None else self.licence_tier
-        eff_licences = (
-            licences
-            if licences is not None
-            else (None if eff_tier is not None else self.allowed_licences)
-        )
         client = None if manifest_url is not None else self._get_client()
         return fetch_zarr_manifest(
             corpus_id,
-            licence_tier=eff_tier,
-            licences=eff_licences,
+            licences=licences,
             datasets=datasets,
             buckets=buckets,
             manifest_url=manifest_url,
@@ -1130,7 +1055,6 @@ class EEGDashCorpus:
         self,
         dest: str | Path | None = None,
         *,
-        licence_tier: str | None = None,
         licences: Iterable[str] | None = None,
         datasets: Iterable[str] | None = None,
         buckets: Iterable[str | int] | None = None,
@@ -1145,8 +1069,6 @@ class EEGDashCorpus:
         ----------
         dest : str or Path, optional
             Destination directory. Defaults to ``<cache_dir>/<corpus_name>``.
-        licence_tier : {"commercial", "permissive", "non-commercial", "all"}, optional
-            Named licence tier override.
         licences : iterable of str, optional
             Explicit SPDX licence identifiers to keep.
         datasets : iterable of str, optional
@@ -1169,7 +1091,6 @@ class EEGDashCorpus:
 
         """
         manifest = self.zarr_manifest(
-            licence_tier=licence_tier,
             licences=licences,
             datasets=datasets,
             buckets=buckets,
@@ -1223,7 +1144,6 @@ class EEGDashCorpus:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the ``python -m eegdash.corpus`` command-line interface."""
     parser = argparse.ArgumentParser(
         prog="python -m eegdash.corpus",
         description="Plan, download, verify and report a corpus of EEGDash datasets.",

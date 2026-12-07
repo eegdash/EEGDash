@@ -17,7 +17,7 @@ authors = [
   { name = "Oren Shriki",         email = "shrikio@bgu.ac.il" },
   { name = "Arnaud Delorme",      email = "adelorme@ucsd.edu" },
 ]
-description     = "EEG-DaSh: an open data, tool, and compute resource — a Python library and catalog for 700+ BIDS-first EEG, MEG, fNIRS, EMG, and iEEG datasets, ML-ready via PyTorch"
+description     = "EEG-DaSh: an open data, tool, and compute resource — a Python library and catalog for 950+ BIDS-first EEG, MEG, iEEG, fNIRS, and EMG datasets, ML-ready via PyTorch"
 readme          = "README.md"
 license         = "BSD-3-Clause"
 requires-python = ">=3.11"

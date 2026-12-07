@@ -11,7 +11,7 @@
 Quick Start Guide
 =================
 
-EEGDash is two things at once: a **metadata index** over 700+ BIDS-curated
+EEGDash is two things at once: a **metadata index** over 950+ BIDS-curated
 EEG/MEG datasets that you can query without ever downloading a byte, and a
 **dataset loader** that materialises matching recordings into a
 PyTorch-compatible :class:`~eegdash.api.EEGDashDataset`. The same library
@@ -236,7 +236,7 @@ trail.
       :link-type: doc
       :columns: 12 6 6 3
 
-      Search the 700+ BIDS-first datasets across EEG, MEG, fNIRS, EMG
+      Search the 950+ BIDS-first datasets across EEG, iEEG, MEG, fNIRS, and EMG
       and iEEG modalities, with per-dataset cohort statistics, sampling
       rates, and ready-to-use class IDs.
 

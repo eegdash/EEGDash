@@ -1,10 +1,10 @@
 :hide_sidebar: true
 :html_theme.sidebar_secondary.remove: true
 :html_theme.sidebar_primary.remove: true
-:og:description: Browse 700+ BIDS-first EEG/MEG datasets in the EEGDash Python catalog. Filter by modality, task, subjects, and licence; load any row with a single line of Python.
+:og:description: Browse |datasets_plus| BIDS-first EEG, iEEG, MEG, fNIRS, and EMG datasets in the EEGDash Python catalog. Filter by modality, task, subjects, and licence; load any row with a single line of Python.
 
 .. meta::
-   :description: Browse 700+ BIDS-first EEG/MEG datasets in the EEGDash Python catalog. Filter by modality, task, subjects, and licence; load any row with a single line of Python.
+   :description: Browse |datasets_plus| BIDS-first EEG, iEEG, MEG, fNIRS, and EMG datasets in the EEGDash Python catalog. Filter by modality, task, subjects, and licence; load any row with a single line of Python.
 
 .. _data_summary:
 
@@ -46,7 +46,7 @@
 Datasets Catalog
 ================
 
-EEG-DaSh is a data-sharing archive for MEEG (EEG, MEG) recordings contributed by collaborating labs. It preserves publicly funded research data and exposes it in a form that machine learning and deep learning workflows can use directly.
+EEG-DaSh is a data-sharing archive for neurophysiological (EEG, iEEG, MEG, fNIRS, and EMG) recordings contributed by collaborating labs and public repositories. It preserves publicly funded research data and exposes it in a form that machine learning and deep learning workflows can use directly.
 
 
 .. grid:: 1 2 2 4

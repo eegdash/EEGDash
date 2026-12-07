@@ -386,4 +386,6 @@ def test_countup_settles_once_and_headlines_keep_ink():
     assert "el.dataset.counted" in js  # one settle per numeral, ever
     assert (
         ".corpus-tk-card:visited" in css
-    )  # visited cards keep EEGDash ink, not theme violet
+        and ".corpus-pill-main:visited" in css
+        and '.corpus-subnav a[aria-current="page"]:visited' in css
+    )  # visited cards and active/CTA pills keep contrast, not theme visited-link ink

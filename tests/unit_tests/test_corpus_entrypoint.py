@@ -144,7 +144,13 @@ _FILE_LIST = (
 
 
 @pytest.mark.parametrize(
-    "subset", [{"datasets": ["ds001"]}, {"buckets": [0]}, {"licences": ["CC0-1.0"]}]
+    "subset",
+    [
+        {"datasets": ["ds001"]},
+        {"datasets": "ds001"},  # a bare string is one dataset, not its characters
+        {"buckets": [0]},
+        {"licences": ["CC0-1.0"]},
+    ],
 )
 def test_zarr_file_list_keeps_the_files_without_a_bucket_under_every_filter(
     monkeypatch, subset
@@ -167,6 +173,10 @@ def test_zarr_file_list_refuses_unsafe_paths_and_filters_without_buckets(
     assert file_list.total_bytes == 77
     assert file_list.buckets == ["0", "1"]
     assert file_list.licence_counts == {"CC-BY-NC-4.0": 1, "CC0-1.0": 1}
+    with pytest.raises(ValueError, match=r"no file has the dataset \['ds999'\]"):
+        corpus.zarr_file_list(datasets=["ds001", "ds999"])
+    with pytest.raises(ValueError, match=r"no file has the bucket \['7'\]"):
+        corpus.zarr_file_list(buckets=[7])
 
     corpus = _corpus(monkeypatch, f"path,size,sha256\n../escape.json,1,{H}\n")
     with pytest.raises(ValueError, match="Unsafe relative path"):

@@ -109,9 +109,9 @@ class ZarrFileList:
 
         The files without a bucket (the store's root ``zarr.json`` and the tables
         beside the store, which :func:`eegdash.corpus_merge.merge_parts` reads
-        with ``base=``) are kept whatever the filter. Raises ``ValueError`` when
-        a filter is given and no file has a bucket (a list without a ``bucket``
-        column).
+        with ``base=``) are kept whatever the filter. A bare string is one value.
+        Raises ``ValueError`` for a value no file has, and when a filter is given
+        and no file has a bucket (a list without a ``bucket`` column).
 
         Parameters
         ----------
@@ -130,12 +130,19 @@ class ZarrFileList:
         """
         keep = {"licence": licences, "dataset": datasets, "bucket": buckets}
         keep = {
-            k: {str(x).strip() for x in v} for k, v in keep.items() if v is not None
+            k: {str(x).strip() for x in ([v] if isinstance(v, str) else v)}
+            for k, v in keep.items()
+            if v is not None
         }
         if keep and not any(f.bucket for f in self.files):
             raise ValueError(
                 f"{self.corpus_id}: the file list has no bucket column to filter on"
             )
+        for k, wanted in keep.items():
+            if unknown := wanted - {getattr(f, k) for f in self.files}:
+                raise ValueError(
+                    f"{self.corpus_id}: no file has the {k} {sorted(unknown)}"
+                )
         files = tuple(
             f
             for f in self.files

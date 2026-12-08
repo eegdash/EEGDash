@@ -49,6 +49,13 @@ import pandas as pd
 from . import downloader
 from .const import CORPUS_EEG_EXTENSIONS, LOCAL_DATASET_ID
 from .corpus_merge import MergeReport, merge_parts
+from .corpus_store import (
+    ZarrCorpusMetadata,
+    ZarrDownloadReport,
+    ZarrFileList,
+    download_zarr_files,
+    fetch_zarr_file_list,
+)
 from .dataset._source_inference import nemar_twin_of
 from .logging import logger
 from .paths import get_default_cache_dir
@@ -435,14 +442,27 @@ class CorpusReport:
 
 
 class EEGDashCorpus:
-    """Manage datasets in a shared EEGDash cache.
+    """Manage a corpus of EEGDash datasets and pre-converted Zarr stores.
 
-    *source* is a shipped corpus name, one or more dataset ids, or a CSV with a
-    ``dataset_id`` column. Multiple ids can be a sequence or a comma-separated
-    string. An optional ``n_subjects`` column sets the expected
-    minimum subject count. *cache_dir* defaults to
-    :func:`eegdash.paths.get_default_cache_dir`. The optional catalogue client
-    (*eeg_dash_instance*) is created on demand for online operations.
+    *source* is a shipped corpus name, one or more dataset ids, a DataFrame,
+    or a CSV with a ``dataset_id`` column. Multiple ids can be a sequence or a
+    comma-separated string. An optional ``n_subjects`` column sets the expected
+    minimum subject count.
+
+    Parameters
+    ----------
+    source : str, Path, DataFrame, or sequence of str
+        Corpus name (e.g. ``"eegdash-corpus-v0"``), path to a corpus CSV,
+        DataFrame with a ``dataset_id`` column, or sequence of dataset ids.
+    cache_dir : str or Path, optional
+        Local cache root. Defaults to :func:`eegdash.paths.get_default_cache_dir`.
+    eeg_dash_instance : EEGDash, optional
+        Catalogue client created on demand for online operations.
+    name : str, optional
+        Explicit corpus identifier used by :meth:`bundle` and
+        :meth:`zarr_file_list`. Inferred automatically for shipped or server
+        corpora.
+
     """
 
     def __init__(
@@ -451,7 +471,9 @@ class EEGDashCorpus:
         *,
         cache_dir: str | Path | None = None,
         eeg_dash_instance: Any = None,
+        name: str | None = None,
     ):
+        inferred_name: str | None = name
         if isinstance(source, str):
             path, named = Path(source), _CORPORA / f"{source}.csv"
             try:
@@ -460,6 +482,8 @@ class EEGDashCorpus:
                 table_path = None
             dataset_id = source.strip()
             if table_path is not None:
+                if inferred_name is None and table_path == named:
+                    inferred_name = dataset_id
                 source = table_path
             elif (
                 path.name == source
@@ -472,9 +496,15 @@ class EEGDashCorpus:
                 known = sorted(p.stem for p in _CORPORA.glob("*.csv"))
                 raise ValueError(f"{source!r} is neither a file nor a corpus: {known}")
         if isinstance(source, Path):
+            if inferred_name is None:
+                inferred_name = source.stem
             table = pd.read_csv(source, dtype=str, keep_default_na=False)
             if "dataset_id" not in table.columns:
                 raise ValueError(f"{source}: a corpus table needs a dataset_id column")
+        elif isinstance(source, pd.DataFrame):
+            table = source.copy()
+            if "dataset_id" not in table.columns:
+                raise ValueError("a corpus table needs a dataset_id column")
         else:
             table = pd.DataFrame({"dataset_id": list(source)})
         table["dataset_id"] = table["dataset_id"].astype(str).str.strip()
@@ -485,8 +515,67 @@ class EEGDashCorpus:
         if self.table.index.has_duplicates:
             dup = sorted(set(self.table.index[self.table.index.duplicated()]))
             raise ValueError(f"duplicate dataset ids in the corpus: {dup}")
+        self.name: str | None = inferred_name
         self.cache_dir = Path(cache_dir or get_default_cache_dir())
         self.client = eeg_dash_instance
+
+    @classmethod
+    def from_server(
+        cls,
+        corpus_id: str,
+        *,
+        cache_dir: str | Path | None = None,
+        eeg_dash_instance: Any = None,
+    ) -> EEGDashCorpus:
+        """Instantiate a corpus from the EEGDash server (``GET /api/{db}/corpora/{id}``).
+
+        Allows new corpora registered on ``data.eegdash.org`` to be resolved
+        without shipping a new local CSV.
+        """
+        client = eeg_dash_instance
+        if client is None:
+            from .api import EEGDash  # noqa: PLC0415
+
+            client = EEGDash()
+        doc = client.get_corpus(corpus_id)
+        if not doc:
+            raise LookupError(
+                f"Corpus {corpus_id!r} was not found on the EEGDash server"
+            )
+        rows: list[dict[str, str]] = []
+        for entry in doc.get("datasets") or ():
+            if not isinstance(entry, dict):
+                continue
+            dsid = str(entry.get("dataset_id") or "").strip()
+            if not dsid:
+                continue
+            if (
+                entry.get("access") == "private"
+                or entry.get("visibility") == "restricted"
+            ):
+                continue
+            rows.append(
+                {
+                    "dataset_id": dsid,
+                    "eegdash_id": str(entry.get("served_as") or dsid),
+                    "short_name": str(entry.get("short_name") or ""),
+                    "name": str(entry.get("name") or ""),
+                    "paradigm": str(entry.get("paradigm") or ""),
+                    "archive": str(entry.get("archive") or ""),
+                    "n_subjects": str(entry.get("n_subjects") or ""),
+                    "hours": str(entry.get("hours") or ""),
+                    "licence": str(entry.get("licence") or entry.get("license") or ""),
+                    "distribution": str(entry.get("distribution") or ""),
+                }
+            )
+        if not rows:
+            raise ValueError(f"Server corpus {corpus_id!r} contains no public datasets")
+        return cls(
+            pd.DataFrame(rows),
+            cache_dir=cache_dir,
+            eeg_dash_instance=client,
+            name=corpus_id,
+        )
 
     def _root(self, dsid: str) -> Path:
         """The cache folder of *dsid*, offline: its NEMAR twin's when the plan wrote there."""
@@ -901,6 +990,134 @@ class EEGDashCorpus:
             link=link,
             licences=licences,
         )
+
+    def _get_client(self) -> Any:
+        if self.client is None:
+            from .api import EEGDash  # noqa: PLC0415
+
+            self.client = EEGDash()
+        return self.client
+
+    def bundle(self) -> dict[str, Any] | None:
+        """Fetch the server-hosted ``CorpusBundle`` lockfile for this corpus.
+
+        Returns counts, licence and paradigm breakdowns, Parquet/Croissant
+        artifact URLs, and ``external_artifacts`` (including AWS S3 Zarr file
+        lists when published on ``data.eegdash.org``).
+        """
+        if not self.name:
+            raise ValueError(
+                "bundle() requires a named corpus (e.g. 'eegdash-corpus-reve-v0')"
+            )
+        return self._get_client().get_corpus_bundle(self.name)
+
+    def zarr_file_list(
+        self,
+        *,
+        licences: Iterable[str] | None = None,
+        datasets: Iterable[str] | None = None,
+        buckets: Iterable[str | int] | None = None,
+    ) -> ZarrFileList:
+        """Fetch and filter the hosted Zarr store file list for this corpus.
+
+        Parameters
+        ----------
+        licences : iterable of str, optional
+            Explicit SPDX licence identifiers to keep.
+        datasets : iterable of str, optional
+            Restrict the file list to specific dataset identifiers.
+        buckets : iterable of str or int, optional
+            Restrict the file list to specific Zarr bucket identifiers.
+
+        Returns
+        -------
+        ZarrFileList
+            Filtered file list ready for inspection or :meth:`download_zarr`.
+
+        """
+        if not self.name:
+            raise ValueError(
+                "zarr_file_list() requires a named corpus (e.g. 'eegdash-corpus-reve-v0')"
+            )
+        return fetch_zarr_file_list(
+            self.name,
+            licences=licences,
+            datasets=datasets,
+            buckets=buckets,
+            client=self._get_client(),
+        )
+
+    def download_zarr(
+        self,
+        dest: str | Path | None = None,
+        *,
+        licences: Iterable[str] | None = None,
+        datasets: Iterable[str] | None = None,
+        buckets: Iterable[str | int] | None = None,
+        n_jobs: int = 8,
+        verify: str = "size",
+    ) -> ZarrDownloadReport:
+        """Download the pre-converted Zarr v3 store (or a licence/bucket subset).
+
+        Parameters
+        ----------
+        dest : str or Path, optional
+            Destination directory. Defaults to ``<cache_dir>/<corpus_name>``.
+        licences : iterable of str, optional
+            Explicit SPDX licence identifiers to keep.
+        datasets : iterable of str, optional
+            Restrict downloads to specific dataset identifiers.
+        buckets : iterable of str or int, optional
+            Restrict downloads to specific Zarr bucket identifiers.
+        n_jobs : int, default 8
+            Number of parallel download worker threads.
+        verify : {"size", "hash"}, default "size"
+            Check of a file already on disk and of each download: its size, or
+            its size and SHA-256.
+
+        Returns
+        -------
+        ZarrDownloadReport
+            Counts of downloaded and skipped files.
+
+        Raises
+        ------
+        OSError
+            When a file fails, after every file was tried; a rerun resumes.
+
+        """
+        file_list = self.zarr_file_list(
+            licences=licences,
+            datasets=datasets,
+            buckets=buckets,
+        )
+        target = Path(dest) if dest is not None else self.cache_dir / self.name
+        return download_zarr_files(file_list, target, n_jobs=n_jobs, verify=verify)
+
+    def open_zarr(self, store_path: str | Path | None = None) -> ZarrCorpusMetadata:
+        """Read the root metadata of a local pre-converted Zarr v3 store.
+
+        Parameters
+        ----------
+        store_path : str or Path, optional
+            Path to ``<corpus>.zarr``. Defaults to
+            ``<cache_dir>/<corpus_name>/<corpus_name>.zarr``, where
+            :meth:`download_zarr` puts it.
+
+        Returns
+        -------
+        ZarrCorpusMetadata
+            The store's datasets, licences, buckets and sample count.
+
+        """
+        if store_path is None:
+            if not self.name:
+                raise ValueError(
+                    "open_zarr() requires a store_path or a named corpus "
+                    "(e.g. 'eegdash-corpus-reve-v0')"
+                )
+            store_path = self.cache_dir / self.name / f"{self.name}.zarr"
+        return ZarrCorpusMetadata(store_path)
 
     def records(self) -> Iterator[Any]:
         """Every recording (:class:`EEGDashRaw`) of every dataset, offline."""

@@ -324,4 +324,5 @@ Cite every dataset whose buckets you use as well: the release's
 
    Introduction <introduction>
    EEGDash Corpus v0 <v0>
+   EEGDash Corpus reve-v0 <reve_v0>
    Pretraining REVE <pretraining_reve>

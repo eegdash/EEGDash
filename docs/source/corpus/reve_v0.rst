@@ -15,11 +15,6 @@ EEGDash Corpus reve-v0
 :class:`~eegdash.corpus.EEGDashCorpus`, which reads the corpus record on the EEGDash
 server for the file list and the bucket.
 
-.. note::
-
-   Until the corpus record is published on the EEGDash server,
-   ``zarr_file_list()`` and ``download_zarr()`` raise ``LookupError``.
-
 1. What it holds
 ================
 

@@ -341,7 +341,7 @@ class EEGDash:
         Parameters
         ----------
         corpus_id : str
-            Corpus identifier (e.g., ``"eegdash-corpus-v0"``).
+            Corpus identifier (e.g., ``"eegdash-corpus-reve-v0"``).
 
         Returns
         -------
@@ -357,7 +357,7 @@ class EEGDash:
         Parameters
         ----------
         corpus_id : str
-            Corpus identifier (e.g., ``"eegdash-corpus-v0"``).
+            Corpus identifier (e.g., ``"eegdash-corpus-reve-v0"``).
 
         Returns
         -------

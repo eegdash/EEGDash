@@ -1007,7 +1007,7 @@ class EEGDashCorpus:
         """
         if not self.name:
             raise ValueError(
-                "bundle() requires a named corpus (e.g. 'eegdash-corpus-v0')"
+                "bundle() requires a named corpus (e.g. 'eegdash-corpus-reve-v0')"
             )
         return self._get_client().get_corpus_bundle(self.name)
 
@@ -1037,7 +1037,7 @@ class EEGDashCorpus:
         """
         if not self.name:
             raise ValueError(
-                "zarr_file_list() requires a named corpus (e.g. 'eegdash-corpus-v0')"
+                "zarr_file_list() requires a named corpus (e.g. 'eegdash-corpus-reve-v0')"
             )
         return fetch_zarr_file_list(
             self.name,
@@ -1114,7 +1114,7 @@ class EEGDashCorpus:
             if not self.name:
                 raise ValueError(
                     "open_zarr() requires a store_path or a named corpus "
-                    "(e.g. 'eegdash-corpus-v0')"
+                    "(e.g. 'eegdash-corpus-reve-v0')"
                 )
             store_path = self.cache_dir / self.name / f"{self.name}.zarr"
         return ZarrCorpusMetadata(store_path)

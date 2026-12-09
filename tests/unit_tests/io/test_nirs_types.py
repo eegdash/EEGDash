@@ -1,10 +1,10 @@
-"""eegdash.io.bids: channels.tsv fNIRS types MNE-BIDS 0.20 reads as ``misc``.
+"""channels.tsv fNIRS types, read through EEGDash: MNE-BIDS 0.20 read them as ``misc``.
 
 One processed SNIRF file per case, laid out like the nm000641 (HbO/HbR) and
 nm000714 (optical density) deposits. MNE's SNIRF reader types the channels
-``hbo``/``hbr``/``fnirs_od``; ``mne_bids.read_raw_bids`` then applies
-channels.tsv, whose ``NIRSCWHBO``, ``NIRSCWHBR`` and ``NIRSCWOPTICALDENSITY``
-it does not know, and the channels become ``misc``.
+``hbo``/``hbr``/``fnirs_od``; ``mne_bids.read_raw_bids`` then applies channels.tsv,
+whose ``NIRSCWHBO``, ``NIRSCWHBR`` and ``NIRSCWOPTICALDENSITY`` MNE-BIDS 0.20 did not
+know (EEGDash patched the mapping). MNE-BIDS 0.21 maps them; kept as regression tests.
 """
 
 from __future__ import annotations
@@ -109,7 +109,7 @@ def test_read_raw_bids_keeps_nirs_types(tmp_path, case):
     snirf = mne.io.read_raw_snirf(bids_path.fpath)
     assert snirf.get_channel_types() == mne_types  # MNE's own reader knows them
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")  # "No BIDS -> MNE mapping found"
+        warnings.simplefilter("ignore")
         plain = mne_bids.read_raw_bids(bids_path, verbose="error")
     with tolerant():
         raw = mne_bids.read_raw_bids(bids_path, verbose="error")
@@ -119,18 +119,13 @@ def test_read_raw_bids_keeps_nirs_types(tmp_path, case):
     np.testing.assert_array_equal(raw.get_data(), snirf.get_data())
 
 
-def test_mapping_only_adds_types():
-    """The patch adds the three fNIRS types and leaves MNE-BIDS's own entries."""
-    stock = mne_bids_read._get_ch_type_mapping("bids", "mne")
-    with tolerant():
-        patched = mne_bids_read._get_ch_type_mapping("bids", "mne")
-        to_bids = mne_bids_read._get_ch_type_mapping("mne", "bids")
-        assert patched == mne_bids_read._get_ch_type_mapping("bids", to="mne")
-    assert {k: patched[k] for k in stock} == stock
+def test_mne_bids_maps_the_fnirs_types():
+    """MNE-BIDS 0.21 maps the three fNIRS types itself, and tolerant() leaves its mapping."""
+    stock = _get_ch_type_mapping("bids", "mne")
     nirs = {"NIRSCWHBO": "hbo", "NIRSCWHBR": "hbr", "NIRSCWOPTICALDENSITY": "fnirs_od"}
-    assert {k: patched.get(k) for k in nirs} == nirs
-    assert to_bids == _get_ch_type_mapping("mne", "bids")
-    assert mne_bids_read._get_ch_type_mapping("bids", "mne") == stock
+    assert {k: stock.get(k) for k in nirs} == nirs
+    with tolerant():
+        assert mne_bids_read._get_ch_type_mapping("bids", "mne") == stock
 
 
 def _channels_tsv(path, names, types):

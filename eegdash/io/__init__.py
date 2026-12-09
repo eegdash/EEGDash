@@ -20,7 +20,7 @@ import mne
 from . import bids, brainvision, ctf, edf, eeglab, mef, nwb, snirf
 
 # extension: (name in mne.io, eegdash reader, upstream status). The extensions are
-# MNE-BIDS 0.20's ``config.reader`` (lower-cased) plus ``.nwb``; the client keeps
+# MNE-BIDS's ``config.reader`` (the same in 0.20 and 0.21) (lower-cased) plus ``.nwb``; the client keeps
 # only records with one of them.
 READERS = {
     ".con": ("read_raw_kit", None, "mne"),

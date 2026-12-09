@@ -50,11 +50,13 @@ from . import downloader
 from .const import CORPUS_EEG_EXTENSIONS, LOCAL_DATASET_ID
 from .corpus_merge import MergeReport, merge_parts
 from .corpus_store import (
+    LicenceTermsNotAccepted,
     ZarrCorpusMetadata,
     ZarrDownloadReport,
     ZarrFileList,
     download_zarr_files,
     fetch_zarr_file_list,
+    licence_terms,
 )
 from .dataset._source_inference import nemar_twin_of
 from .logging import logger
@@ -1056,8 +1058,12 @@ class EEGDashCorpus:
         buckets: Iterable[str | int] | None = None,
         n_jobs: int = 8,
         verify: str = "size",
+        accept_licences: bool = False,
     ) -> ZarrDownloadReport:
         """Download the pre-converted Zarr v3 store (or a licence/bucket subset).
+
+        The datasets keep their own licences; no file of the store is downloaded
+        until ``accept_licences=True`` accepts them (the terms are in the error).
 
         Parameters
         ----------
@@ -1074,6 +1080,8 @@ class EEGDashCorpus:
         verify : {"size", "hash"}, default "size"
             Check of a file already on disk and of each download: its size, or
             its size and SHA-256.
+        accept_licences : bool, default False
+            Accept the licences of the datasets downloaded. Required.
 
         Returns
         -------
@@ -1082,6 +1090,8 @@ class EEGDashCorpus:
 
         Raises
         ------
+        LicenceTermsNotAccepted
+            Without ``accept_licences=True``; its message gives the terms.
         OSError
             When a file fails, after every file was tried; a rerun resumes.
 
@@ -1091,6 +1101,12 @@ class EEGDashCorpus:
             datasets=datasets,
             buckets=buckets,
         )
+        terms = licence_terms(file_list)
+        if accept_licences is not True:
+            raise LicenceTermsNotAccepted(
+                f"{terms}\nPass accept_licences=True to accept these terms and download."
+            )
+        logger.info("Licences accepted: %s", terms)
         target = Path(dest) if dest is not None else self.cache_dir / self.name
         return download_zarr_files(file_list, target, n_jobs=n_jobs, verify=verify)
 

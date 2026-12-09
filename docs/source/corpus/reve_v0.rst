@@ -62,9 +62,18 @@ with every subset.
    files = corpus.zarr_file_list(datasets=["nm000115"])
    print(len(files.files), files.total_bytes)        # what a download would fetch
 
-   corpus.download_zarr(datasets=["nm000115"])       # one dataset's buckets
-   corpus.download_zarr(buckets=[0, 1], verify="hash")
-   corpus.download_zarr()                            # everything, 3.75 TB
+   corpus.download_zarr(datasets=["nm000115"], accept_licences=True)   # one dataset's buckets
+   corpus.download_zarr(buckets=[0, 1], verify="hash", accept_licences=True)
+   corpus.download_zarr(accept_licences=True)                          # everything, 3.75 TB
+
+The corpus has no licence of its own: each dataset keeps its own, and nothing is
+relicensed. A download reads the record and its file list but fetches no file of the
+store until ``accept_licences=True`` is passed; without it, ``LicenceTermsNotAccepted``
+gives the terms of what would be downloaded: the licences it holds, with how many
+datasets each, and what using them together means (credit for the CC-BY datasets;
+non-commercial use, share-alike or the GPL's terms when a dataset under such a licence
+is included). For the whole store these are the licences of the record's statement: CC0-1.0 (52 datasets), CC-BY-4.0 (12), CC-BY-SA-4.0 (12), GPL-3.0 (1) and
+CC-BY-NC-4.0 (1).
 
 The files go to ``<cache_dir>/eegdash-corpus-reve-v0/``: the store in
 ``eegdash-corpus-reve-v0.zarr`` and the tables beside it. A file already there with its

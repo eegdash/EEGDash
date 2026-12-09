@@ -38,6 +38,54 @@ def _validate_relpath(relpath: str) -> str:
     return pure.as_posix()
 
 
+class LicenceTermsNotAccepted(RuntimeError):
+    """Raised by :meth:`EEGDashCorpus.download_zarr` until ``accept_licences=True`` is passed."""
+
+
+def licence_terms(file_list: "ZarrFileList") -> str:
+    """The terms of a download: the licences of the datasets it holds, with what using them together means.
+
+    A corpus has no licence of its own: each dataset keeps its own, and nothing is relicensed.
+    The duties named are those of the Creative Commons (attribution, ``-NC``, ``-SA``,
+    ``-ND``) and GNU (``GPL``, ``LGPL``, ``AGPL``) licence families; any other licence is
+    listed by name only. A dataset with no listed licence is named, so it is not missed.
+    """
+    counts = file_list.licence_counts
+    datasets = file_list.datasets
+    if not datasets:
+        return (
+            "This file list names no dataset or licence: check each dataset's licence "
+            "before using the files, as nothing is relicensed."
+        )
+    unlicensed = sorted(
+        set(datasets) - {f.dataset for f in file_list.files if f.licence}
+    )
+    listed = ", ".join(f"{lic} ({n})" for lic, n in counts.items())
+    if unlicensed:
+        listed += (
+            ", " if listed else ""
+        ) + f"none listed ({len(unlicensed)}: {', '.join(unlicensed)})"
+    upper = [lic.upper() for lic in counts]
+    duties = []
+    if any(lic.startswith("CC-BY") for lic in upper):
+        duties.append("credit the datasets under a CC-BY licence")
+    if any("-NC" in lic for lic in upper):
+        duties.append("non-commercial use only (the -NC licences)")
+    if any("-SA" in lic for lic in upper):
+        duties.append("share-alike (the -SA licences)")
+    if any("-ND" in lic for lic in upper):
+        duties.append("no derivatives (the -ND licences)")
+    if any("GPL" in lic for lic in upper):
+        duties.append("the GNU licence's terms for the GPL-family datasets")
+    n = len(datasets)
+    return (
+        f"This download holds {n} dataset{'' if n == 1 else 's'}, each under its own licence: {listed}. "
+        "Nothing is relicensed: by accepting you agree to abide by every one of them"
+        + (": " + "; ".join(duties) if duties else "")
+        + ". Each file's licence is in the file list, each dataset's in the corpus's -licences.csv."
+    )
+
+
 @dataclass(frozen=True)
 class ZarrFileEntry:
     """One file in a pre-converted Zarr v3 store file list."""

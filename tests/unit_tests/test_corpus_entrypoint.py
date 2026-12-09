@@ -15,6 +15,7 @@ from botocore.exceptions import ClientError
 from eegdash import EEGDash, EEGDashCorpus, downloader
 from eegdash.corpus_convert import WINDOW, Bank, Prepared, ZarrGroupWriter
 from eegdash.corpus_merge import merge_parts
+from eegdash.corpus_store import LicenceTermsNotAccepted, licence_terms
 from eegdash.http_api_client import EEGDashAPIClient
 
 
@@ -256,7 +257,17 @@ def test_download_zarr_resumes_verifies_and_raises_naming_the_failed_file(
     store = tmp_path / "eegdash-corpus-v0" / "eegdash-corpus-v0.zarr"
     chunk = store / "0/data/c/0"
 
-    rep = corpus.download_zarr(n_jobs=2, verify="hash")
+    # no store file is fetched until the licences are accepted; the error gives the terms
+    with pytest.raises(
+        LicenceTermsNotAccepted,
+        match=r"(?s)1 dataset, .*CC0-1.0 \(1\).*accept_licences=True",
+    ):
+        corpus.download_zarr()
+    with pytest.raises(LicenceTermsNotAccepted):  # only True itself accepts
+        corpus.download_zarr(accept_licences="yes")
+    assert s3.calls == [] and not store.exists()
+
+    rep = corpus.download_zarr(n_jobs=2, verify="hash", accept_licences=True)
     assert (rep.downloaded, rep.skipped, rep.bytes_downloaded) == (2, 0, 34)
     assert (store / "zarr.json").read_bytes() == root_bytes
 
@@ -264,8 +275,8 @@ def test_download_zarr_resumes_verifies_and_raises_naming_the_failed_file(
     # skipped by the size check and fetched again by the hash check
     s3.calls.clear()
     chunk.write_bytes(b"x" * len(chunk_bytes))
-    assert corpus.download_zarr().skipped == 2 and s3.calls == []
-    assert corpus.download_zarr(verify="hash").downloaded == 1
+    assert corpus.download_zarr(accept_licences=True).skipped == 2 and s3.calls == []
+    assert corpus.download_zarr(verify="hash", accept_licences=True).downloaded == 1
     assert chunk.read_bytes() == chunk_bytes
 
     # a missing object, a short one, then a botocore error that is no OSError:
@@ -278,15 +289,19 @@ def test_download_zarr_resumes_verifies_and_raises_naming_the_failed_file(
         if stored is not None:
             s3.objects[key] = stored
         with pytest.raises(OSError, match="1 of 2 files .*0/data/c/0"):
-            corpus.download_zarr()
+            corpus.download_zarr(accept_licences=True)
         assert list(chunk.parent.iterdir()) == []
         assert (store / "zarr.json").read_bytes() == root_bytes
     s3.objects[key] = chunk_bytes
     s3.calls.clear()
-    assert corpus.download_zarr().downloaded == 1 and s3.calls == [key]
+    assert corpus.download_zarr(accept_licences=True).downloaded == 1 and s3.calls == [
+        key
+    ]
 
     with pytest.raises(ValueError, match="s3://"):
-        _corpus(monkeypatch, csv_text, base_url="https://host/").download_zarr(tmp_path)
+        _corpus(monkeypatch, csv_text, base_url="https://host/").download_zarr(
+            tmp_path, accept_licences=True
+        )
 
 
 def test_open_zarr_reads_the_metadata_of_a_merged_store(tmp_path: Path):
@@ -312,3 +327,44 @@ def test_open_zarr_reads_the_metadata_of_a_merged_store(tmp_path: Path):
     assert [b["licence"] for b in meta.buckets(datasets=["ds999902"])] == [
         "CC-BY-NC-4.0"
     ]
+
+
+def test_licence_terms_name_each_licence_and_its_duties(monkeypatch):
+    """The terms come from the file list: the licences present, and non-commercial, share-alike, GPL duties only when present."""
+    from eegdash.corpus_store import ZarrFileEntry, ZarrFileList
+
+    def terms(*lics):
+        files = tuple(
+            ZarrFileEntry(
+                path=f"s.zarr/{i}/x",
+                size=1,
+                sha256="0" * 64,
+                bucket=str(i),
+                dataset=f"d{i}",
+                licence=lic,
+            )
+            for i, lic in enumerate(lics)
+        )
+        return licence_terms(
+            ZarrFileList(corpus_id="c", files=files, base_url="s3://b/c/")
+        )
+
+    t = terms("CC0-1.0", "CC0-1.0", "CC-BY-NC-4.0", "CC-BY-SA-4.0", "GPL-3.0")
+    assert "5 datasets" in t and "CC0-1.0 (2)" in t and "credit the datasets" in t
+    assert "non-commercial" in t and "share-alike" in t and "GNU licence's terms" in t
+    plain = terms("CC0-1.0", "CC-BY-4.0")
+    assert "credit the datasets" in plain
+    assert not any(
+        w in plain for w in ("non-commercial", "share-alike", "derivatives", "GNU")
+    )
+    assert "credit" not in terms("CC0-1.0") and "derivatives" in terms("cc-by-nd-4.0")
+    assert "GNU" in terms("LGPL-3.0-only") and "share-alike" in terms("CC-BY-NC-SA-4.0")
+    # a dataset with no listed licence is named; a list with no dataset column says so
+    assert "none listed (1: d1)" in terms("CC0-1.0", None) and "2 datasets" in terms(
+        "CC0-1.0", None
+    )
+    bare = ZarrFileList(
+        corpus_id="c",
+        files=(ZarrFileEntry(path="s.zarr/zarr.json", size=1, sha256="0" * 64),),
+    )
+    assert "names no dataset or licence" in licence_terms(bare)

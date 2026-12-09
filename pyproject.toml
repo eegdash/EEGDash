@@ -57,8 +57,9 @@ dependencies = [
   "eeglabio",
   # 1.13: read_raw_mef with session reuse (mne-python#13610, #14254);
   # mne_bids 0.20 maps .mefd to it. Floors = the versions tested.
+  # <0.21: io.bids wraps private MNE-BIDS helpers that 0.21 changed (``inherit=``).
   "mne>=1.13.2",
-  "mne_bids>=0.20.0",
+  "mne_bids>=0.20.0,<0.21",
   # mne.io.read_raw_mef imports it lazily and mne does not depend on it.
   # Wheels for cp311+ on linux x86_64, macOS universal2 and win_amd64.
   "pymef",

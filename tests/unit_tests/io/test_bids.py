@@ -1,7 +1,8 @@
-"""eegdash.io.bids: sidecars MNE-BIDS 0.20's read_raw_bids refuses, read under tolerant().
+"""eegdash.io.bids: sidecars broken the way NEMAR deposits break them, read under tolerant().
 
-One BrainVision iEEG file per case; only ieeg.json / events.tsv are broken the way
-NEMAR deposits break them. ``mne_bids.read_raw_bids`` fails on each, ours reads it.
+One BrainVision iEEG file per case; only ieeg.json / events.tsv / participants.tsv
+are broken. The epoched case still needs EEGDash's fix; the others MNE-BIDS 0.21
+reads itself (EEGDash patched them in 0.20), kept as regression tests.
 """
 
 import json
@@ -73,12 +74,17 @@ def test_epoched_continuous_container_reads_as_raw(tmp_path):
     assert sorted(set(raw.annotations.description)) == ["stim", "trial"]
 
 
+def test_only_set_is_read_as_epochs():
+    """A continuous .fif (or .vhdr, .edf) flagged epoched is read as Raw; MNE-BIDS 0.21 lists .fif too."""
+    from mne_bids import read as mne_bids_read
+
+    with tolerant():
+        assert mne_bids_read._EPOCHED_EXTS == {".set"}
+
+
 def test_reserved_events_column_is_renamed(tmp_path):
     events = "onset\tduration\ttrial_type\tdescription\n1.0\t0.5\tgo\tleft hand\n"
     bp = _write(tmp_path / "ds", events=events)  # nm000536
-    with pytest.raises(ValueError, match="reserved"):
-        read_raw_bids(bp, verbose="ERROR")
-
     with tolerant():
         raw = read_raw_bids(bp, verbose="ERROR")
 
@@ -88,9 +94,6 @@ def test_reserved_events_column_is_renamed(tmp_path):
 def test_negative_duration_becomes_zero(tmp_path):
     events = "onset\tduration\ttrial_type\n2.0\t0.5\tgo\n9.0\t-1.0\tphoneme\n"
     bp = _write(tmp_path / "ds", events=events)  # on004703
-    with pytest.raises(AssertionError):
-        read_raw_bids(bp, verbose="ERROR")
-
     with tolerant():
         raw = read_raw_bids(bp, verbose="ERROR")
 
@@ -104,9 +107,6 @@ def test_age_that_is_a_year_leaves_birthday_unset(tmp_path):
     participants.write_text(  # nm000149: the age column holds the year 2018
         "participant_id\tage\tsex\thand\nsub-01\t2018\tF\tR\n"
     )
-    with pytest.raises(OverflowError, match="date value out of range"):
-        read_raw_bids(bp, verbose="ERROR")
-
     with tolerant():
         raw = read_raw_bids(bp, verbose="ERROR")
 
@@ -130,14 +130,7 @@ def test_cp1252_events_read_in_place(tmp_path, n_ascii_rows):
     events = tmp_path / "ds" / "sub-01" / "ieeg" / "sub-01_task-trials_events.tsv"
     events.write_bytes(_cp1252_events(n_ascii_rows))
     before = events.read_bytes()
-    if n_ascii_rows:  # MNE-BIDS checks 64 KiB, then the rest fails
-        assert len(before) > 65536
-        with pytest.raises(UnicodeDecodeError):
-            read_raw_bids(bp, verbose="ERROR")
-    else:  # MNE-BIDS reads latin-1: the dash is a control character
-        raw = read_raw_bids(bp, verbose="ERROR")
-        assert "go \x96 stop" in raw.annotations.description
-
+    assert (len(before) > 65536) == bool(n_ascii_rows)  # the dash past the first 64 KiB
     with tolerant():
         raw = read_raw_bids(bp, verbose="ERROR")
 

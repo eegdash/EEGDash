@@ -25,7 +25,7 @@ from typing import Any
 
 import mne.io.ctf.info as ctf_info
 import mne_bids
-import mne_bids.read as mne_bids_read  # _handle_channels_reading (0.19-0.20)
+import mne_bids.read as mne_bids_read  # _handle_channels_reading (0.19-0.21)
 import nemar
 import numpy as np
 import pandas as pd

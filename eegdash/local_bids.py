@@ -12,7 +12,6 @@ from typing import Any
 
 from mne_bids import find_matching_paths
 from mne_bids.config import ALLOWED_DATATYPE_EXTENSIONS
-from mne_bids.path import _filter_fnames, _fnames_to_bidspaths
 
 from .const import MODALITY_ALIASES
 from .schemas import create_record
@@ -165,20 +164,6 @@ def discover_local_bids_records(
 
     dataset_root_path = Path(dataset_root)
     records_out: list[dict[str, Any]] = []
-
-    # ponytail: mne-bids 0.20 find_matching_paths keeps files and .ds folders
-    # only (path._filter_paths_optimized), so .mefd folders go through the same
-    # datatype glob, entity regexp and BIDSPath. Drop when mne-bids returns them
-    # (test_discover_directory_recordings then sees each .mefd twice).
-    mefd = [
-        p
-        for m in modalities
-        for p in dataset_root_path.glob(f"**/{m}/*.mefd")
-        if p.is_dir()
-    ]
-    entities = {arg_map[k]: v for k, v in matching_args.items()}
-    mefd = _filter_fnames(mefd, suffix=modalities, **entities)
-    matched_paths += _fnames_to_bidspaths(mefd, dataset_root)
 
     valid_raw_extensions = {
         ext

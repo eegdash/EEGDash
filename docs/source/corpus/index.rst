@@ -46,8 +46,8 @@ EEGDash Corpus
 .. note::
 
    ``eegdash-corpus-reve-v0`` holds the same 77 datasets as the paper's corpus,
-   ``eegdash-corpus-v0``, converted again with EEGDash's converter so that each recording
-   appears once, plus Zhou2016 (``nm000115``). The paper's results hold.
+   ``eegdash-corpus-v0``, converted again with EEGDash's converter, plus Zhou2016
+   (``nm000115``). The paper's results hold.
 
 Key Takeaways
 =============

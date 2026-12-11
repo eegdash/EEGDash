@@ -65,11 +65,11 @@ def test_committed_paradigm_totals_and_rendered_cells():
         )
     assert summary_cells(summary[-1]) == [
         "Total",
-        "77",
-        "7,272",
-        "14,075",
+        "78",
+        "7,268",
+        "13,854",
         "100.0",
-        "6.21",
+        "6.16",
         "100.0",
     ]
     assert summary_cells(summary[0]) == [
@@ -77,9 +77,9 @@ def test_committed_paradigm_totals_and_rendered_cells():
         "5",
         "510",
         "9,659",
-        "68.6",
+        "69.7",
         "4.79",
-        "77.2",
+        "77.7",
     ]
     assert sum(r["pct_hours"] for r in summary[:-1]) == pytest.approx(100)
     assert sum(r["pct_tokens"] for r in summary[:-1]) == pytest.approx(100)
@@ -96,10 +96,10 @@ def test_committed_paradigm_totals_and_rendered_cells():
 
 
 def test_docs_use_named_python_api_and_describe_licence_terms():
-    for page in ("introduction", "v0"):
+    for page in ("introduction", "reve_v0"):
         text = (DOCS / f"source/corpus/{page}.rst").read_text()
         assert "from eegdash import EEGDashCorpus" in text
-        assert 'EEGDashCorpus("eegdash-corpus-v0",' in text
-    text = (DOCS / "source/corpus/v0.rst").read_text()
-    assert "without_nc_gpl = " in text and "permissive" not in text
-    assert "CC BY-SA retains its share-alike terms" in text
+        assert 'EEGDashCorpus("eegdash-corpus-reve-v0",' in text
+    text = (DOCS / "source/corpus/reve_v0.rst").read_text()
+    assert "accept_licences=True" in text and "permissive" not in text
+    assert "share-alike" in text and "LicenceTermsNotAccepted" in text

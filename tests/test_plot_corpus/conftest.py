@@ -50,15 +50,15 @@ def make_row(i: str, status: str, **kw) -> dict[str, str]:
         in_reve_paper="yes",
         provenance="hours:zarr; subjects:zarr",
     )
-    row["in_v0"] = "yes" if status == CONVERTED else "no"
-    row["in_release_card"] = row["in_v0"]
+    row["in_reve_v0"] = "yes" if status == CONVERTED else "no"
+    row["in_release_card"] = row["in_reve_v0"]
     row.update(kw)
     return row
 
 
 @pytest.fixture
 def rows() -> list[dict[str, str]]:
-    """Six rows: two converted (v0), then two blocked (No Derivatives, no licence), one gated, one excluded."""
+    """Six rows: two converted (reve-v0), then two blocked (No Derivatives, no licence), one gated, one excluded."""
     conv = CONVERTED
     return [
         make_row("ds000001", conv, hours="120.5", n_subjects="40", n_sessions="80", mean_channels="64",
@@ -89,7 +89,7 @@ def source_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
         src = {k: v for k, v in r.items() if k != "reason"}
         src.update(
             note=NOTES.get(r["dataset_id"], "found on NEMAR 2026-10-09"),
-            in_v1=r["in_v0"],
+            in_v1=r["in_reve_v0"],
         )
         out.append(src)
     return out
@@ -135,7 +135,7 @@ def make_rec(i: str, **kw) -> dict[str, str]:
 
 @pytest.fixture
 def recordings() -> list[dict[str, str]]:
-    """The v0 recording table: ds000001 long recordings, ds000002 short ones; tokens for both."""
+    """The reve-v0 recording table: ds000001 long recordings, ds000002 short ones; tokens for both."""
     return [
         make_rec("ds000001", n_recordings="80", n_subjects="40", minutes_p10="30", minutes_p25="45",
                  minutes_p50="90", minutes_p75="120", minutes_p90="150", minutes_max="600",
@@ -179,9 +179,11 @@ def data_dir(tmp_path, rows, buckets, electrodes, recordings, demographics) -> P
     d = tmp_path / "data"
     d.mkdir()
     write_csv(d / "atlas.csv", rows, CSV_COLUMNS)
-    write_csv(d / "eegdash-corpus-v0-recordings.csv", recordings, RECORDING_COLUMNS)
+    write_csv(
+        d / "eegdash-corpus-reve-v0-recordings.csv", recordings, RECORDING_COLUMNS
+    )
     write_csv(d / "eegdash-corpus-demographics.csv", demographics, DEMOGRAPHIC_COLUMNS)
-    write_csv(d / "eegdash-corpus-v0-channels.csv", buckets, list(buckets[0]))
+    write_csv(d / "eegdash-corpus-reve-v0-channels.csv", buckets, list(buckets[0]))
     table = [{k: v for k, v in r.items() if k != "note"} for r in table_rows(rows)]
     write_csv(d / TABLE, table, list(table[0]))
     (d / "electrodes.json").write_text(

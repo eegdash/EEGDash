@@ -1,4 +1,4 @@
-"""The universe (every row counts) and the v0 views: paradigms, recordings, people, licence flow, budget and montages;
+"""The universe (every row counts) and the reve-v0 views: paradigms, recordings, people, licence flow, budget and montages;
 numbers from the tables, missing data handled, the treemap tiles its frame, the Sankey's flows balance.
 """
 
@@ -45,7 +45,7 @@ def card_only():
 
 @pytest.fixture
 def card_converted():
-    """A release-card entry the paper does not name that was converted with the rest (ds004262, in v0)."""
+    """A release-card entry the paper does not name that was converted with the rest (ds004262, in reve-v0)."""
     return make_row("ds004262", CONVERTED, in_reve_paper="no", in_release_card="yes", hours="8", n_subjects="3",
                     short_name="Feedback")  # fmt: skip
 
@@ -66,7 +66,7 @@ def test_card_only_entries_count_everywhere(
         in frags["kpis"][0]
     )
     assert frags["kpis"][1].startswith(
-        "3 of the 8 datasets tracked are converted and released in v0"
+        "3 of the 8 datasets tracked are converted and released in reve-v0"
     )
     assert "Feedback (ds004262)" in frags["hours"][0]
     table = frags["table-all"][0]
@@ -124,7 +124,7 @@ def test_every_row_ships_in_the_full_csv(data_dir, rows, card_only, tmp_path):
         and "tracked" not in full.splitlines()[0]
         and "in_v1" not in full.splitlines()[0]
     )
-    assert "ds009999" not in (tmp_path / "out/atlas-v0.csv").read_text()
+    assert "ds009999" not in (tmp_path / "out/atlas-reve-v0.csv").read_text()
     assert ".. |universe| replace:: 7" in (tmp_path / "out/numbers.inc").read_text()
 
 

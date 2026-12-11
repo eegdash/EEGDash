@@ -1,5 +1,5 @@
 """Write every corpus fragment (``<key>.html``), ``numbers.inc``, ``manifest.json`` and the CSV downloads (the two
-table views and the corpus table, ``eegdash-corpus-v0.csv``, copied byte for byte from the data folder).
+table views and the corpus table, ``eegdash-corpus-reve-v0.csv``, copied byte for byte from the data folder).
 
 The RST pages embed a fragment with ``.. corpus-figure:: <key>``; the
 directive validates the key against ``manifest.json``.
@@ -38,13 +38,11 @@ from .svg import legend_html, order_toggle
 from .table import DISPLAY_ALL, table_html
 
 FRAGMENT_LIMIT = 200_000  # bytes per fragment
-V0_NAME = "eegdash-corpus-v0"
-BUCKETS = (
-    "eegdash-corpus-v0-channels.csv"  # one row per channel set (bucket) of the v0 store
-)
+V0_NAME = "eegdash-corpus-reve-v0"
+BUCKETS = f"{V0_NAME}-channels.csv"  # one row per channel set (bucket) of the store
 # Per-dataset recording lengths, recordings and hours per subject, tokens, and the subjects' ages and sex where
 # known; optional, a chart without its table says so.
-REC_V0 = "eegdash-corpus-v0-recordings.csv"
+REC_V0 = f"{V0_NAME}-recordings.csv"
 DEMOGRAPHICS = "eegdash-corpus-demographics.csv"
 INPUTS = [
     "atlas.csv",
@@ -91,7 +89,7 @@ def build_fragments(
     traces=None,
 ) -> dict[str, tuple[str, str]]:
     """Key -> (fragment HTML, caption). Pure: no file is read or written. The counts, the licence chart and the
-    full table are over every row (the paper's datasets and the release card's entries); the v0 page over v0's rows.
+    full table are over every row (the paper's datasets and the release card's entries); the reve-v0 page over its rows.
     ``unplaced`` are the channel names the position bank lacks (not drawn, counted in the electrode captions).
     """
     recordings, demographics = recordings or [], demographics or []
@@ -108,7 +106,7 @@ def build_fragments(
     add("pipeline", charts.pipeline(rows, buckets))
     add("dataset-flow", charts.dataset_flow(rows, buckets))
     add("store-arch", charts.store_arch())
-    add("reve-arch", charts.reve_arch(electrodes))
+    add("reve-arch", charts.reve_arch(electrodes, len(buckets)))
     add("paradigm-hours", charts.paradigm_hours(rows, recordings))
     add("licence-hours", charts.licence_hours(rows))
     add("held-out", charts.held_out())
@@ -123,7 +121,7 @@ def build_fragments(
         "table-all",
         (table_html(rows, "atlas.csv", columns=DISPLAY_ALL), table_all_caption(rows)),
     )
-    # v0
+    # reve-v0
     add("v0-kpis", charts.store_kpis(v0, buckets, electrodes))
     h, c = charts.hours_chart(v0)
     add("hours", (order_toggle() + h, c))
@@ -151,7 +149,7 @@ def build_fragments(
     add(
         "table-v0",
         (
-            table_html(v0, "atlas-v0.csv", status_filter=False),
+            table_html(v0, "atlas-reve-v0.csv", status_filter=False),
             f"The {len(v0)} datasets of {V0_NAME}. Click a header to sort, hover a number for its source.",
         ),
     )
@@ -172,14 +170,14 @@ def table_all_caption(rows: list[dict[str, str]]) -> str:
 
 
 def check_table(table: list[dict[str, str]], rows: list[dict[str, str]]) -> None:
-    """The downloadable corpus table lists exactly v0's datasets: a reader who downloads it gets the corpus the
+    """The downloadable corpus table lists exactly reve-v0's datasets: a reader who downloads it gets the corpus the
     pages describe.
     """
     have = {r["dataset_id"].strip() for r in table}
     want = {r["dataset_id"] for r in v0_rows(rows)}
     if have != want:
         raise ValueError(
-            f"{TABLE} and atlas.csv's v0 rows differ: only in the table {sorted(have - want)}, "
+            f"{TABLE} and atlas.csv's converted rows differ: only in the table {sorted(have - want)}, "
             f"only in the atlas {sorted(want - have)}"
         )
 
@@ -219,8 +217,10 @@ def build(data: Path, out: Path) -> dict:
     ):  # a fragment no page uses any more (a removed view) is not left behind
         if stale.stem not in frags:
             stale.unlink()
-    for stale in out.glob("atlas-*.csv"):
-        if stale.name != "atlas-v0.csv":
+    for stale in out.glob(
+        "*.csv"
+    ):  # a table of an earlier release (eegdash-corpus-v0.csv, atlas-v0.csv) neither
+        if stale.name not in ("atlas.csv", "atlas-reve-v0.csv", TABLE):
             stale.unlink()
     entries = {}
     for key, (text, cap) in frags.items():
@@ -231,7 +231,7 @@ def build(data: Path, out: Path) -> dict:
             )
         (out / f"{key}.html").write_text(text, encoding="utf-8")
         entries[key] = {"file": f"{key}.html", "caption": cap, "bytes": size}
-    for name, sub in (("atlas.csv", rows), ("atlas-v0.csv", v0_rows(rows))):
+    for name, sub in (("atlas.csv", rows), ("atlas-reve-v0.csv", v0_rows(rows))):
         (out / name).write_text(csv_text(sub), encoding="utf-8")
     table = read_table(data / TABLE)
     check_table(table, rows)

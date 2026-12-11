@@ -1,7 +1,7 @@
-:og:description: Pretraining REVE on EEGDash Corpus v0 in three steps: download the converted store, install, and pretrain with REVE's own trainer, using two scripts.
+:og:description: Pretraining REVE on eegdash-corpus-reve-v0 in three steps: download the converted store through EEGDash, install, and pretrain with REVE's own trainer, using two scripts.
 
 .. meta::
-   :description: Pretraining REVE on EEGDash Corpus v0 in three steps: download the converted store, install, and pretrain with REVE's own trainer, using two scripts.
+   :description: Pretraining REVE on eegdash-corpus-reve-v0 in three steps: download the converted store through EEGDash, install, and pretrain with REVE's own trainer, using two scripts.
 
 .. include:: /_static/corpus_generated/numbers.inc
 
@@ -11,109 +11,88 @@
 Pretraining REVE
 ################
 
-This page pretrains the REVE foundation model from scratch on EEGDash Corpus v0, in three
-steps: download the corpus, install, pretrain. The two scripts it uses, ``download.sh``
-and ``pretrain.sh``, come from the code repository `eegdash/eegdash-corpus
-<https://github.com/eegdash/eegdash-corpus>`__ and are shown in full below. They run
-REVE's own training code with the settings of the paper, whose runs used 16 GPUs on 4
-machines; the same commands work on one machine with fewer GPUs, only slower. The paper
-(`arXiv:2611.06356 <https://arxiv.org/abs/2611.06356>`__) and the repository's README
-hold the details this page leaves out.
+This page pretrains the REVE foundation model from scratch on
+:ref:`eegdash-corpus-reve-v0 <corpus-reve-v0>`, in three steps: download the corpus,
+install, pretrain. The two scripts it uses, ``download.sh`` and ``pretrain.sh``, come from
+the code repository `eegdash/eegdash-corpus <https://github.com/eegdash/eegdash-corpus>`__
+and are shown in full below. They run REVE's own training code with the baseline's settings,
+whose run used 16 GPUs on 4 machines; the same commands work on one machine with fewer GPUs,
+only slower. The repository's README holds the details this page leaves out.
 
-**Before you start.** A Linux machine with NVIDIA GPUs and Python 3.11, about 4 TB of
-free disk (the download is |v0_download|), and a Hugging Face account that accepted the terms
-of the store (:ref:`corpus-download`). Where there is no ``python3.11`` command, any Python
-3.11 does in its place in the two ``venv`` lines below, a conda environment's ``python``
-for instance.
+**Before you start.** A Linux machine with NVIDIA GPUs and Python 3.11, and about 4 TB of
+free disk (the download is |v0_download|); no account. Where there is no ``python3.11``
+command, any Python 3.11 does in its place in the two ``venv`` lines below, a conda
+environment's ``python`` for instance.
 
 1. Download the corpus
 ======================
 
-The code repository first, then the newest Hugging Face client in a small Python
-environment of its own, then the download. Everything on this page goes side by side
+The code repository first, then EEGDash's development version in a Python environment of
+its own (it brings its own dependencies, braindecode and MNE among them, apart from the
+training environment's pins), then the download. Everything on this page goes side by side
 into the folder you start in, so pick one outside a small home directory:
 
 .. code-block:: bash
 
    git clone https://github.com/eegdash/eegdash-corpus.git && cd eegdash-corpus
-   python3.11 -m venv ../hf-env && source ../hf-env/bin/activate
-   pip install -U huggingface_hub hf_xet
-   hf auth login                         # paste a token of your Hugging Face account
-   bash download.sh /data
+   python3.11 -m venv ../eegdash-env && source ../eegdash-env/bin/activate
+   pip install "eegdash @ git+https://github.com/eegdash/EEGDash.git@3f8e689e"
+   bash download.sh /data                       # prints the datasets' licence terms and stops
+   ACCEPT_LICENCES=1 bash download.sh /data     # accepts them and downloads
    deactivate
 
-This fetches the store at tag |v0_tag| into ``/data/eegdash-corpus-v0`` and prints the
-path the last step takes. One bar counts the finished files. The download has its own
-environment because the training environment of the next step pins an older Hugging Face
-client, which spends one request per file, and a free account gets 1,000 requests per
-five minutes: with that client the script still finishes, pausing now and then.
-
-The download runs for hours, so start it where it survives a logout (``tmux``,
-``screen`` or a job); run again after an interruption, it goes on where it stopped.
-``VERIFY=1 JOBS=16 bash download.sh /data`` also checks every file against the published
-SHA-256 list and prints ``checksums OK`` (then the ``DATA=`` line). On an HPC cluster the download took
-about 5.5 hours (near 200 MB/s) and the check about 3.5 hours.
+The corpus has no licence of its own: each dataset keeps its own (|v0_licences|), and
+``download.sh`` prints their terms and downloads nothing until ``ACCEPT_LICENCES=1`` accepts
+them. It then fetches the store and its three tables into
+``/data/eegdash-corpus-reve-v0`` and prints the path the last step takes. The download runs
+for hours, so start it where it survives a logout (``tmux``, ``screen`` or a job); run
+again after an interruption, it goes on where it stopped. ``VERIFY=hash`` checks each
+file's SHA-256 against the file list as well as its size; ``JOBS=16`` fetches 16 files at a
+time.
 
 ``download.sh``:
 
 .. code-block:: bash
 
    #!/bin/bash
-   # Download eegdash-corpus-v0, the converted Zarr store (3.78 TB, 44,801 files), from Hugging Face.
+   # Download eegdash-corpus-reve-v0, the converted Zarr store and its three tables (3.75 TB, 45,261 files), through EEGDash.
    #
-   #   bash download.sh /data                      # -> /data/eegdash-corpus-v0/eegdash-corpus-v0.zarr
-   #   VERIFY=1 JOBS=16 bash download.sh /data     # also check every file against the published SHA-256 list
+   #   bash download.sh /data                                          # prints the datasets' licence terms, downloads nothing
+   #   ACCEPT_LICENCES=1 bash download.sh /data                        # -> /data/eegdash-corpus-reve-v0/eegdash-corpus-reve-v0.zarr
+   #   ACCEPT_LICENCES=1 VERIFY=hash JOBS=32 bash download.sh /data    # checks size and SHA-256; 32 files at a time
    #
-   # Needs a Hugging Face account that accepted the dataset's terms, a token on this machine (`hf auth login`) and the
-   # newest Hugging Face client, in an environment of its own (README, Quick start, step 1). The training environment
-   # pins an older client that spends a request per file, and a free account gets 1,000 per five minutes: with it the
-   # script still finishes, pausing whenever the Hub refuses. After an interruption, run the same line again.
+   # Needs EEGDash's development version, in an environment of its own (README, Quick start, step 1). The corpus has no
+   # licence of its own: each dataset keeps its own, and ACCEPT_LICENCES=1 accepts them. After an interruption, run the
+   # same line again: a file already there with the listed size (and SHA-256, with VERIFY=hash) is skipped.
    set -euo pipefail
    OUT=${1:?usage: bash download.sh <a directory with 4 TB free>}
-   DEST=$OUT/eegdash-corpus-v0
+   DEST=$OUT/eegdash-corpus-reve-v0
 
-   hf auth whoami > /dev/null || { echo "not logged in: run 'hf auth login' and accept the terms on the dataset's page" >&2; exit 1; }
-   python - "$DEST" << 'EOF'
-   import os, sys, time, traceback
-   from pathlib import Path
-   from huggingface_hub import snapshot_download
-   from huggingface_hub.utils import disable_progress_bars
+   python - "$DEST" "$OUT" << 'PY'
+   import os, sys
+   from eegdash import EEGDashCorpus
+   from eegdash.corpus import LicenceTermsNotAccepted
 
-   dest = Path(sys.argv[1])
-   listed = dest / "eegdash-corpus-v0-SHA256SUMS"                 # names every file of the store
-   for per_file in ("huggingface_hub.xet_get", "huggingface_hub.http_get"):
-       disable_progress_bars(per_file)                            # leaves one bar that counts the finished files
-   while True:
-       try:
-           snapshot_download("EEGDash/eegdash-corpus-v0", repo_type="dataset", revision="v1.0", local_dir=dest)
-           if listed.exists() and all((dest / line.split()[1]).exists() for line in listed.open()):
-               break                                              # all there (a refused request can also return early)
-       except Exception as error:
-           if "429 Client Error" not in "".join(traceback.format_exception(error)):
-               raise                                              # anything but the rate limit: stop
-       print("paused by the Hub's rate limit: finished files are kept, going on in a minute", flush=True)
-       time.sleep(float(os.environ.get("WAIT", 60)))
-   EOF
-
-   if [ "${VERIFY:-0}" = 1 ]; then   # hashes every file, JOBS at a time: hours on the full store
-     parts=$(mktemp -d)
-     split -l 500 "$DEST/eegdash-corpus-v0-SHA256SUMS" "$parts/part."
-     (cd "$DEST" && ls "$parts"/part.* | xargs -P "${JOBS:-8}" -n 1 sha256sum --quiet -c)
-     rm -r "$parts"
-     echo "checksums OK"
-   fi
-   echo "DATA=$DEST/eegdash-corpus-v0.zarr"
+   corpus = EEGDashCorpus.from_server("eegdash-corpus-reve-v0")
+   try:
+       report = corpus.download_zarr(sys.argv[1], accept_licences=os.environ.get("ACCEPT_LICENCES") == "1",
+                                     verify=os.environ.get("VERIFY", "size"), n_jobs=int(os.environ.get("JOBS", 8)))
+   except LicenceTermsNotAccepted as terms:
+       sys.exit(f"{terms}\nTo accept them and download: ACCEPT_LICENCES=1 bash download.sh {sys.argv[2]}")
+   print(f"{report.downloaded} files downloaded, {report.skipped} already there")
+   PY
+   echo "DATA=$DEST/eegdash-corpus-reve-v0.zarr"
 
 2. Install
 ==========
 
-A second environment with the packages training needs, and REVE's training code with the
-repository's patches, which let it read the Zarr store:
+A second environment with the packages training needs (torch 2.10, built for CUDA 12.6),
+and REVE's training code with the repository's patches, which let it read the Zarr store:
 
 .. code-block:: bash
 
    python3.11 -m venv ../reve-env && source ../reve-env/bin/activate
-   pip install -r requirements-pretraining.txt
+   pip install -r requirements-pretraining.txt --extra-index-url https://download.pytorch.org/whl/cu126
    git clone https://github.com/elouayas/reve_eeg.git ../reve_eeg && git -C ../reve_eeg checkout 06a7059
    bash patches/apply_patches.sh ../reve_eeg
 
@@ -122,17 +101,17 @@ repository's patches, which let it read the Zarr store:
 
 .. code-block:: bash
 
-   DATA=/data/eegdash-corpus-v0/eegdash-corpus-v0.zarr CKPT=/ckpt/reve-base-v0 bash pretrain.sh
+   DATA=/data/eegdash-corpus-reve-v0/eegdash-corpus-reve-v0.zarr CKPT=/ckpt/reve-base-reve-v0 bash pretrain.sh
 
-On one machine this uses every GPU it has. The paper's runs used 16 GPUs: 4 machines
-with 4 GPUs each. On several machines, run the same line once on each machine, with three
-more variables:
+On one machine this uses every GPU it has. The baseline used 16 GPUs: 4 machines with 4
+GPUs each. On several machines, run the same line once on each machine, with three more
+variables:
 
 .. code-block:: bash
 
    # on the first of 4 machines; the same line on the others with NODE_RANK=1, 2 and 3
    NNODES=4 NODE_RANK=0 MAIN_HOST=node01 \
-       DATA=/data/eegdash-corpus-v0/eegdash-corpus-v0.zarr CKPT=/ckpt/reve-base-v0 bash pretrain.sh
+       DATA=/data/eegdash-corpus-reve-v0/eegdash-corpus-reve-v0.zarr CKPT=/ckpt/reve-base-reve-v0 bash pretrain.sh
 
 - ``NNODES``: the number of machines, 4 here.
 - ``NODE_RANK``: the index of the machine the line runs on, 0 on the first, then 1, 2 and 3.
@@ -148,10 +127,10 @@ The GPUs of each machine are counted as on one machine, so 4 machines with 4 GPU
 .. code-block:: bash
 
    #!/bin/bash
-   # Pretrain REVE-Base from scratch on eegdash-corpus-v0 with the paper's settings (17 epochs, peak learning rate
-   # 2.4e-4, global batch 300), with REVE's own trainer (reve_eeg) patched to read the Zarr store.
+   # Pretrain REVE-Base from scratch on eegdash-corpus-reve-v0 with the baseline's settings (17 epochs, peak learning rate
+   # 2.4e-4, global batch 300, betas 0.9 and 0.95; the first three are the paper's too), with REVE's own trainer (reve_eeg) patched to read the Zarr store.
    #
-   #   DATA=/data/eegdash-corpus-v0/eegdash-corpus-v0.zarr CKPT=/ckpt/reve-base-v0 bash pretrain.sh
+   #   DATA=/data/eegdash-corpus-reve-v0/eegdash-corpus-reve-v0.zarr CKPT=/ckpt/reve-base-reve-v0 bash pretrain.sh
    #
    # One machine: every GPU it has is used. Several machines (the paper: 16 GPUs on 4 machines): run the same line once
    # on each machine, with the number of machines, this machine's index and the first machine's name:
@@ -164,10 +143,10 @@ The GPUs of each machine are counted as on one machine, so 4 machines with 4 GPU
    # MIXED_PRECISION, ...) is train.sh's, which this script calls: its header lists them.
    set -euo pipefail
    HERE=$(cd "$(dirname "$0")" && pwd)
-   : "${DATA:?set DATA to the eegdash-corpus-v0.zarr store (download.sh prints it)}"
+   : "${DATA:?set DATA to the eegdash-corpus-reve-v0.zarr store (download.sh prints it)}"
    : "${CKPT:?set CKPT to a directory for the checkpoints}"
-   export DATA CKPT SEED=${SEED:-2} REVE_EEG=${REVE_EEG:-$(dirname "$HERE")/reve_eeg}   # REVE's code: beside this repository unless REVE_EEG says otherwise
-   export RUN=${RUN:-reve-base-v0-seed$SEED}
+   export DATA CKPT SEED=${SEED:-1} REVE_EEG=${REVE_EEG:-$(dirname "$HERE")/reve_eeg}   # REVE's code: beside this repository unless REVE_EEG says otherwise
+   export RUN=${RUN:-reve-base-reve-v0-seed$SEED}
 
    grep -q "PATCH 8" "$REVE_EEG/src/utils/data_loading.py" 2> /dev/null || {
      echo "no patched reve_eeg at $REVE_EEG: clone it at 06a7059 and run patches/apply_patches.sh (README, Quick start)" >&2; exit 1; }
@@ -187,12 +166,13 @@ The GPUs of each machine are counted as on one machine, so 4 machines with 4 GPU
 ===============
 
 The pretrained encoder, ``$CKPT/run/encoder.pth``, and the loss of every epoch,
-``$CKPT/run/loss.csv``. The paper trained REVE-Base twice this way (seeds 2 and 3), 17
-epochs each on 16 GPUs across 4 machines: 23.5 hours on A40 GPUs and 29.7 hours on V100
-GPUs.
+``$CKPT/run/loss.csv``. The baseline is REVE-Base pretrained once this way on
+eegdash-corpus-reve-v0: seed 1, 17 epochs, 16 V100 GPUs (4 machines × 4), 28 h 42 min,
+torch 2.10, optimiser betas 0.9 and 0.95.
 
-The two encoders, scored on seven public OpenEEGBench tasks, against the released
-REVE-Base (chance-adjusted balanced accuracy, 0 = chance; mean of the two runs):
+The encoder, scored on seven public OpenEEGBench tasks, against the released REVE-Base
+(chance-adjusted balanced accuracy, 0 = chance; one pretraining seed, mean of 3 scoring
+seeds):
 
 .. list-table::
    :header-rows: 1
@@ -216,15 +196,15 @@ REVE-Base (chance-adjusted balanced accuracy, 0 = chance; mean of the two runs):
      - 0.295
      - 0.529
      - **0.333**
-   * - pretrained on the corpus
-     - 0.373
-     - 0.230
-     - 0.095
-     - 0.159
-     - 0.694
-     - 0.340
-     - 0.423
-     - **0.331**
+   * - pretrained on reve-v0
+     - 0.391
+     - 0.247
+     - 0.081
+     - 0.178
+     - 0.692
+     - 0.269
+     - 0.363
+     - **0.317**
 
 .. list-table::
    :header-rows: 1
@@ -248,23 +228,24 @@ REVE-Base (chance-adjusted balanced accuracy, 0 = chance; mean of the two runs):
      - 0.323
      - 0.264
      - **0.325**
-   * - pretrained on the corpus
-     - 0.379
-     - 0.296
-     - 0.041
-     - 0.160
-     - 0.667
-     - 0.226
-     - 0.144
-     - **0.273**
+   * - pretrained on reve-v0
+     - 0.374
+     - 0.322
+     - 0.046
+     - 0.166
+     - 0.705
+     - 0.127
+     - 0.222
+     - **0.280**
 
 The released model's scores are the OpenEEGBench leaderboard's; CHB-MIT, which the
-leaderboard does not score, is the released weights run through the same scoring.
+leaderboard does not score, is the released weights run through the same scoring. The
+paper's two runs, on the corpus it released, averaged 0.331 with a linear probe and 0.273
+fine-tuned.
 
 To use the encoder, convert it to braindecode's format with ``scripts/export_encoder.py``
-from the code repository, which needs braindecode (not in ``requirements-pretraining.txt``):
-install it in an environment of its own, since braindecode 2 needs torch 2.6 or later and
-would replace the training environment's torch 2.5.1. Then fine-tune it as in
+from the code repository, which needs braindecode (not in ``requirements-pretraining.txt``;
+the repository's full ``requirements.txt`` has it). Then fine-tune it as in
 :ref:`the REVE fine-tuning tutorial <sphx_glr_generated_auto_examples_tutorials_70_transfer_foundation_plot_75_finetune_reve.py>`.
 
 5. Settings of the scripts
@@ -278,7 +259,7 @@ Every setting is an environment variable written before the command, as ``DATA``
 
 .. code-block:: bash
 
-   bash download.sh <directory>
+   ACCEPT_LICENCES=1 bash download.sh <directory>
 
 .. list-table::
    :header-rows: 1
@@ -290,17 +271,19 @@ Every setting is an environment variable written before the command, as ``DATA``
    * - ``<directory>``
      - required
      - The one argument: a directory with 4 TB free. The store lands in
-       ``<directory>/eegdash-corpus-v0/eegdash-corpus-v0.zarr``.
+       ``<directory>/eegdash-corpus-reve-v0/eegdash-corpus-reve-v0.zarr``, its three
+       tables beside it.
+   * - ``ACCEPT_LICENCES``
+     - unset
+     - ``1`` accepts the datasets' licences and downloads; otherwise the script prints the
+       terms and the line to run, downloads nothing and exits with an error.
    * - ``VERIFY``
-     - ``0``
-     - ``1`` checks every file against the published SHA-256 list after the download
-       (hours on the full store) and prints ``checksums OK``.
+     - ``size``
+     - How a file already there, and each download, is checked against the file list:
+       ``size``, or ``hash`` (size and SHA-256).
    * - ``JOBS``
      - ``8``
-     - With ``VERIFY=1``, the number of files hashed at a time.
-   * - ``WAIT``
-     - ``60``
-     - Seconds to wait before going on when the Hub's rate limit pauses the download.
+     - The number of files downloaded at a time.
 
 5.2 ``pretrain.sh``
 -------------------
@@ -318,16 +301,16 @@ Every setting is an environment variable written before the command, as ``DATA``
      - meaning
    * - ``DATA``
      - required
-     - The store, ``…/eegdash-corpus-v0.zarr``; ``download.sh`` prints the path.
+     - The store, ``…/eegdash-corpus-reve-v0.zarr``; ``download.sh`` prints the path.
    * - ``CKPT``
      - required
      - The directory the run writes to. Run again with the same one and the same
        ``SEED``, the run continues after its last saved epoch.
    * - ``SEED``
-     - ``2``
-     - Seeds the weights and the batch order. The paper's two runs used 2 and 3.
+     - ``1``
+     - Seeds the weights and the batch order. The baseline used 1.
    * - ``RUN``
-     - ``reve-base-v0-seed$SEED``
+     - ``reve-base-reve-v0-seed$SEED``
      - The run's name: it names the saved states under ``$CKPT/states/``.
    * - ``REVE_EEG``
      - ``../reve_eeg``
@@ -371,7 +354,7 @@ for ``GPUS``.
      - meaning
    * - ``EPOCHS``
      - ``17``
-     - The number of epochs; 17 is the paper's.
+     - The number of epochs; 17 is the paper's and the baseline's.
    * - ``ENCODER``
      - ``base``
      - The model size, one of the encoder configurations of REVE's code: ``base`` (the
@@ -379,13 +362,16 @@ for ``GPUS``.
    * - ``LR``
      - ``2.4e-4``
      - The peak learning rate.
+   * - ``BETAS``
+     - ``0.9,0.95``
+     - StableAdamW's two betas, the baseline's; ``0.92,0.999`` is REVE's own default.
    * - ``BS``
      - ``300``
      - REVE's batch-size setting: a batch holds 16 × ``BS`` ÷ channels samples on each
        GPU.
    * - ``WORKERS``
      - ``8``
-     - Data-loading workers per GPU.
+     - Data-loading workers per GPU; the baseline's 28 h 42 min used 36.
    * - ``MIXED_PRECISION``
      - ``fp16``
      - ``fp16`` runs on every recent NVIDIA GPU; ``bf16`` on those that support it

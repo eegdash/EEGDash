@@ -2,7 +2,7 @@
 
 Every function is a pure function of ``rows`` (``atlas.csv``, one row per
 dataset of the universe), ``buckets`` (one row per channel set of the
-released Zarr store, EEGDash Corpus v0), ``electrodes`` (one entry per
+released Zarr store, eegdash-corpus-reve-v0), ``electrodes`` (one entry per
 electrode position used by those channel sets), ``recordings`` (one row per dataset: recording
 lengths, recordings and hours per subject, tokens) or ``demographics`` (one row
 per dataset with ages or sex known).
@@ -10,7 +10,7 @@ per dataset with ages or sex known).
 The universe is every row of ``atlas.csv``: the union of the datasets REVE's
 paper names and the entries its public release card lists. Every count, status
 chart and substitution is over all of them; an earlier copy's ``tracked``
-column is read and ignored. Four statuses: converted and released (v0),
+column is read and ignored. Four statuses: converted and released (reve-v0),
 blocked by the licence, gated by an access agreement, excluded.
 """
 
@@ -23,18 +23,18 @@ from pathlib import Path
 
 # The one status vocabulary, copied literally from the source of truth (the
 # corpus tables' ``STATUSES``); a row with any other status is refused.
-CONVERTED = (
-    "Ingested and Converted (v0)"  # in the released Zarr store, EEGDash Corpus v0
-)
+CONVERTED = "Ingested and Converted (reve-v0)"  # in the released Zarr store, eegdash-corpus-reve-v0
 BLOCKED = "Blocked (ND Licence)"  # a No Derivatives licence, or none: a converted copy may not be redistributed
 GATED = "Gated (Distribution Forbidden)"  # an access agreement forbids redistribution
 EXCLUDED = (
     "Excluded"  # out of the corpus for another reason (the reason column says why)
 )
-# Earlier spellings still accepted in a data file, mapped to the current one (until the next sync).
+# Other spellings accepted in a data file, mapped to the current one: earlier ones, and the source's label for the
+# 77 datasets reve-v0 shares with the paper's corpus (the sync publishes one converted label).
 RENAMED = {
     "Gated (To Be Ingested)": GATED,
     "Blocked (License)": BLOCKED,
+    "Ingested and Converted (v0)": CONVERTED,
 }
 STATUSES = [CONVERTED, BLOCKED, GATED, EXCLUDED]
 OUT = (BLOCKED, GATED)  # cannot be redistributed
@@ -48,7 +48,7 @@ SLUGS = {
 }
 # Short labels for legends and KPI boxes.
 SHORT = {
-    CONVERTED: "converted (v0)",
+    CONVERTED: "converted (reve-v0)",
     BLOCKED: "blocked (ND licence)",
     GATED: "gated (distribution forbidden)",
     EXCLUDED: "excluded",
@@ -56,7 +56,7 @@ SHORT = {
 
 ATLAS_COLUMNS = [
     "dataset_id", "name", "short_name", "source", "archive", "paradigm", "datatypes", "status",
-    "in_reve_paper", "in_release_card", "in_v0", "licence", "redistributable",
+    "in_reve_paper", "in_release_card", "in_reve_v0", "licence", "redistributable",
     "n_subjects", "n_sessions", "hours", "mean_channels", "native_sfreq", "raw_GB",
     "provenance", "reason", "link",
 ]  # fmt: skip
@@ -68,12 +68,13 @@ RECORDING_COLUMNS = [
     "minutes_p90", "minutes_max", "rec_per_subject_p50", "rec_per_subject_max", "hours_per_subject_p50",
     "hours_per_subject_max", "tokens",
 ]  # fmt: skip
-# The corpus table: one row per dataset of v0, the list ``eegdash.corpus.EEGDashCorpus`` takes (its ``dataset_id``
-# column) and the pages offer as a download; published as the source's table without its internal ``note`` column.
-TABLE = "eegdash-corpus-v0.csv"
+# The corpus table: one row per dataset of reve-v0, the list ``eegdash.corpus.EEGDashCorpus`` takes (its
+# ``dataset_id`` column) and the pages offer as a download; published as the source's table without its internal
+# ``note`` and ``catalogue_snapshot`` columns, and shipped with EEGDash as ``eegdash/corpora/<TABLE>``.
+TABLE = "eegdash-corpus-reve-v0.csv"
 TABLE_COLUMNS = [
     "dataset_id", "eegdash_id", "short_name", "name", "paradigm", "archive", "datatypes", "status", "n_subjects",
-    "n_sessions", "hours", "mean_channels", "native_sfreq", "raw_GB", "licence",
+    "n_sessions", "hours", "mean_channels", "native_sfreq", "raw_GB", "zarr_GB", "licence",
 ]  # fmt: skip
 DEMOGRAPHIC_COLUMNS = [
     "dataset_id", "year", "n_ages", "age_min", "age_p25", "age_p50", "age_p75", "age_max", "n_male", "n_female",
@@ -122,12 +123,11 @@ CHECKS = {
     "check_bench_tasks": "seven",
     "check_bench_gap": "0.002 with a linear probe (0.331 against 0.333, within the two-seed spread) and 0.052 fine-tuned (0.273 against 0.325)",
 }
-# The released store's facts the shipped tables do not carry (its sample count, download size (the bytes of its files
-# on the Hub) and file count, from the store and its checksum list), the repository's release tag and the SHA-256 of
-# the checksum list at that tag, and the hours measured in the store (the rounded per-dataset hours sum to 14,074.5):
-# keep in step with the release.
-STORE = {"v0_samples": "5,045,111", "v0_store_hours": "14,074.7", "v0_download": "3.78 TB", "v0_files": "44,801", "v0_tag": "v1.0",
-         "v0_sums_sha256": "0cba6a7b2106d8f9853c04d07f647256c32aa0c51ae4f8bc0953eaa882e32e54"}  # fmt: skip
+# The released store's facts the shipped tables do not carry (its sample count and the hours measured in it, from its
+# bucket and manifest tables (the rounded per-dataset hours sum to 13,853.5); its download: the bytes and number of the
+# files of the file list EEGDash serves, and that list's SHA-256): keep in step with the release.
+STORE = {"v0_samples": "4,966,388", "v0_store_hours": "13,853.6", "v0_download": "3.75 TB", "v0_files": "45,261",
+         "v0_files_sha256": "44a74cf26634c972035e097fd109d4a30c874a5e805500ffe2379262adfd0b0e"}  # fmt: skip
 ISSUES = "https://github.com/eegdash/EEGDash/issues"
 WORDS = {
     1: "one",
@@ -351,7 +351,7 @@ def status_summary(rows: list[dict[str, str]]) -> str:
     the licence, gated), excluded.
     """
     k = kpis(rows)
-    return (f"{k[CONVERTED]} of the {k['datasets']} datasets tracked are converted and released in v0; {k['out']} "
+    return (f"{k[CONVERTED]} of the {k['datasets']} datasets tracked are converted and released in reve-v0; {k['out']} "
             f"cannot be redistributed ({k[BLOCKED]} blocked by the licence, {k[GATED]} gated by an access agreement) "
             f"and {k[EXCLUDED]} {'is' if k[EXCLUDED] == 1 else 'are'} excluded.")  # fmt: skip
 

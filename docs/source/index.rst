@@ -259,14 +259,14 @@
 
    .. rst-class:: hf-callout-title
 
-      New: EEGDash Corpus v0
+      New: EEGDash Corpus reve-v0
 
    .. rst-class:: hf-callout-text
 
-      77 public EEG datasets (14,074 hours, 7,272 subjects) converted once with
-      REVE's recipe into one training-ready Zarr store, with every licence
-      accounted for. REVE-Base retrained on it matches the released weights
-      under a linear probe (0.331 against 0.333).
+      78 public EEG datasets (13,854 hours, 7,268 subjects) converted by EEGDash
+      with REVE's recipe into one training-ready Zarr store, with every licence
+      accounted for. In the paper, REVE-Base retrained on the corpus matches the
+      released weights under a linear probe (0.331 against 0.333).
 
    .. container:: hf-callout-actions
 

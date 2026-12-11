@@ -231,7 +231,7 @@
 {% block docs_body %}
   {%- if pagename.startswith('corpus/') %}
   <nav class="corpus corpus-subnav d-print-none" aria-label="Corpus pages">
-    {%- for slug, label in [('index', 'Overview'), ('introduction', 'Introduction'), ('v0', 'Corpus v0'), ('reve_v0', 'Corpus reve-v0'), ('pretraining_reve', 'Pretraining REVE')] %}
+    {%- for slug, label in [('index', 'Overview'), ('introduction', 'Introduction'), ('reve_v0', 'reve-v0 Corpus (Public)'), ('reve_full_v0', 'reve-full-v0 Corpus (Public + Private)'), ('pretraining_reve', 'Pretraining REVE')] %}
     <a href="{{ pathto('corpus/' + slug) }}"{% if pagename == 'corpus/' + slug %} aria-current="page"{% endif %}>{{ label }}</a>
     {%- endfor %}
   </nav>

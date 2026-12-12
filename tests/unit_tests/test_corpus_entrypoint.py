@@ -4,18 +4,25 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 import requests
+import torch
 from botocore.exceptions import ClientError
+from torch.utils.data import DataLoader
 
 from eegdash import EEGDash, EEGDashCorpus, downloader
 from eegdash.corpus_convert import WINDOW, Bank, Prepared, ZarrGroupWriter
 from eegdash.corpus_merge import merge_parts
-from eegdash.corpus_store import LicenceTermsNotAccepted, licence_terms
+from eegdash.corpus_store import (
+    LicenceTermsNotAccepted,
+    ZarrCorpusMetadata,
+    licence_terms,
+)
 from eegdash.http_api_client import EEGDashAPIClient
 
 
@@ -304,29 +311,133 @@ def test_download_zarr_resumes_verifies_and_raises_naming_the_failed_file(
         )
 
 
-def test_open_zarr_reads_the_metadata_of_a_merged_store(tmp_path: Path):
-    pytest.importorskip("zarr")
-    bank = Bank(["Cz", "Pz"], np.array([[0, 0, 0.1], [0, -0.05, 0.09]], "float32"))
-    licences = {"ds999901": "CC0-1.0", "ds999902": "CC-BY-NC-4.0"}
-    for dsid in licences:
-        writer = ZarrGroupWriter(tmp_path / dsid, dsid, bank, compress=False)
-        signal = np.ones((2 * WINDOW + 1, 2), dtype="<f4")
-        positions = bank.positions(["Cz", "Pz"])
-        writer.append(
-            Prepared(signal, ["Cz", "Pz"], [], 200.0, positions=positions), "x", {}
-        )
-        writer.finalize({})
-    parts = [tmp_path / dsid for dsid in licences]
-    merge_parts(parts, tmp_path, "eegdash-corpus-v0", link="copy", licences=licences)
+@pytest.fixture
+def store(tmp_path: Path):
+    """A merged store and each dataset's raw sessions (T, C) and positions.
 
-    meta = EEGDashCorpus("eegdash-corpus-v0", cache_dir=tmp_path).open_zarr()
+    ds999901 (CC0-1.0): two sessions on 2 channels, one value to clip;
+    ds999902 (CC-BY-NC-4.0): one session on 3 channels, the second flat.
+    """
+    pytest.importorskip("zarr")
+    rng = np.random.default_rng(0)
+    bank = Bank(["Cz", "Fz", "Pz"], rng.normal(0, 0.05, (3, 3)).astype("float32"))
+    licences = {"ds999901": "CC0-1.0", "ds999902": "CC-BY-NC-4.0"}
+    sessions = {
+        "ds999901": [
+            rng.normal(5, 20, (2 * WINDOW + 1, 2)),
+            rng.normal(0, 5, (3 * WINDOW + 1, 2)),
+        ],
+        "ds999902": [rng.normal(0, 20, (2 * WINDOW + 1, 3))],
+    }
+    sessions["ds999901"][0][7, 1] = 1e4
+    sessions["ds999902"][0][:, 1] = rng.normal(0, 1e-8, 2 * WINDOW + 1)
+    raw = {}
+    for dsid, signals in sessions.items():
+        names = ["Cz", "Fz", "Pz"][: signals[0].shape[1]]
+        writer = ZarrGroupWriter(tmp_path / dsid, dsid, bank, compress=False)
+        signals = [s.astype("<f4") for s in signals]
+        for k, signal in enumerate(signals):
+            writer.append(Prepared(signal, names, [], 200.0), f"r{k}", {})
+        writer.finalize({})
+        raw[dsid] = (signals, bank.positions(names))
+    merge_parts(
+        [tmp_path / d for d in licences],
+        tmp_path,
+        "eegdash-corpus-v0",
+        link="copy",
+        licences=licences,
+    )
+    return EEGDashCorpus("eegdash-corpus-v0", cache_dir=tmp_path).open_zarr(), raw
+
+
+def test_open_zarr_reads_the_metadata_of_a_merged_store(store):
+    meta, _ = store
+    licences = {"ds999901": "CC0-1.0", "ds999902": "CC-BY-NC-4.0"}
     assert meta.datasets == ["ds999901", "ds999902"]
     assert meta.licences == licences
-    assert meta.n_samples == 4
+    assert meta.n_samples == 7
     assert [b["dataset"] for b in meta.buckets(licences={"CC0-1.0"})] == ["ds999901"]
     assert [b["licence"] for b in meta.buckets(datasets=["ds999902"])] == [
         "CC-BY-NC-4.0"
     ]
+
+
+def test_zarr_dataset_items_are_the_windows_normalised_by_session(store):
+    meta, raw = store
+    ds = meta.dataset()
+    assert len(ds) == 7 and ds.n_chans.tolist() == [2] * 5 + [3] * 2
+    i = 0
+    for signals, positions in raw.values():
+        for signal in signals:
+            mean, sd = signal.mean(0), signal.std(0)  # the writer's session stats
+            for row in range((len(signal) - 1) // WINDOW):
+                x, pos = ds[i]
+                want = (signal[row * WINDOW : (row + 1) * WINDOW] - mean) / sd
+                want = np.clip(want, -15, 15).T
+                want[sd <= 1e-6] = 0  # the flat channel reads 0
+                assert x.dtype == pos.dtype == torch.float32
+                np.testing.assert_array_equal(x.numpy(), want)
+                np.testing.assert_array_equal(pos.numpy(), positions)
+                i += 1
+    assert ds[0][0][1, 7] == 15 and (ds[5][0][1] == 0).all()
+    assert ds[0][1] is not ds[1][1]  # a fresh positions tensor per item
+    assert torch.equal(ds[np.int64(6)][0], ds[6][0])
+    for i in (-1, 7):
+        with pytest.raises(IndexError):
+            ds[i]
+    assert meta.dataset(clip=1.0)[0][0].abs().max() == 1
+    assert (meta.dataset(sd_floor=0)[5][0][1] != 0).any()
+
+
+def test_zarr_dataset_n_chans_feeds_braindecodes_grouped_sampler(store):
+    samplers = pytest.importorskip("braindecode.samplers")
+    if not hasattr(samplers, "GroupedBatchSampler"):
+        pytest.skip("this braindecode has no GroupedBatchSampler")
+    ds = store[0].dataset()
+    assert ds.n_chans.dtype == np.int16
+    batches = samplers.GroupedBatchSampler(ds.n_chans, {2: 5, 3: 2})
+    assert sorted(map(sorted, batches)) == [[0, 1, 2, 3, 4], [5, 6]]
+
+
+@pytest.mark.parametrize("context", ["fork", "spawn"])
+def test_zarr_dataset_loads_in_worker_processes(store, context):
+    meta, _ = store
+    ds = meta.dataset()
+    ds[0]  # a bucket the parent loaded goes to the workers with the dataset
+    batches = [np.flatnonzero(ds.n_chans == c).tolist() for c in (2, 3)]
+    loader = DataLoader(
+        ds, batch_sampler=batches, num_workers=2, multiprocessing_context=context
+    )
+    for (x, pos), batch in zip(loader, batches, strict=True):
+        assert torch.equal(x, torch.stack([ds[i][0] for i in batch]))
+        assert pos.shape == (len(batch), ds.n_chans[batch[0]], 3)
+
+
+def test_zarr_dataset_filters_and_refusals(store):
+    import zarr
+
+    meta, _ = store
+    assert meta.dataset(datasets=["ds999902"]).n_chans.tolist() == [3, 3]
+    assert torch.equal(meta.dataset(datasets=["ds999902"])[0][0], meta.dataset()[5][0])
+    assert len(meta.dataset(licences=(lic for lic in ["CC0-1.0"]))) == 5
+    assert len(meta.dataset(datasets="ds999901")) == 5  # a bare string is one value
+    for kw, error in [
+        ({"datasets": ["ds999901", "ds999999"]}, r"dataset \['ds999999'\]"),
+        ({"licences": ["MIT"]}, r"licence \['MIT'\]"),
+        ({"datasets": ["ds999901"], "licences": ["CC-BY-NC-4.0"]}, "no bucket matches"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            meta.dataset(**kw)
+    shutil.rmtree(meta.path / "1")  # a bucket absent from disk: the others read
+    assert len(meta.dataset(datasets=["ds999901"])) == 5
+    with pytest.raises(ValueError, match=r"missing on disk \[1\]"):
+        meta.dataset()
+    for key, value in [("format", "reve-memmap"), ("version", 2), ("window", 1000)]:
+        root = zarr.open_group(meta.path, mode="r+")
+        kept, root.attrs[key] = root.attrs[key], value
+        with pytest.raises(ValueError, match=r"\(format, version, window\)"):
+            ZarrCorpusMetadata(meta.path).dataset(datasets=["ds999901"])
+        root.attrs[key] = kept
 
 
 def test_licence_terms_name_each_licence_and_its_duties(monkeypatch):

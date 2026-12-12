@@ -2,7 +2,7 @@
 # License: BSD-3-Clause
 # Copyright the EEGDash contributors.
 
-"""Server-hosted Zarr corpus file lists and Zarr v3 store metadata.
+"""Server-hosted Zarr corpus file lists, Zarr v3 store metadata and a reader of the store.
 
 Provides the client-side entry point for serving pre-converted Zarr v3 corpora
 (e.g. hosted on AWS S3 with file lists published via
@@ -23,7 +23,10 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 from urllib.parse import urljoin
 
+import numpy as np
 import requests
+import torch
+from torch.utils.data import Dataset
 
 from . import downloader
 
@@ -403,8 +406,112 @@ class ZarrCorpusMetadata:
             selected.append(dict(row, licence=lic))
         return selected
 
+    def dataset(
+        self,
+        *,
+        licences: Iterable[str] | None = None,
+        datasets: Iterable[str] | None = None,
+        sd_floor: float = 1e-6,
+        clip: float = 15.0,
+    ) -> ZarrCorpusDataset:
+        """The windows of the selected buckets as a :class:`ZarrCorpusDataset`.
+
+        A bare string is one value. Raises ``ValueError`` for a store of
+        another format, version or window, a dataset or licence the store does
+        not hold, a selection with no bucket, and a selected bucket whose group
+        is absent from disk (rerun :meth:`eegdash.EEGDashCorpus.download_zarr`
+        to complete an interrupted download; a bucket missing only some chunk
+        files is not detected here, ``download_zarr`` checks every file).
+        """
+        from .corpus_merge import RECIPE  # noqa: PLC0415
+
+        kind = tuple(self._attrs.get(k) for k in ("format", "version", "window"))
+        if kind != ("reve-samples", 1, RECIPE["window"]):
+            raise ValueError(f"{self.path}: (format, version, window) {kind}")
+        datasets, licences = (
+            None if v is None else set([v] if isinstance(v, str) else v)
+            for v in (datasets, licences)
+        )
+        every = self.buckets()
+        held = {k: {b[k] for b in every} for k in ("dataset", "licence")}
+        for k, wanted in {"dataset": datasets, "licence": licences}.items():
+            if unknown := (wanted or set()) - held[k]:
+                raise ValueError(
+                    f"{self.path}: no bucket has the {k} {sorted(unknown)}"
+                )
+        rows = self.buckets(licences=licences, datasets=datasets)
+        if not rows:
+            raise ValueError(f"{self.path}: no bucket matches {licences=}, {datasets=}")
+        if missing := [
+            b["bucket"]
+            for b in rows
+            if not (self.path / str(b["bucket"]) / "zarr.json").exists()
+        ]:
+            raise ValueError(f"{self.path}: selected buckets missing on disk {missing}")
+        return ZarrCorpusDataset(self.path, rows, sd_floor=sd_floor, clip=clip)
+
+
+class ZarrCorpusDataset(Dataset):
+    """The windows of a Zarr corpus store, normalised and clipped as REVE trains on them.
+
+    Windows are ordered by bucket number, then row. Item ``i`` is ``(x, pos)``:
+    ``x`` float32 ``(C, window)``, ``clip((x - mean) / sd, -clip, clip)`` with
+    the stats of the window's session, where a channel whose SD is at most
+    ``sd_floor`` reads 0 (so ``sd_floor=0`` still zeroes a channel of SD 0); ``pos`` float32 ``(C, 3)``, the bucket's stored
+    electrode positions in metres. ``n_chans`` holds one channel count per
+    window, for samplers that batch windows of one channel count together.
+    Construction reads no array: a bucket's sessions, stats and positions
+    are loaded on its first window. Zarr's local store keeps no file open,
+    so DataLoader workers, forked or spawned, read with what they inherit.
+    Each window is one read through Zarr itself, with no batched or direct
+    shard reads: the reader is not yet tuned for multi-GPU training throughput.
+    """
+
+    def __init__(
+        self, path, buckets: list[dict[str, Any]], *, sd_floor: float, clip: float
+    ):
+        self.path, self.sd_floor, self.clip = str(path), sd_floor, clip
+        self.buckets = [str(b["bucket"]) for b in buckets]
+        counts = [int(b["n_samples"]) for b in buckets]
+        self.n_chans = np.repeat(  # 2 bytes a window
+            np.array([b["n_chans"] for b in buckets], dtype=np.int16), counts
+        )
+        self._ends = np.cumsum(counts)
+        self._cache: dict[int, tuple] = {}
+
+    def __len__(self) -> int:
+        return int(self._ends[-1])
+
+    def _bucket(self, k: int):
+        if k not in self._cache:
+            import zarr  # noqa: PLC0415
+
+            g = zarr.open_group(f"{self.path}/{self.buckets[k]}", mode="r")
+            stats = g["stats"][:]
+            stats[:, 1][stats[:, 1] <= self.sd_floor] = np.inf  # (x - mean) / inf = 0
+            self._cache[k] = (
+                g["data"],
+                g["session"][:],
+                stats,
+                torch.from_numpy(g["positions"][:]).float(),
+            )
+        return self._cache[k]
+
+    def __getitem__(self, i: int) -> tuple[torch.Tensor, torch.Tensor]:
+        if not 0 <= i < len(self):
+            raise IndexError(i)
+        k = int(np.searchsorted(self._ends, i, side="right"))
+        row = int(i - (self._ends[k - 1] if k else 0))
+        data, session, stats, pos = self._bucket(k)
+        mean, sd = stats[session[row]]
+        x = np.clip((data[row] - mean) / sd, -self.clip, self.clip)
+        return torch.from_numpy(
+            np.ascontiguousarray(x.T, dtype=np.float32)
+        ), pos.clone()
+
 
 __all__ = [
+    "ZarrCorpusDataset",
     "ZarrCorpusMetadata",
     "ZarrDownloadReport",
     "ZarrFileEntry",

@@ -12,6 +12,7 @@ from plot_corpus.data import (
     GATED,
     SLUGS,
     STATUSES,
+    TABLE,
     check_statuses,
     kpis,
     numbers,
@@ -39,6 +40,7 @@ def test_fragments_are_offline_and_scoped(built):
     manifest, out = built
     for key, meta in manifest["fragments"].items():
         text = (out / meta["file"]).read_text()
+        assert "{n_" not in text, key  # a placeholder left out of an f-string
         no_links = re.sub(r'<a href="[^"]*"', "<a", text)
         assert "http" not in no_links, key
         assert (
@@ -78,19 +80,21 @@ def test_kpis_and_numbers_come_from_rows(rows, built):
     assert manifest["rows"] == {"atlas": 6, "v0": 2, "buckets": 4, "electrodes": 5, "unplaced": 0,
                                 "recordings": 2, "demographics": 2, "table": 2}  # fmt: skip
     assert sorted(p.name for p in out.glob("*.csv")) == [
-        "atlas-v0.csv",
+        "atlas-reve-v0.csv",
         "atlas.csv",
-        "eegdash-corpus-v0.csv",
+        "eegdash-corpus-reve-v0.csv",
     ]
 
 
-def test_corpus_table_is_copied_as_synced_and_must_list_v0(data_dir, built, tmp_path):
-    """The downloadable corpus table is the synced file itself, and a table that is not v0's datasets stops the build."""
+def test_corpus_table_is_copied_as_synced_and_must_list_reve_v0(
+    data_dir, built, tmp_path
+):
+    """The downloadable corpus table is the synced file itself, and a table that is not reve-v0's datasets stops the
+    build.
+    """
     _, out = built
-    assert (out / "eegdash-corpus-v0.csv").read_bytes() == (
-        data_dir / "eegdash-corpus-v0.csv"
-    ).read_bytes()
-    table = data_dir / "eegdash-corpus-v0.csv"
+    assert (out / TABLE).read_bytes() == (data_dir / TABLE).read_bytes()
+    table = data_dir / TABLE
     table.write_text(table.read_text().replace("ds000002", "ds000009"))
     with pytest.raises(ValueError, match=r"only in the table \['ds000009'\]"):
         build(data_dir, tmp_path / "again")
@@ -123,7 +127,7 @@ def test_headline_numbers_name_the_reasons(rows, buckets, electrodes):
 def test_four_statuses_only(rows, tmp_path):
     """The status vocabulary is the four the data carries; a status of an unreleased store is refused."""
     assert STATUSES == [
-        "Ingested and Converted (v0)",
+        "Ingested and Converted (reve-v0)",
         "Blocked (ND Licence)",
         "Gated (Distribution Forbidden)",
         "Excluded",
@@ -142,12 +146,16 @@ def test_four_statuses_only(rows, tmp_path):
         read_rows(tmp_path / "a.csv")
 
 
-def test_earlier_gated_spelling_is_read_as_the_current_one(rows, tmp_path):
-    """A data copy synced before the rename spells the gated status "Gated (To Be Ingested)": it still builds."""
+def test_other_spellings_are_read_as_the_current_one(rows, tmp_path):
+    """A data copy synced before the rename spells the gated status "Gated (To Be Ingested)", and the source labels
+    the datasets reve-v0 shares with the paper's corpus "Ingested and Converted (v0)": both build, as one status.
+    """
     rows[4]["status"] = "Gated (To Be Ingested)"
+    rows[0]["status"] = "Ingested and Converted (v0)"
     write_csv(tmp_path / "a.csv", rows, list(rows[0]))
     read = read_rows(tmp_path / "a.csv")
     assert read[4]["status"] == GATED == "Gated (Distribution Forbidden)"
+    assert read[0]["status"] == read[1]["status"] == CONVERTED
 
 
 def test_status_colours_in_both_themes():
@@ -292,8 +300,14 @@ def test_a_removed_view_is_not_left_behind(data_dir, built):
     _, out = built
     (out / "old-view.html").write_text("x")
     (out / "atlas-old.csv").write_text("x")
+    (out / "eegdash-corpus-v0.csv").write_text("x")  # an earlier release's table
     build(data_dir, out)
     assert not (out / "old-view.html").exists() and not (out / "atlas-old.csv").exists()
+    assert sorted(p.name for p in out.glob("*.csv")) == [
+        "atlas-reve-v0.csv",
+        "atlas.csv",
+        "eegdash-corpus-reve-v0.csv",
+    ]
 
 
 def test_takeaways_and_pipeline_come_from_rows(rows, buckets, electrodes):
@@ -314,7 +328,7 @@ def test_takeaways_and_pipeline_come_from_rows(rows, buckets, electrodes):
     assert (
         "<li><b>Fetched + verified</b><span>2</span></li>" in flow
     )  # only the converted ones were fetched
-    assert "3.78 TB to download" in tk
+    assert "3.75 TB to download" in tk
     assert arch.count("corpus-arch-block") == 8 and "2,000 points" in arch
     concept = frags["concept"][0]
     assert (
@@ -344,22 +358,22 @@ def test_takeaways_and_pipeline_come_from_rows(rows, buckets, electrodes):
     )  # one channel only: no highlight lane
     assert "Real traces, not a drawing" in wave
     assert "pretraining_reve.html" in tk and frags["takeaways"][1].startswith(
-        "EEGDash Corpus v0: 2 datasets"
+        "eegdash-corpus-reve-v0: 2 datasets"
     )
 
 
 def test_kpis_and_summary(rows, buckets, electrodes):
     """The universe's KPI boxes and the one-sentence summary, the full table's caption and the status legend."""
     frags = build_fragments(rows, buckets, electrodes, "x")
-    summary = ("2 of the 6 datasets tracked are converted and released in v0; 3 cannot be redistributed "
+    summary = ("2 of the 6 datasets tracked are converted and released in reve-v0; 3 cannot be redistributed "
                "(2 blocked by the licence, 1 gated by an access agreement) and 1 is excluded.")  # fmt: skip
     assert frags["kpis"][1] == summary
     kpi = re.findall(r'<div class="corpus-kpi( corpus-bd-[\w-]+)?"><b>([^<]*)</b><span>([^<]*)</span>',
                      frags["kpis"][0])  # fmt: skip
     assert [(b, t, c.replace(" corpus-bd-", "")) for c, b, t in kpi] == [
-        ("2", "datasets converted and released (v0)", "converted"),
-        ("150", "hours (v0)", "converted"),
-        ("50", "subjects (v0)", "converted"),
+        ("2", "datasets converted and released (reve-v0)", "converted"),
+        ("150", "hours (reve-v0)", "converted"),
+        ("50", "subjects (reve-v0)", "converted"),
         ("2", "blocked (No Derivatives or no licence)", "blocked"),
         ("1", "gated (distribution forbidden)", "gated"),
         ("1", "excluded", "excluded"),
@@ -372,7 +386,7 @@ def test_kpis_and_summary(rows, buckets, electrodes):
         r'<div class="corpus-legend">(.*?)</div>', frags["licences"][0]
     ).group(1)
     assert re.findall(r"</i>([^<]+)</span>", legend) == [
-        "converted (v0)", "blocked (ND licence)", "gated (distribution forbidden)", "excluded"]  # fmt: skip
+        "converted (reve-v0)", "blocked (ND licence)", "gated (distribution forbidden)", "excluded"]  # fmt: skip
 
 
 def test_countup_settles_once_and_headlines_keep_ink():

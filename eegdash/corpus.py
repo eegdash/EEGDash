@@ -8,7 +8,7 @@ A corpus is a shipped name, a list of dataset ids, or a CSV with a
 ``dataset_id`` column. It uses :meth:`EEGDashDataset.download_all` and tracks
 expected files and verification per dataset::
 
-    corpus = EEGDashCorpus("eegdash-corpus-v0")
+    corpus = EEGDashCorpus("eegdash-corpus-reve-v0")
     corpus.download(n_jobs=16, n_datasets=4, time_budget=6 * 3600)
     corpus.verify(level="hash")
 
@@ -454,7 +454,7 @@ class EEGDashCorpus:
     Parameters
     ----------
     source : str, Path, DataFrame, or sequence of str
-        Corpus name (e.g. ``"eegdash-corpus-v0"``), path to a corpus CSV,
+        Corpus name (e.g. ``"eegdash-corpus-reve-v0"``), path to a corpus CSV,
         DataFrame with a ``dataset_id`` column, or sequence of dataset ids.
     cache_dir : str or Path, optional
         Local cache root. Defaults to :func:`eegdash.paths.get_default_cache_dir`.

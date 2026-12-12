@@ -41,7 +41,7 @@ html[data-theme="dark"] .corpus {
 .bd-main .bd-content:not(:has(.bd-sidebar-secondary)) .bd-article-container { max-width: 1200px; }
 .bd-article:has(.corpus) > section > h2 { letter-spacing: -.015em; }
 .bd-article section:has(.corpus-display) > h1 { display: none; }
-section[id], .corpus-punch, .corpus-bib { scroll-margin-top: 92px; }
+section[id], .corpus-punch, .corpus-bib { scroll-margin-top: calc(var(--corpus-header-h, 4rem) + var(--corpus-subnav-h, 0px) + 1.5rem); }
 .corpus-subwrap { display: contents; }
 
 /* status colours as classes: fill (SVG), background (HTML), edge (HTML) */
@@ -64,14 +64,33 @@ section[id], .corpus-punch, .corpus-bib { scroll-margin-top: 92px; }
 .corpus .corpus-ink-lo { fill: var(--corpus-fg); }
 .corpus .corpus-ink-hi { fill: var(--corpus-card); }
 
-/* sticky segmented subnav across all corpus pages; replaces the primary left sidebar */
+/* floating segmented subnav across all corpus pages; replaces the primary left sidebar. It sticks under the theme's
+   sticky header (its height measured by corpus.js into --corpus-header-h) and dims once the page scrolls
+   (.corpus-subnav-dim, set by corpus.js); hover and keyboard focus bring it back */
 .corpus.corpus-subnav {
-  position: sticky; top: calc(var(--pst-header-height, 3.5rem) + 0.5rem); z-index: 40;
+  position: sticky; top: calc(var(--corpus-header-h, var(--pst-header-height, 4rem)) + 0.5rem); z-index: 40;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
   width: fit-content; max-width: 100%; gap: 4px; padding: 5px; margin: 0 auto 1.4rem;
   background: color-mix(in srgb, var(--corpus-surface) 92%, transparent);
   backdrop-filter: saturate(1.4) blur(10px); border: 1px solid var(--corpus-line);
   border-radius: 999px; box-shadow: 0 2px 8px rgba(15, 25, 40, .06);
+  transition: opacity .25s ease, background-color .25s ease, box-shadow .25s ease;
+}
+/* dimmed: the links fade, the bar stays frosted and opaque enough that the text under it never shows through */
+.corpus.corpus-subnav a { transition: opacity .25s ease; }
+.corpus.corpus-subnav.corpus-subnav-dim:not(:hover):not(:focus-within) {
+  background: color-mix(in srgb, var(--corpus-surface) 88%, transparent); backdrop-filter: saturate(1.2) blur(14px); box-shadow: none;
+}
+.corpus.corpus-subnav.corpus-subnav-dim:not(:hover):not(:focus-within) a { opacity: 0.5; }
+/* a sticky element sticks within its nearest scrolling ancestor: the theme's article container (overflow-x: auto)
+   clips instead, and on a narrow screen long inline code wraps rather than being clipped */
+.bd-main .bd-content .bd-article-container:has(> .corpus-subnav) { overflow-x: clip; }
+@media (max-width: 900px) {  /* one scrolling row, so the floating bar never grows over the text */
+  .corpus.corpus-subnav { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; border-radius: 16px; }
+  .bd-article-container:has(> .corpus-subnav) code.literal .pre { white-space: normal; overflow-wrap: anywhere; }
+}
+@media (prefers-reduced-motion: reduce) {  /* still dims, at once */
+  .corpus.corpus-subnav, .corpus.corpus-subnav a { transition: none; }
 }
 .corpus.corpus-subnav a, .corpus.corpus-subnav a:visited {
   padding: 6px 15px; border: 1px solid transparent; border-radius: 999px;
@@ -504,6 +523,164 @@ article.bd-article .corpus .corpus-band a:visited { color: #fff; font-weight: 60
 article.bd-article .corpus .corpus-band a:hover { color: #fff; border-bottom-color: var(--corpus-orange); background: transparent; }
 .corpus-band .corpus-band-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 26px; font-size: 0.88rem; }
 
+/* ===== shared page components (plot_corpus/components.py, `.. corpus-component::`) ===================== */
+.corpus { --corpus-c0: var(--corpus-accent); --corpus-c1: var(--corpus-orange); --corpus-c2: var(--corpus-navy);
+          --corpus-c3: #8a8f98; --corpus-c4: #3d9d47; --corpus-c5: var(--corpus-st-gated); }
+html[data-theme="dark"] .corpus { --corpus-c2: #8cc8ea; --corpus-c4: #63c172; }
+.corpus .corpus-c-g0, .corpus .corpus-c-m0 { --corpus-c: var(--corpus-c0); }
+.corpus .corpus-c-g1, .corpus .corpus-c-m1 { --corpus-c: var(--corpus-c1); }
+.corpus .corpus-c-g2, .corpus .corpus-c-m2 { --corpus-c: var(--corpus-c2); }
+.corpus .corpus-c-g3, .corpus .corpus-c-m3 { --corpus-c: var(--corpus-c3); }
+.corpus .corpus-c-g4, .corpus .corpus-c-m4 { --corpus-c: var(--corpus-c4); }
+.corpus .corpus-c-g5, .corpus .corpus-c-m5 { --corpus-c: var(--corpus-c5); }
+
+/* section opener: replaces the section heading right above it (kept for the TOC and anchors) */
+.bd-article section:has(> .corpus > .corpus-c-opener) > :is(h1, h2, h3, h4) { display: none; }
+.corpus .corpus-c-opener { margin: 2.4rem 0 1.2rem; }
+.corpus .corpus-c-opener::before { content: ""; display: block; width: 56px; height: 3px; margin-bottom: 14px; border-radius: 2px; background: var(--corpus-orange); transform-origin: left; transition: transform .8s cubic-bezier(.16, 1, .3, 1) .1s; }
+.corpus .corpus-c-opener.corpus-reveal:not(.in)::before { transform: scaleX(0); }
+.corpus .corpus-c-eyebrow { margin: 0 0 8px; font-size: 0.78rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--corpus-orange); }
+.corpus .corpus-c-title { margin: 0; font-family: var(--pst-font-family-heading, "Space Grotesk", sans-serif); font-weight: 700; font-size: clamp(1.6rem, 3.2vw, 2.3rem); line-height: 1.15; letter-spacing: -.02em; color: var(--corpus-fg); }
+.corpus .corpus-c-lede { max-width: 46rem; margin: 10px 0 0; font-size: 1.1rem; line-height: 1.5; color: var(--corpus-mute); }
+
+/* stat strip: a band of big numbers, each counts up and draws its rule on reveal */
+.corpus .corpus-c-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin: 10px 0 24px; border-top: 1px solid var(--corpus-line); border-bottom: 1px solid var(--corpus-line); }
+.corpus .corpus-c-stat { min-width: 0; padding: 18px 18px 16px; border-left: 1px solid var(--corpus-line); container-type: inline-size; }
+.corpus .corpus-c-stat:first-child { border-left: 0; padding-left: 4px; }
+.corpus .corpus-c-num { display: block; font-size: var(--corpus-big); font-size: min(var(--corpus-big), 100cqi / (var(--corpus-c-len) * .6)); font-weight: 600; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--corpus-c, var(--corpus-fg)); }
+.corpus .corpus-c-stat:nth-child(3n+1) { --corpus-c: var(--corpus-orange); }
+.corpus .corpus-c-stat:nth-child(3n+2) { --corpus-c: var(--corpus-accent); }
+.corpus .corpus-c-stat:nth-child(3n) { --corpus-c: var(--corpus-c2); }
+.corpus .corpus-c-rule { display: block; width: 36px; height: 3px; margin: 12px 0 8px; border-radius: 2px; background: var(--corpus-c); }
+.corpus .corpus-c-lab { display: block; font-size: 1rem; font-weight: 600; line-height: 1.3; color: var(--corpus-fg); }
+.corpus .corpus-c-note { display: block; margin-top: 4px; font-size: 0.85rem; line-height: 1.45; color: var(--corpus-mute); }
+
+/* data table: the paradigm summary's style (corpus-paradigm-table) plus coloured group rows */
+.corpus .corpus-paradigm-table th[scope="rowgroup"] { position: static; cursor: default; padding-top: 0.8rem; font-size: 0.75rem; letter-spacing: .07em; text-transform: uppercase; color: var(--corpus-c); background: transparent; border-top: 0; }
+.corpus .corpus-paradigm-table th[scope="rowgroup"] i { display: inline-block; width: 0.6rem; height: 0.6rem; margin-right: 0.4rem; border-radius: 2px; background: var(--corpus-c); }
+.corpus .corpus-paradigm-table tbody tr[class^="corpus-c-g"]:not(.corpus-c-grp) th { box-shadow: inset 3px 0 0 var(--corpus-c); }
+.corpus .corpus-table-wrap:has(> .corpus-paradigm-table) { max-height: none; }  /* short tables: no inner scroll */
+.corpus table.corpus-paradigm-table tbody:not(:last-of-type) tr:last-child td { border-bottom: 1px solid var(--corpus-line); }  /* one tbody per group */
+.corpus .corpus-c-wrapped th[scope="row"] { width: 1%; white-space: nowrap; }
+.corpus .corpus-paradigm-table td.corpus-c-wrap { min-width: 12rem; white-space: normal; text-align: left; }
+
+/* score grid: heat cells, a dot per model on a shared axis, best of each row ringed, mean row */
+.corpus .corpus-c-gridwrap { overflow-x: auto; margin: 0.5rem 0 1rem; }
+.corpus table.corpus-c-grid { width: 100%; margin: 0; border-collapse: separate; border-spacing: 3px; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+.corpus .corpus-c-grid th, .corpus .corpus-c-grid td { border: 0; padding: 7px 10px; white-space: nowrap; }
+.corpus .corpus-c-grid thead th { font-size: 0.78rem; font-weight: 600; text-align: center; color: var(--corpus-fg); border-bottom: 1px solid var(--corpus-fg); }
+.corpus .corpus-c-grid th:first-child { text-align: left; font-weight: 600; }
+.corpus .corpus-c-grid thead .corpus-c-dots-h { font-weight: 400; color: var(--corpus-mute); }
+.corpus .corpus-c-sw { display: inline-block; width: 0.65rem; height: 0.65rem; margin-right: 0.35rem; border-radius: 50%; background: var(--corpus-c); vertical-align: -1px; }
+.corpus .corpus-c-heat { position: relative; isolation: isolate; text-align: center; border-radius: 6px; }
+.corpus .corpus-c-heat::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: 6px; background: var(--corpus-accent); opacity: calc(.06 + var(--v, 0) * .4); transition: opacity .7s ease; }
+.corpus .corpus-c-none { color: var(--corpus-mute); }
+.corpus td.corpus-c-best { font-weight: 700; }
+.corpus td.corpus-c-best::after { content: ""; position: absolute; inset: 0; border-radius: 6px; box-shadow: inset 0 0 0 2px var(--corpus-orange); }
+.corpus .corpus-c-grid tfoot th, .corpus .corpus-c-grid tfoot td { border-top: 1px solid var(--corpus-fg); font-weight: 700; }
+.corpus .corpus-c-dots { position: relative; min-width: 160px; }
+.corpus .corpus-c-axis { position: absolute; left: 6px; right: 6px; top: 50%; height: 2px; background: var(--corpus-line); }
+.corpus .corpus-c-dot { position: absolute; top: 50%; left: calc(6px + (100% - 12px) * var(--x)); width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; border-radius: 50%; border: 2px solid var(--corpus-card); background: var(--corpus-c); transition: left .9s cubic-bezier(.16, 1, .3, 1); }
+.corpus .corpus-c-dot.corpus-c-best { width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px; z-index: 1; }
+.corpus .corpus-reveal:not(.in) .corpus-c-dot { left: 6px; }
+.corpus .corpus-reveal:not(.in) .corpus-c-heat::before { opacity: 0; }
+
+/* steps: numbered cards with icons, joined by arrows */
+.corpus .corpus-c-steps { display: grid; grid-template-columns: repeat(var(--corpus-c-n, 4), minmax(0, 1fr)); gap: 18px; list-style: none; margin: 12px 0 20px; padding: 0; }
+.corpus .corpus-c-step { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; padding: 16px 16px 14px; border: 1px solid var(--corpus-line); border-radius: 12px; background: var(--corpus-card); transition: opacity .6s ease, transform .6s cubic-bezier(.16, 1, .3, 1), border-color .2s; }
+.corpus .corpus-c-step:hover { border-color: var(--corpus-accent); }
+.corpus .corpus-c-step:not(:last-child)::after { content: "\2192"; position: absolute; right: -14px; top: 30px; color: var(--corpus-mute); }
+.corpus .corpus-c-step-top { display: flex; align-items: center; justify-content: space-between; }
+.corpus .corpus-c-step-n { font-size: 0.78rem; font-weight: 700; letter-spacing: .06em; font-variant-numeric: tabular-nums; color: var(--corpus-orange); }
+.corpus .corpus-c-ico { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; color: var(--corpus-accent); background: color-mix(in srgb, var(--corpus-accent) 12%, transparent); }
+.corpus .corpus-c-ico svg { width: 20px; height: 20px; }
+.corpus .corpus-c-step-t { margin-top: 4px; font-size: 1rem; line-height: 1.3; }
+.corpus .corpus-c-step-s { font-size: 0.88rem; line-height: 1.5; color: var(--corpus-mute); }
+.corpus .corpus-c-step-code { display: block; margin-top: auto; padding: 6px 8px; border-radius: 6px; border: 0; background: var(--corpus-tint); color: var(--corpus-fg); font-size: 0.78rem; white-space: normal; overflow-wrap: normal; word-break: normal; overflow-x: auto; }
+
+/* flow: lanes of nodes, one row each, converging into the shared nodes on their right (the last emphasised); the
+   wires are pseudo-elements: a lane's track behind its cards, the bracket joining the tracks, the join's entry */
+.corpus .corpus-c-flow {
+  --corpus-c-gap: 26px; --corpus-c-bend: 44px; --corpus-c-rgap: 2.6rem;
+  --corpus-c-wire: color-mix(in srgb, var(--corpus-mute) 45%, transparent);
+  display: grid; grid-template-columns: var(--corpus-c-tpl); grid-template-rows: repeat(var(--corpus-c-lanes), 1fr);
+  column-gap: var(--corpus-c-bend); row-gap: var(--corpus-c-rgap); margin: 0; padding-top: 1.5rem;
+}
+.corpus .corpus-figure[data-corpus-key="flow"] { padding: 1.1rem 1.2rem 0.9rem; background: linear-gradient(180deg, var(--corpus-tint), var(--corpus-card)); border-radius: 16px; }
+.corpus .corpus-c-flow-lane { position: relative; grid-column: 1; min-width: 0; }
+.corpus .corpus-c-flow-lane:nth-child(3n+1) { --corpus-c: var(--corpus-orange); }
+.corpus .corpus-c-flow-lane:nth-child(3n+2) { --corpus-c: var(--corpus-accent); }
+.corpus .corpus-c-flow-lane:nth-child(3n) { --corpus-c: var(--corpus-c2); }
+.corpus .corpus-c-flow-lab { position: absolute; bottom: 100%; left: 2px; margin: 0 0 7px; font-size: 0.72rem; font-weight: 700; letter-spacing: .1em; line-height: 1.2; text-transform: uppercase; color: var(--corpus-c); }
+.corpus .corpus-c-flow-nodes { position: relative; display: grid; grid-template-columns: repeat(var(--corpus-c-cols), minmax(0, 1fr)); gap: var(--corpus-c-gap); height: 100%; margin: 0; padding: 0; list-style: none; }
+.corpus .corpus-c-flow-join { grid-column: 2; grid-row: 1 / -1; align-self: center; height: auto; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.corpus .corpus-c-flow-node { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0; margin: 0; padding: 12px 14px; border: 1px solid var(--corpus-line); border-radius: 12px; background: var(--corpus-card); color: var(--corpus-fg); transition: opacity .6s ease, transform .6s cubic-bezier(.16, 1, .3, 1), border-color .2s; }
+.corpus .corpus-c-flow-node:hover { border-color: var(--corpus-c, var(--corpus-accent)); }
+.corpus .corpus-c-flow-node .corpus-c-ico { width: 32px; height: 32px; margin-bottom: 5px; border-radius: 9px; color: var(--corpus-c, var(--corpus-accent)); background: color-mix(in srgb, var(--corpus-c, var(--corpus-accent)) 12%, transparent); }
+.corpus .corpus-c-flow-node .corpus-c-ico svg { width: 18px; height: 18px; }
+.corpus .corpus-c-flow-t { font-size: 0.95rem; line-height: 1.3; overflow-wrap: anywhere; }
+.corpus .corpus-c-flow-s { font-size: 0.84rem; line-height: 1.45; color: var(--corpus-mute); }
+.corpus .corpus-c-flow-end { border-color: var(--corpus-navy); background: var(--corpus-navy); color: #fff; box-shadow: 0 6px 18px rgba(20, 52, 79, .22); }
+.corpus .corpus-c-flow-end:hover { border-color: var(--corpus-orange); }
+.corpus .corpus-c-flow-end .corpus-c-flow-s { color: rgba(255, 255, 255, .8); }
+.corpus .corpus-c-flow-end .corpus-c-ico { color: #fff; background: rgba(255, 255, 255, .16); }
+html[data-theme="dark"] .corpus .corpus-c-flow-end { border-color: #006ca3; background: #006ca3; }
+/* wires: a lane's track runs from its first card to the bracket; the bracket meets the join's entry at its middle */
+.corpus .corpus-c-flow-lane::before, .corpus .corpus-c-flow-join::before { content: ""; position: absolute; top: 50%; height: 2px; margin-top: -1px; background: var(--corpus-c-wire); }
+.corpus .corpus-c-flow-lane::before { left: 24px; right: calc(var(--corpus-c-bend) / -2); }
+.corpus .corpus-c-flow-join::before { left: calc(var(--corpus-c-bend) / -2); right: 24px; }
+.corpus .corpus-c-flow-lane::after { content: ""; position: absolute; right: calc(var(--corpus-c-bend) / -2 - 1px); top: calc(var(--corpus-c-rgap) / -2); bottom: calc(var(--corpus-c-rgap) / -2); width: 2px; background: var(--corpus-c-wire); }
+.corpus .corpus-c-flow-lane:first-child::after { top: 50%; }
+.corpus .corpus-c-flow-lane:nth-last-child(2)::after { bottom: 50%; }
+/* arrowheads: before the next card of a lane or of the join, and into the join */
+.corpus .corpus-c-flow-node:not(:last-child)::after, .corpus .corpus-c-flow-join::after {
+  content: ""; position: absolute; top: 50%; width: 8px; height: 8px; margin-top: -4px;
+  border: solid var(--corpus-mute); border-width: 2px 2px 0 0; transform: rotate(45deg);
+}
+.corpus .corpus-c-flow-node:not(:last-child)::after { right: calc(var(--corpus-c-gap) / -2 - 6px); }
+.corpus .corpus-c-flow-join::after { left: -11px; }
+
+/* callouts: the theme's admonitions (note, important, tip, a titled admonition) in the house palette, on every
+   corpus page but the Overview; they sit outside .corpus, so they take the site's variables */
+.bd-article:not(:has(.corpus-hero)) .admonition {
+  --corpus-k: var(--eegdash-primary, #006ca3);
+  margin: 1.4rem 0; padding: 0 0 1rem; border: 1px solid var(--pst-color-border, #d8dde3); border-left: 3px solid var(--corpus-k);
+  border-radius: 12px !important; box-shadow: none !important; backdrop-filter: none; -webkit-backdrop-filter: none;
+  background: color-mix(in srgb, var(--corpus-k) 6%, var(--pst-color-background, #fff));
+}
+.bd-article:not(:has(.corpus-hero)) .admonition:is(.important, .attention, .warning, .caution) { --corpus-k: var(--eegdash-accent, #f7941d); }
+.bd-article:not(:has(.corpus-hero)) .admonition:is(.tip, .hint) { --corpus-k: #3d9d47; }
+html[data-theme="dark"] .bd-article:not(:has(.corpus-hero)) .admonition:is(.tip, .hint) { --corpus-k: #63c172; }
+.bd-article:not(:has(.corpus-hero)) .admonition > .admonition-title {
+  margin: 0; padding: 0.95rem 1.2rem 0.15rem 2.55rem; border-bottom: 0; background: transparent !important; color: var(--corpus-k);
+  font-size: 0.75rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+}
+.bd-article:not(:has(.corpus-hero)) .admonition > .admonition-title::after { left: 0.55rem; top: 0.9rem; color: var(--corpus-k); }
+.bd-article:not(:has(.corpus-hero)) .admonition > p.admonition-title ~ * { margin-left: 1.2rem; margin-right: 1.2rem; }
+.bd-article:not(:has(.corpus-hero)) .admonition pre { background: var(--pst-color-background, #fff); }
+
+@media (max-width: 900px) {
+  .corpus .corpus-c-steps { grid-template-columns: minmax(0, 1fr); }
+  .corpus .corpus-c-step:not(:last-child)::after { content: "\2193"; right: auto; left: 22px; top: auto; bottom: -17px; }
+  /* the flow stacks: each lane, then the join, every arrow pointing down */
+  .corpus .corpus-c-flow { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .corpus .corpus-c-flow-nodes, .corpus .corpus-c-flow-join { grid-template-columns: minmax(0, 1fr); grid-auto-flow: row; }
+  .corpus .corpus-c-flow-join { grid-column: 1; grid-row: auto; }
+  .corpus .corpus-c-flow-lane::before { top: 24px; bottom: 24px; left: 30px; right: auto; width: 2px; height: auto; margin: 0; }
+  .corpus .corpus-c-flow-lane::after { display: none; }
+  .corpus .corpus-c-flow-join::before { top: calc(var(--corpus-c-rgap) / -2); bottom: 24px; left: 30px; right: auto; width: 2px; height: auto; margin: 0; }
+  .corpus .corpus-c-flow-node:not(:last-child)::after, .corpus .corpus-c-flow-join::after { top: auto; right: auto; left: 26px; margin: 0; transform: rotate(135deg); }
+  .corpus .corpus-c-flow-node:not(:last-child)::after { bottom: calc(var(--corpus-c-gap) / -2 - 6px); }
+  .corpus .corpus-c-flow-join::after { top: -11px; }
+}
+@media (prefers-reduced-motion: reduce), print {
+  .corpus .corpus-c-step, .corpus .corpus-c-flow-node, .corpus .corpus-c-dot, .corpus .corpus-c-heat::before, .corpus .corpus-c-opener::before { transition: none; }
+  .corpus .corpus-reveal:not(.in) .corpus-c-dot { left: calc(6px + (100% - 12px) * var(--x)); }
+  .corpus .corpus-reveal:not(.in) .corpus-c-heat::before { opacity: calc(.06 + var(--v, 0) * .4); }
+  .corpus .corpus-c-opener.corpus-reveal:not(.in)::before { transform: none; }
+}
+/* ===== end of shared page components ===================================================================== */
+
 /* scroll reveal + bar growth */
 .corpus .corpus-reveal { opacity: 0; transform: translateY(18px); transition: opacity .6s ease, transform .6s cubic-bezier(.16, 1, .3, 1); }
 .corpus .corpus-reveal.in { opacity: 1; transform: none; }
@@ -527,6 +704,7 @@ article.bd-article .corpus .corpus-band a:hover { color: #fff; border-bottom-col
 @media (max-width: 640px) {
   .corpus-hero { padding: 26px 18px 20px; }
   .corpus .corpus-kpis { grid-template-columns: repeat(2, 1fr); }
+  .corpus-lic-row { grid-template-columns: 6.5rem minmax(0, 1fr) minmax(0, 8.5rem); gap: 8px; }
   .corpus .corpus-csv { margin-left: 0; }
   .corpus-bib pre { white-space: pre-wrap; word-break: break-word; }
   .corpus .corpus-figure .corpus-sf-svg { display: none; }
@@ -543,3 +721,22 @@ article.bd-article .corpus .corpus-band a:hover { color: #fff; border-bottom-col
   .corpus .corpus-reveal { opacity: 1 !important; transform: none !important; }
   .corpus .corpus-bar-anim { transform: none !important; }
 }
+
+/* ---- page: reve_full_v0 ---- */
+/* the added datasets' groups in the dataset status colours of the Overview */
+#reve-full-v0-corpus-public-private .corpus .corpus-c-g0 { --corpus-c: var(--corpus-st-blocked); }
+#reve-full-v0-corpus-public-private .corpus .corpus-c-g1 { --corpus-c: var(--corpus-st-gated); }
+/* ---- end page: reve_full_v0 ---- */
+
+/* ---- page: introduction ---- */
+/* At a glance (kpis): the stat strip's big numerals on status-edged cards */
+.corpus .corpus-figure[data-corpus-key="kpis"] .corpus-kpis { gap: 12px; }
+.corpus .corpus-figure[data-corpus-key="kpis"] .corpus-kpi { padding: 14px 16px 12px; border-radius: 12px; background: var(--corpus-card); transition: border-color .2s; }
+.corpus .corpus-figure[data-corpus-key="kpis"] .corpus-kpi:hover { border-color: var(--corpus-accent); border-left-color: var(--corpus-edge, var(--corpus-accent)); }
+.corpus .corpus-figure[data-corpus-key="kpis"] .corpus-kpi b { font-size: 2.2rem; font-weight: 600; line-height: 1.05; letter-spacing: -.03em; margin-bottom: 6px; }
+.corpus .corpus-figure[data-corpus-key="kpis"] .corpus-kpi:last-child { --corpus-edge: var(--corpus-orange); }
+.corpus .corpus-figure[data-corpus-key="kpis"] .corpus-kpi:last-child b { color: var(--corpus-orange); }
+@media (prefers-reduced-motion: reduce) {
+  .corpus .corpus-figure[data-corpus-key="kpis"] .corpus-kpi { transition: none; }
+}
+/* ---- end page: introduction ---- */

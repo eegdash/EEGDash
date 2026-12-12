@@ -7,10 +7,10 @@ Usage::
     python docs/plot_corpus/sync_data.py --check                              # re-hash against MANIFEST.json
 
 The source repository holds the corpus tables and the scripts that derive
-``corpus/corpus-atlas/atlas.csv`` (one row per dataset) and the channel sets of
-the released Zarr store, EEGDash Corpus v0 (one row per bucket), the corpus
-table ``corpus/eegdash-corpus-v0.csv`` (one row per dataset of v0, the list
-``eegdash.corpus.EEGDashCorpus`` takes), and the per-dataset recording, token
+``eegdash-corpus/corpus-atlas/atlas.csv`` (one row per dataset) and the channel
+sets of the released Zarr store, eegdash-corpus-reve-v0 (one row per bucket), the
+corpus table ``eegdash-corpus/eegdash-corpus-reve-v0.csv`` (one row per dataset of
+reve-v0, the list ``eegdash.corpus.EEGDashCorpus`` takes), and the per-dataset recording, token
 and demographic tables when it carries them. This script copies those files and derives ``electrodes.json`` (one entry per
 electrode position used by the buckets, and the channel names the bank lacks)
 from the converter's position bank. ``atlas.csv`` is copied as its public
@@ -18,7 +18,8 @@ projection (``public_atlas``): the internal ``note`` column (provenance, with
 the dates of the work) and the columns of unreleased stores are dropped, and a
 public ``reason`` column, derived from the status, the licence and the note
 (``derive_reason``), says why a dataset is not in the corpus; the corpus table
-is copied without its ``note`` column (``public_table``). Every published
+is copied without ``TABLE_DROP`` (``public_table``). Both carry one converted
+status (``RENAMED`` maps the source's other spelling). Every published
 file is scanned for cluster names, internal paths, e-mail addresses, dates,
 unreleased stores, retired names and the source repository's author names; a
 hit stops the sync. A dirty source tree is refused unless ``--allow-dirty``
@@ -49,6 +50,7 @@ from plot_corpus.data import (  # noqa: E402
     EXCLUDED,
     GATED,
     RECORDING_COLUMNS,
+    RENAMED,
     TABLE,
     read_buckets,
     read_optional,
@@ -57,20 +59,21 @@ from plot_corpus.data import (  # noqa: E402
 )
 from plot_corpus.electrodes import aggregate_positions, unplaced_names  # noqa: E402
 
+ATLAS = "eegdash-corpus/corpus-atlas"
 SOURCES = {  # data file -> path in the source repository
-    "atlas.csv": "corpus/corpus-atlas/atlas.csv",
-    "eegdash-corpus-v0-channels.csv": "corpus/corpus-atlas/eegdash-corpus-v0-channels.csv",
-    "eegdash-corpus-v0-recordings.csv": "corpus/corpus-atlas/eegdash-corpus-v0-recordings.csv",
-    "eegdash-corpus-demographics.csv": "corpus/corpus-atlas/eegdash-corpus-demographics.csv",
-    TABLE: "corpus/eegdash-corpus-v0.csv",
+    "atlas.csv": f"{ATLAS}/atlas.csv",
+    "eegdash-corpus-reve-v0-channels.csv": f"{ATLAS}/eegdash-corpus-reve-v0-channels.csv",
+    "eegdash-corpus-reve-v0-recordings.csv": f"{ATLAS}/eegdash-corpus-reve-v0-recordings.csv",
+    "eegdash-corpus-demographics.csv": f"{ATLAS}/eegdash-corpus-demographics.csv",
+    TABLE: f"eegdash-corpus/{TABLE}",
 }
 # Tables the pages can do without: copied when the source carries them, skipped (and absent from the manifest)
 # otherwise; the chart that reads one says so on the page.
 OPTIONAL = {
-    "eegdash-corpus-v0-recordings.csv",
+    "eegdash-corpus-reve-v0-recordings.csv",
     "eegdash-corpus-demographics.csv",
 }
-BANK = "corpus/corpus-atlas/electrode-positions.json"  # the converter's position bank (REVE's public one and MNE's BioSemi templates), {name: [x, y, z]} in metres
+BANK = f"{ATLAS}/electrode-positions.json"  # the converter's position bank (REVE's public one and MNE's BioSemi templates), {name: [x, y, z]} in metres
 DERIVED = "electrodes.json"
 FILES = [*SOURCES, DERIVED]
 # Words and paths that must never reach the public site.
@@ -89,17 +92,14 @@ DROP_COLUMNS = (
 )  # atlas.csv columns not published: internal provenance, an unreleased store
 TABLE_DROP = (
     "note",
-)  # the corpus table's internal provenance, with the dates of the work
+    "catalogue_snapshot",
+)  # the corpus table's internal provenance and the date of the catalogue it was checked against
 # Why an excluded dataset is out, from its note: (pattern, words), first match wins; otherwise the note's first
 # clause after "excluded from the corpus:".
 EXCLUDED_WHY = [
     (r"test task", "held out for evaluation (an OpenEEGBench test task)"),
     (r"fMRI", "an fMRI accession with no EEG"),
     (r"names no dataset", "a release-card entry that names no dataset"),
-    (
-        r"100 Hz copy",
-        "the card's deposit is a 100 Hz copy of a 250 Hz original, below REVE's 200 Hz input",
-    ),
 ]
 
 
@@ -184,12 +184,15 @@ def public_atlas(text: str) -> str:
     )
     w.writeheader()
     for r in reader:
+        r["status"] = RENAMED.get(r["status"], r["status"])
         w.writerow(dict(r, reason=derive_reason(r)))
     return buf.getvalue()
 
 
 def public_table(text: str) -> str:
-    """The corpus table as the pages publish it: the source's columns in their order, without ``TABLE_DROP``."""
+    """The corpus table as the pages publish it: the source's columns in their order, without ``TABLE_DROP``, with one
+    converted status.
+    """
     reader = csv.DictReader(io.StringIO(text))
     fields = [f for f in reader.fieldnames or [] if f not in TABLE_DROP]
     buf = io.StringIO()
@@ -197,7 +200,7 @@ def public_table(text: str) -> str:
         buf, fieldnames=fields, lineterminator="\n", extrasaction="ignore"
     )
     w.writeheader()
-    w.writerows(reader)
+    w.writerows(dict(r, status=RENAMED.get(r["status"], r["status"])) for r in reader)
     return buf.getvalue()
 
 
@@ -205,7 +208,7 @@ def derive_electrodes(buckets_csv: Path, bank_json: Path) -> dict:
     bank = json.loads(bank_json.read_text(encoding="utf-8"))
     buckets = read_buckets(buckets_csv)
     return {
-        "about": "Electrode positions used by the channel sets of the EEGDash Corpus v0 Zarr store (hours, datasets, "
+        "about": "Electrode positions used by the channel sets of the eegdash-corpus-reve-v0 Zarr store (hours, datasets, "
         "buckets), derived from the converter's position bank (REVE's public bank and MNE's BioSemi-160/256 "
         "templates; coordinates in metres, head-centred, x right, y anterior, z up, rounded to 1e-4 m); case-fold "
         "spellings sharing a coordinate are merged. 'unplaced' lists the channel names the bank lacks, which the "
@@ -246,7 +249,7 @@ def sync(
     texts["atlas.csv"] = public_atlas(texts["atlas.csv"])
     texts[TABLE] = public_table(texts[TABLE])
     derived = derive_electrodes(
-        src / SOURCES["eegdash-corpus-v0-channels.csv"], src / BANK
+        src / SOURCES["eegdash-corpus-reve-v0-channels.csv"], src / BANK
     )
     texts[DERIVED] = dump_electrodes(derived)
     hits = scan(texts, DENY + PUBLIC + author_patterns(src) + extra_deny)
@@ -262,7 +265,7 @@ def sync(
         out / "atlas.csv"
     )  # refuses an unknown status before the manifest is written
     read_optional(
-        out / "eegdash-corpus-v0-recordings.csv", RECORDING_COLUMNS
+        out / "eegdash-corpus-reve-v0-recordings.csv", RECORDING_COLUMNS
     )  # refuses a header that misses a column
     read_optional(out / "eegdash-corpus-demographics.csv", DEMOGRAPHIC_COLUMNS)
     read_table(out / TABLE)  # refuses a missing column or a repeated dataset id
@@ -306,7 +309,7 @@ def main(argv: list[str] | None = None) -> int:
         "--from",
         dest="src",
         type=Path,
-        help="the source repository (holds corpus/corpus-atlas/)",
+        help=f"the source repository (holds {ATLAS}/)",
     )
     ap.add_argument(
         "--out", type=Path, default=DATA, help="data folder (default plot_corpus/data)"

@@ -11,6 +11,18 @@
 Pretraining REVE
 ################
 
+.. corpus-component:: opener
+   :eyebrow: Tutorial · REVE from scratch
+   :lede: The REVE foundation model pretrained on eegdash-corpus-reve-v0 with two scripts and REVE's own trainer.
+
+.. corpus-component:: stats
+
+   16, GPUs, "the baseline's run: 4 machines × 4 V100"
+   17, epochs, "seed 1, as many epochs as the paper"
+   28.7 h, to pretrain, "28 h 42 min on 16 GPUs"
+   0.317, linear probe, "mean of seven tasks; released REVE-Base 0.333"
+   0.280, full fine-tuning, "mean of seven tasks; released REVE-Base 0.325"
+
 This page pretrains the REVE foundation model from scratch on
 :ref:`eegdash-corpus-reve-v0 <corpus-reve-v0>`, in three steps: download the corpus,
 install, pretrain. The two scripts it uses, ``download.sh`` and ``pretrain.sh``, come from
@@ -19,13 +31,26 @@ and are shown in full below. They run REVE's own training code with the baseline
 whose run used 16 GPUs on 4 machines; the same commands work on one machine with fewer GPUs,
 only slower. The repository's README holds the details this page leaves out.
 
-**Before you start.** A Linux machine with NVIDIA GPUs and Python 3.11, and about 4 TB of
-free disk (the download is |v0_download|); no account. Where there is no ``python3.11``
-command, any Python 3.11 does in its place in the two ``venv`` lines below, a conda
-environment's ``python`` for instance.
+.. corpus-component:: steps
+
+   install, Install, "EEGDash for the download; torch 2.10 and REVE's patched trainer for training", bash patches/apply_patches.sh ../reve_eeg
+   download, Download, "the store and its three tables, |v0_download|, once the datasets' licences are accepted", ACCEPT_LICENCES=1 bash download.sh /data
+   train, Pretrain, "REVE-Base from scratch, 17 epochs, on every GPU of one machine or several", DATA=... CKPT=... bash pretrain.sh
+   score, Score, "linear probe and full fine-tuning on seven OpenEEGBench tasks"
+
+.. admonition:: Before you start
+
+   A Linux machine with NVIDIA GPUs and Python 3.11, and about 4 TB of free disk (the
+   download is |v0_download|); no account. Where there is no ``python3.11`` command, any
+   Python 3.11 does in its place in the two ``venv`` lines below, a conda environment's
+   ``python`` for instance.
 
 1. Download the corpus
 ======================
+
+.. corpus-component:: opener
+   :eyebrow: Step 1 · Download
+   :lede: The store and its three tables, |v0_download|, through EEGDash.
 
 The code repository first, then EEGDash's development version in a Python environment of
 its own (it brings its own dependencies, braindecode and MNE among them, apart from the
@@ -86,6 +111,10 @@ time.
 2. Install
 ==========
 
+.. corpus-component:: opener
+   :eyebrow: Step 2 · Install
+   :lede: torch 2.10 and REVE's training code, patched to read the Zarr store.
+
 A second environment with the packages training needs (torch 2.10, built for CUDA 12.6),
 and REVE's training code with the repository's patches, which let it read the Zarr store:
 
@@ -98,6 +127,10 @@ and REVE's training code with the repository's patches, which let it read the Za
 
 3. Pretrain REVE
 ================
+
+.. corpus-component:: opener
+   :eyebrow: Step 3 · Pretrain
+   :lede: One line on one machine; the same line on each machine of several.
 
 .. code-block:: bash
 
@@ -128,7 +161,7 @@ The GPUs of each machine are counted as on one machine, so 4 machines with 4 GPU
 
    #!/bin/bash
    # Pretrain REVE-Base from scratch on eegdash-corpus-reve-v0 with the baseline's settings (17 epochs, peak learning rate
-   # 2.4e-4, global batch 300, betas 0.9 and 0.95; the first three are the paper's too), with REVE's own trainer (reve_eeg) patched to read the Zarr store.
+   # 2.4e-4, global batch 300 (REVE's term; 16 x 300 / channels samples per GPU), betas 0.9 and 0.95; the first three are the paper's too), with REVE's own trainer (reve_eeg) patched to read the Zarr store.
    #
    #   DATA=/data/eegdash-corpus-reve-v0/eegdash-corpus-reve-v0.zarr CKPT=/ckpt/reve-base-reve-v0 bash pretrain.sh
    #
@@ -165,6 +198,10 @@ The GPUs of each machine are counted as on one machine, so 4 machines with 4 GPU
 4. What you get
 ===============
 
+.. corpus-component:: opener
+   :eyebrow: Step 4 · Score
+   :lede: The pretrained encoder, and how it scores on seven OpenEEGBench tasks.
+
 The pretrained encoder, ``$CKPT/run/encoder.pth``, and the loss of every epoch,
 ``$CKPT/run/loss.csv``. The baseline is REVE-Base pretrained once this way on
 eegdash-corpus-reve-v0: seed 1, 17 epochs, 16 V100 GPUs (4 machines × 4), 28 h 42 min,
@@ -174,69 +211,29 @@ The encoder, scored on seven public OpenEEGBench tasks, against the released REV
 (chance-adjusted balanced accuracy, 0 = chance; one pretraining seed, mean of 3 scoring
 seeds):
 
-.. list-table::
-   :header-rows: 1
-   :widths: 30 10 10 10 10 10 10 10 10
+.. corpus-component:: score-grid
+   :caption: Linear probe. The mean row is computed over the seven tasks.
 
-   * - **Linear probe**
-     - PhysioNet-MI
-     - BCIC-IV-2a
-     - BCIC-2020-3
-     - FACED
-     - Mumtaz
-     - Zyma
-     - CHB-MIT
-     - mean
-   * - released REVE-Base
-     - 0.377
-     - 0.191
-     - 0.088
-     - 0.167
-     - 0.681
-     - 0.295
-     - 0.529
-     - **0.333**
-   * - pretrained on reve-v0
-     - 0.391
-     - 0.247
-     - 0.081
-     - 0.178
-     - 0.692
-     - 0.269
-     - 0.363
-     - **0.317**
+   task, released REVE-Base, pretrained on reve-v0
+   PhysioNet-MI, 0.377, 0.391
+   BCIC-IV-2a, 0.191, 0.247
+   BCIC-2020-3, 0.088, 0.081
+   FACED, 0.167, 0.178
+   Mumtaz, 0.681, 0.692
+   Zyma, 0.295, 0.269
+   CHB-MIT, 0.529, 0.363
 
-.. list-table::
-   :header-rows: 1
-   :widths: 30 10 10 10 10 10 10 10 10
+.. corpus-component:: score-grid
+   :caption: Full fine-tuning. The mean row is computed over the seven tasks.
 
-   * - **Full fine-tuning**
-     - PhysioNet-MI
-     - BCIC-IV-2a
-     - BCIC-2020-3
-     - FACED
-     - Mumtaz
-     - Zyma
-     - CHB-MIT
-     - mean
-   * - released REVE-Base
-     - 0.436
-     - 0.352
-     - 0.041
-     - 0.183
-     - 0.675
-     - 0.323
-     - 0.264
-     - **0.325**
-   * - pretrained on reve-v0
-     - 0.374
-     - 0.322
-     - 0.046
-     - 0.166
-     - 0.705
-     - 0.127
-     - 0.222
-     - **0.280**
+   task, released REVE-Base, pretrained on reve-v0
+   PhysioNet-MI, 0.436, 0.374
+   BCIC-IV-2a, 0.352, 0.322
+   BCIC-2020-3, 0.041, 0.046
+   FACED, 0.183, 0.166
+   Mumtaz, 0.675, 0.705
+   Zyma, 0.323, 0.127
+   CHB-MIT, 0.264, 0.222
 
 The released model's scores are the OpenEEGBench leaderboard's; CHB-MIT, which the
 leaderboard does not score, is the released weights run through the same scoring. The
@@ -251,6 +248,10 @@ the repository's full ``requirements.txt`` has it). Then fine-tune it as in
 5. Settings of the scripts
 ==========================
 
+.. corpus-component:: opener
+   :eyebrow: Reference · Settings
+   :lede: Every setting of ``download.sh``, ``pretrain.sh`` and ``train.sh``.
+
 Every setting is an environment variable written before the command, as ``DATA`` and
 ``CKPT`` are above; ``download.sh`` also takes one argument, the target directory.
 
@@ -261,29 +262,14 @@ Every setting is an environment variable written before the command, as ``DATA``
 
    ACCEPT_LICENCES=1 bash download.sh <directory>
 
-.. list-table::
-   :header-rows: 1
-   :widths: 22 22 56
+.. corpus-component:: table
+   :wrap: meaning
 
-   * - setting
-     - default
-     - meaning
-   * - ``<directory>``
-     - required
-     - The one argument: a directory with 4 TB free. The store lands in
-       ``<directory>/eegdash-corpus-reve-v0/eegdash-corpus-reve-v0.zarr``, its three
-       tables beside it.
-   * - ``ACCEPT_LICENCES``
-     - unset
-     - ``1`` accepts the datasets' licences and downloads; otherwise the script prints the
-       terms and the line to run, downloads nothing and exits with an error.
-   * - ``VERIFY``
-     - ``size``
-     - How a file already there, and each download, is checked against the file list:
-       ``size``, or ``hash`` (size and SHA-256).
-   * - ``JOBS``
-     - ``8``
-     - The number of files downloaded at a time.
+   setting, default, meaning
+   ``<directory>``, required, "The one argument: a directory with 4 TB free. The store lands in ``<directory>/eegdash-corpus-reve-v0/eegdash-corpus-reve-v0.zarr``, its three tables beside it."
+   ``ACCEPT_LICENCES``, unset, "``1`` accepts the datasets' licences and downloads; otherwise the script prints the terms and the line to run, downloads nothing and exits with an error."
+   ``VERIFY``, ``size``, "How a file already there, and each download, is checked against the file list: ``size``, or ``hash`` (size and SHA-256)."
+   ``JOBS``, ``8``, The number of files downloaded at a time.
 
 5.2 ``pretrain.sh``
 -------------------
@@ -292,44 +278,19 @@ Every setting is an environment variable written before the command, as ``DATA``
 
    DATA=<store> CKPT=<directory> bash pretrain.sh
 
-.. list-table::
-   :header-rows: 1
-   :widths: 22 22 56
+.. corpus-component:: table
+   :wrap: meaning
 
-   * - setting
-     - default
-     - meaning
-   * - ``DATA``
-     - required
-     - The store, ``…/eegdash-corpus-reve-v0.zarr``; ``download.sh`` prints the path.
-   * - ``CKPT``
-     - required
-     - The directory the run writes to. Run again with the same one and the same
-       ``SEED``, the run continues after its last saved epoch.
-   * - ``SEED``
-     - ``1``
-     - Seeds the weights and the batch order. The baseline used 1.
-   * - ``RUN``
-     - ``reve-base-reve-v0-seed$SEED``
-     - The run's name: it names the saved states under ``$CKPT/states/``.
-   * - ``REVE_EEG``
-     - ``../reve_eeg``
-     - The patched checkout of REVE's code, by default beside this repository.
-   * - ``GPUS``
-     - all of the machine's
-     - The number of GPUs to use on each machine. It sets only the process count:
-       REVE's code sizes its sampler and learning-rate schedule from the GPUs it sees,
-       so to use fewer than the machine has, also set ``CUDA_VISIBLE_DEVICES`` to that
-       many (``GPUS=2 CUDA_VISIBLE_DEVICES=0,1``).
-   * - ``NNODES``
-     - ``1``
-     - The number of machines.
-   * - ``NODE_RANK``
-     - required when ``NNODES`` > 1
-     - The index of the machine the line runs on, 0 on the first.
-   * - ``MAIN_HOST``
-     - required when ``NNODES`` > 1
-     - The name of the first machine; the others connect to it.
+   setting, default, meaning
+   ``DATA``, required, "The store, ``…/eegdash-corpus-reve-v0.zarr``; ``download.sh`` prints the path."
+   ``CKPT``, required, "The directory the run writes to. Run again with the same one and the same ``SEED``, the run continues after its last saved epoch."
+   ``SEED``, ``1``, Seeds the weights and the batch order. The baseline used 1.
+   ``RUN``, ``reve-base-reve-v0-seed$SEED``, The run's name: it names the saved states under ``$CKPT/states/``.
+   ``REVE_EEG``, ``../reve_eeg``, "The patched checkout of REVE's code, by default beside this repository."
+   ``GPUS``, all of the machine's, "The number of GPUs to use on each machine. It sets only the process count: REVE's code sizes its sampler and learning-rate schedule from the GPUs it sees, so to use fewer than the machine has, also set ``CUDA_VISIBLE_DEVICES`` to that many (``GPUS=2 CUDA_VISIBLE_DEVICES=0,1``)."
+   ``NNODES``, ``1``, The number of machines.
+   ``NODE_RANK``, required when ``NNODES`` > 1, "The index of the machine the line runs on, 0 on the first."
+   ``MAIN_HOST``, required when ``NNODES`` > 1, The name of the first machine; the others connect to it.
 
 5.3 ``train.sh``
 ----------------
@@ -345,53 +306,21 @@ these settings on; they can be set on the ``pretrain.sh`` line too. Called by it
 (default 1); with fewer than every GPU of a machine, set ``CUDA_VISIBLE_DEVICES`` as
 for ``GPUS``.
 
-.. list-table::
-   :header-rows: 1
-   :widths: 22 22 56
+.. corpus-component:: table
+   :wrap: meaning
 
-   * - setting
-     - default
-     - meaning
-   * - ``EPOCHS``
-     - ``17``
-     - The number of epochs; 17 is the paper's and the baseline's.
-   * - ``ENCODER``
-     - ``base``
-     - The model size, one of the encoder configurations of REVE's code: ``base`` (the
-       paper's), ``tiny``, ``small`` or ``large``.
-   * - ``LR``
-     - ``2.4e-4``
-     - The peak learning rate.
-   * - ``BETAS``
-     - ``0.9,0.95``
-     - StableAdamW's two betas, the baseline's; ``0.92,0.999`` is REVE's own default.
-   * - ``BS``
-     - ``300``
-     - REVE's batch-size setting: a batch holds 16 × ``BS`` ÷ channels samples on each
-       GPU.
-   * - ``WORKERS``
-     - ``8``
-     - Data-loading workers per GPU; the baseline's 28 h 42 min used 36.
-   * - ``MIXED_PRECISION``
-     - ``fp16``
-     - ``fp16`` runs on every recent NVIDIA GPU; ``bf16`` on those that support it
-       (A100, H100).
-   * - ``EXCLUDE_DATASETS``
-     - none
-     - Dataset ids left out of training, separated by commas
-       (``EXCLUDE_DATASETS=ds004395,nm000338``).
-   * - ``REVE_ENCODER_EVERY``
-     - ``5``
-     - Saves a snapshot of the encoder, ``encoder_epoch_<k>.pth``, every so many
-       epochs; ``0`` turns it off.
-   * - ``RESUME``
-     - ``False``
-     - ``True`` continues from the last saved state in ``$CKPT``. ``pretrain.sh`` sets
-       it when that state exists.
-   * - ``ACCELERATE_ARGS``
-     - none
-     - Extra flags for ``accelerate launch``. ``pretrain.sh`` sets them on several
-       machines.
+   setting, default, meaning
+   ``EPOCHS``, ``17``, The number of epochs; 17 is the paper's and the baseline's.
+   ``ENCODER``, ``base``, "The model size, one of the encoder configurations of REVE's code: ``base`` (the paper's), ``tiny``, ``small`` or ``large``."
+   ``LR``, ``2.4e-4``, The peak learning rate.
+   ``BETAS``, "``0.9,0.95``", "StableAdamW's two betas, the baseline's; ``0.92,0.999`` is REVE's own default."
+   ``BS``, ``300``, REVE's batch-size setting: a batch holds 16 × ``BS`` ÷ channels samples on each GPU.
+   ``WORKERS``, ``8``, Data-loading workers per GPU; the baseline's 28 h 42 min used 36.
+   ``MIXED_PRECISION``, ``fp16``, "``fp16`` runs on every recent NVIDIA GPU; ``bf16`` on those that support it (A100, H100)."
+   ``EXCLUDE_DATASETS``, none, "Dataset ids left out of training, separated by commas (``EXCLUDE_DATASETS=ds004395,nm000338``)."
+   ``REVE_ENCODER_EVERY``, ``5``, "Saves a snapshot of the encoder, ``encoder_epoch_<k>.pth``, every so many epochs; ``0`` turns it off."
+   ``RESUME``, ``False``, ``True`` continues from the last saved state in ``$CKPT``. ``pretrain.sh`` sets it when that state exists.
+   ``ACCELERATE_ARGS``, none, Extra flags for ``accelerate launch``. ``pretrain.sh`` sets them on several machines.
 
 A run writes under ``$CKPT``: ``run/encoder.pth`` (the pretrained encoder, at the end),
 ``run/encoder_epoch_<k>.pth`` (the snapshots), ``run/loss.csv`` (one row per epoch) and

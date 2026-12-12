@@ -11,8 +11,23 @@
 Introduction
 ############
 
+.. corpus-component:: opener
+   :eyebrow: EEGDash Corpus
+   :lede: Public EEG datasets, collated, licence-checked and converted once, ready to train on.
+
+.. corpus-component:: stats
+
+   |universe|, datasets tracked, REVE's paper and release card
+   |v0_datasets|, datasets released, "converted and public, in reve-v0"
+   |v0_hours|, hours, in reve-v0
+   |v0_download|, to download, "the whole store, no account"
+
 1. What it is
 =============
+
+.. corpus-component:: opener
+   :eyebrow: 01 · The corpus
+   :lede: Public datasets from OpenNeuro and NEMAR, one recipe, one Zarr store.
 
 EEGDash Corpus is a training-ready collection of public EEG datasets, served through
 EEGDash from OpenNeuro and NEMAR and converted once with the recipe of REVE, an EEG
@@ -26,6 +41,10 @@ the store.
 2. Why
 ======
 
+.. corpus-component:: opener
+   :eyebrow: 02 · Why
+   :lede: Every group collates the same data; the corpus does it once.
+
 The data behind EEG foundation models is fragmented across archives, file formats,
 sampling rates, montages and licences. Each group collates, checks, licenses and
 converts its own copy, and that work is not released in a form another model can train
@@ -35,32 +54,53 @@ collation, with the licence of every dataset accounted for.
 3. Starting point: REVE's corpus
 ================================
 
+.. corpus-component:: opener
+   :eyebrow: 03 · Scope
+   :lede: |universe| datasets tracked: |v0_datasets| released, |not_redistributable| not redistributable, |excluded| excluded.
+
 The corpus is the part of REVE's pretraining corpus that can be rebuilt from the archives.
 REVE's paper names |paper_named| datasets in its reference list of what it pretrained on,
 and the release card of its public subset lists |card_entries| entries, |card_only| of which
 the paper does not name. These pages track the union, |universe| datasets:
 
 - |v0_datasets| are converted and released in the public half, :ref:`reve-v0 <corpus-reve-v0>`;
-- |not_redistributable| cannot be redistributed: |blocked| are blocked by their licences
+- |not_redistributable| cannot be redistributed, of which 11 are converted (HMS is not): |blocked| are blocked by their licences
   (|blocked_nd| No Derivatives, |blocked_none| with no licence stated) and |gated| are
   gated by access agreements that forbid redistribution (|gated_names|). A holder of the
   |blocked| blocked datasets, TDBRAIN, TUEG and I-CARE adds them in the private half,
   :ref:`reve-full-v0 <corpus-reve-full-v0>`, which is never published;
 - |excluded| are excluded for other reasons (|excluded_prose|).
 
-Every dataset keeps its own licence. The public store needs no account: a download asks to
-accept the datasets' licences first. Later versions will add public datasets beyond
-REVE's, chosen by licence and usability.
+.. important::
+
+   Every dataset keeps its own licence. The public store needs no account: a download asks to
+   accept the datasets' licences first.
+
+Later versions will add public datasets beyond REVE's, chosen by licence and usability.
 
 4. At a glance
 ==============
+
+.. corpus-component:: opener
+   :eyebrow: 04 · Numbers
+   :lede: Every dataset tracked, by status.
 
 .. corpus-figure:: kpis
 
 5. How to get it
 ================
 
-Everything goes through EEGDash, from the training-ready store to one raw dataset;
+.. corpus-component:: opener
+   :eyebrow: 05 · Access
+   :lede: Everything goes through EEGDash, from the training-ready store to one raw dataset.
+
+.. corpus-component:: steps
+
+   install, Install, "EEGDash's development version, Python 3.11 or newer"
+   licence, Accept, the datasets' licences, accept_licences=True
+   download, Download, "the whole store (|v0_download|) or some datasets' buckets", corpus.download_zarr(accept_licences=True)
+   data, Read, the store's metadata, corpus.open_zarr()
+
 :ref:`corpus-download` on the reve-v0 page gives the details. First EEGDash's development
 version, which has the corpus code, on Python 3.11 or newer:
 
@@ -91,8 +131,10 @@ interface takes the same name, a CSV path or comma-separated ids (:ref:`corpus-r
    print(corpus.plan())
    corpus.download(n_jobs=16, n_datasets=4)
 
-**The private half.** A holder of the datasets that cannot be redistributed converts them
-with EEGDash and merges them onto the downloaded store: :ref:`corpus-reve-full-v0`.
+.. note::
+
+   **The private half.** A holder of the datasets that cannot be redistributed converts them
+   with EEGDash and merges them onto the downloaded store: :ref:`corpus-reve-full-v0`.
 
 **One raw dataset.** Any dataset of the tables, by its EEGDash id, as an
 :class:`~eegdash.api.EEGDashDataset` whose recordings download when first read (here
@@ -105,6 +147,17 @@ AlexMI, a small motor-imagery dataset):
 
 6. How it was built and checked
 ===============================
+
+.. corpus-component:: opener
+   :eyebrow: 06 · Method
+   :lede: Fetched, converted and merged by EEGDash, then checked against the authors' loader and a benchmark.
+
+.. corpus-component:: steps
+
+   download, Fetch, "OpenNeuro and NEMAR, through EEGDash"
+   convert, Convert, "the recipe, per recording"
+   merge, Merge, the converted parts into one Zarr store
+   check, Verify, against the authors' loader and OpenEEGBench
 
 **Fetch.** OpenNeuro and NEMAR datasets through EEGDash into a cache that mirrors the
 archives.
@@ -125,30 +178,47 @@ OpenEEGBench tasks.
 7. Where the numbers come from
 ==============================
 
-Every cell carries a provenance label: ``zarr`` (measured in the converted Zarr store),
-``eegdash`` (EEGDash's catalogue records), ``card`` (REVE's release card), ``stated``
-(REVE's paper), ``download`` (a downloaded copy). A bucket is one exact channel set of
-one dataset in the Zarr store. Status vocabulary: Ingested and Converted (reve-v0) · Blocked
+.. corpus-component:: opener
+   :eyebrow: 07 · Provenance
+   :lede: Every cell carries a provenance label.
+
+.. corpus-component:: table
+   :caption: The provenance labels of the tables' cells.
+
+   label, source
+   ``zarr``, measured in the converted Zarr store
+   ``eegdash``, EEGDash's catalogue records
+   ``card``, REVE's release card
+   ``stated``, REVE's paper
+   ``download``, a downloaded copy
+
+A bucket is one exact channel set of one dataset in the Zarr store. Status vocabulary: Ingested and Converted (reve-v0) · Blocked
 (ND Licence) · Gated (Distribution Forbidden) · Excluded.
 
 8. Licences
 ===========
 
-Every dataset tracked, by licence, coloured by status: the licence decides whether a
-converted copy may be redistributed, and under which terms.
+.. corpus-component:: opener
+   :eyebrow: 08 · Licences
+   :lede: The licence decides whether a converted copy may be redistributed, and under which terms.
+
+Every dataset tracked, by licence, coloured by status.
 
 .. corpus-figure:: licences
 
 9. Every dataset tracked
 ========================
 
+.. corpus-component:: opener
+   :eyebrow: 09 · Atlas
+   :lede: Each dataset's status and, for each one not in the corpus, the reason.
+
 REVE's paper names |paper_named| datasets and its release card lists |card_entries|
 entries, |card_only| of them not in the paper: |universe| datasets in all. |v0_datasets|
 are converted and released in reve-v0. |not_redistributable| cannot be redistributed:
 |blocked| are blocked by their licences (|blocked_nd| No Derivatives, |blocked_none|
 with no licence stated) and |gated| are gated by access agreements (|gated_names|).
-|excluded| are excluded: |excluded_prose|. The table gives each dataset its status and,
-for each one not in the corpus, the reason; filter by text or by status.
+|excluded| are excluded: |excluded_prose|. Filter the table by text or by status.
 
 .. corpus-figure:: table-all
 

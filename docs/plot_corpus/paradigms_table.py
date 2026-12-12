@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import html
-
 from .charts import missing
+from .components import data_table
 from .data import by_id
 
 
@@ -70,7 +69,7 @@ def summary_cells(row):
 
 
 def paradigms_table_html(rows, buckets, recordings):
-    """Render every paradigm and the total with the existing corpus table styles."""
+    """Render every paradigm and the total as a ``data_table``."""
     summary = paradigm_summary(rows, buckets, recordings)
     if not summary:
         return missing("paradigm data")
@@ -83,13 +82,6 @@ def paradigms_table_html(rows, buckets, recordings):
         "Tokens (B)",
         "Tokens (%)",
     )
-    head = "".join(f'<th scope="col">{h}</th>' for h in headers)
-    body = []
-    for row in summary:
-        values = summary_cells(row)
-        cells = [f'<th scope="row">{html.escape(values[0])}</th>']
-        cells.extend(f'<td class="corpus-n">{html.escape(v)}</td>' for v in values[1:])
-        body.append(f"<tr>{''.join(cells)}</tr>")
     caption = (
         "The corpus by paradigm, ordered by hours. Hours and token shares use unrounded totals; "
         "subjects are summed across datasets. Tokens per epoch: 11 patches per channel in each "
@@ -97,9 +89,10 @@ def paradigms_table_html(rows, buckets, recordings):
     )
     if summary[-1]["pct_tokens"] is None:
         caption += " Tokens are not available for every dataset in this data copy."
-    return (
-        '<div class="corpus-table-wrap" tabindex="0" role="region" aria-label="Corpus by paradigm">'
-        f'<table class="corpus-table corpus-paradigm-table"><thead><tr>{head}</tr></thead>'
-        f"<tbody>{''.join(body[:-1])}</tbody><tfoot>{body[-1]}</tfoot></table></div>",
-        caption,
+    table = data_table(
+        list(headers),
+        [summary_cells(r) for r in summary],
+        foot=1,
+        label="Corpus by paradigm",
     )
+    return table, caption

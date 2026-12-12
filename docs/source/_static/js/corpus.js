@@ -109,9 +109,24 @@
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText("https://eegdash.org/corpus/").then(done, done);
     });
   });
+  // --- floating subnav: under the theme's sticky header (measured), dimmed once the page scrolls -----------------
+  (function () {
+    var nav = document.querySelector(".corpus-subnav"), head = document.querySelector(".pst-sticky-header, .bd-header");
+    if (!nav) return;
+    var root = document.documentElement, queued = false;
+    function measure() {
+      if (head) root.style.setProperty("--corpus-header-h", head.getBoundingClientRect().height + "px");
+      root.style.setProperty("--corpus-subnav-h", nav.getBoundingClientRect().height + "px");
+    }
+    function dim() { queued = false; nav.classList.toggle("corpus-subnav-dim", window.scrollY > 24); }
+    measure(); dim();
+    addEventListener("resize", measure, { passive: true });
+    addEventListener("scroll", function () { if (!queued) { queued = true; requestAnimationFrame(dim); } }, { passive: true });
+  })();
   // --- animations: scroll reveal with stagger, count-up numerals, bar growth (reduced-motion safe) --------
   var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var revealEls = all(".corpus-figure, .corpus-tk-card, .corpus-card, .corpus-punch, .corpus-quick .corpus-qcard");
+  var revealEls = all(".corpus-figure, .corpus-tk-card, .corpus-card, .corpus-punch, .corpus-quick .corpus-qcard, "
+    + ".corpus-c-opener, .corpus-c-stat, .corpus-c-step, .corpus-c-flow-node, .corpus-c-gridwrap");
   revealEls.forEach(function (el, i) {
     el.classList.add("corpus-reveal");
     el.style.transitionDelay = (i % 6) * 60 + "ms";
@@ -137,7 +152,7 @@
         var el = en.target;
         el.classList.add("in");
         setTimeout(function () { el.style.transitionDelay = ""; }, 700);
-        all(".corpus-tk-big", el).forEach(countUp);
+        all(".corpus-tk-big, .corpus-c-num", el).forEach(countUp);
         io.unobserve(el);
       });
     }, { threshold: 0.04 });

@@ -47,7 +47,8 @@ EEGDash Corpus
 
    ``eegdash-corpus-reve-v0`` holds the same 77 datasets as the paper's corpus,
    ``eegdash-corpus-v0``, converted again with EEGDash's converter, plus Zhou2016
-   (``nm000115``). The paper's results hold.
+   (``nm000115``). The paper's results, on that corpus, stand; the scores of REVE retrained on reve-v0 are on
+   :ref:`corpus-pretraining-reve`.
 
 Key Takeaways
 =============
@@ -199,7 +200,9 @@ Both ways the field scores a foundation model: frozen with a linear probe,
 and fully fine-tuned. In the paper, the corpus-trained encoder matches the
 released one frozen (0.331 against 0.333, within its two-seed spread), and
 trails it fine-tuned by 0.052 (0.273 against 0.325). Whether the larger corpus
-(REVE's 61,415 hours against the paper's 14,075 public ones) or OpenEEGBench's
+(REVE's 61,415 hours against the paper's 14,075 public ones; reve-v0, converted
+again with fixes and with duplicated recordings removed, holds 13,854, fewer hours for one dataset more)
+or OpenEEGBench's
 fine-tuning schedule accounts for that gap, the paper's data do not separate.
 
 .. corpus-figure:: results
@@ -268,16 +271,16 @@ The four pages
 
          .. rst-class:: corpus-card-label
 
-         The holder's store
+         The holder's corpus
 
-         - reve-v0 plus the 11 datasets that may not be redistributed: 89 datasets, 1,190 buckets
+         - reve-v0 plus the 11 datasets that may not be redistributed and are converted (HMS, the 12th, is not): 89 datasets, 1,190 buckets
          - Each holder obtains them under their terms; nothing of it is published
          - Converted and merged onto reve-v0 with EEGDash's commands
          - Three checks against the expected buckets, sessions and samples
 
          .. rst-class:: corpus-card-find
 
-         What you will find: the 11 datasets with their buckets, sessions and samples, the commands from the raw data to the merged store, and the checks.
+         What you will find: the 11 datasets with their buckets, sessions and samples, the commands from the raw data to the merged corpus, and the checks.
 
       .. grid-item-card:: Pretraining REVE
          :link: pretraining_reve

@@ -13,38 +13,62 @@ reve-v0 Corpus (Public)
 
 ``eegdash-corpus-reve-v0`` is |v0_datasets| public EEG datasets from OpenNeuro and NEMAR,
 converted by EEGDash with REVE's recipe into one Zarr store and served from EEGDash's
-public bucket (``s3://eegdash-public/corpora/eegdash-corpus-reve-v0/``): |v0_hours| hours,
-|v0_subjects| subjects. Every number on this page is measured in the converted store, as
-of |synced|.
+public bucket (``s3://eegdash-public/corpora/eegdash-corpus-reve-v0/``). Every number on
+this page is measured in the converted store, as of |synced|.
+
+.. corpus-component:: stats
+
+   |v0_datasets|, datasets, OpenNeuro and NEMAR
+   |v0_hours|, hours, "|recipe_window| s samples at |recipe_sfreq| Hz"
+   |v0_tokens|, tokens per epoch, "|v0_samples| samples in |v0_buckets| buckets"
+   |v0_download|, to download, "|v0_files| files, no account"
 
 1. In numbers
 =============
 
+.. corpus-component:: opener
+   :eyebrow: 01 · The store
+   :lede: One Zarr store, every sample in the same format, its tables beside it.
+
 .. corpus-figure:: v0-kpis
 
-One Zarr v3 store, ``eegdash-corpus-reve-v0.zarr``, converted with the recipe ``reve``
-version 1 (``eegdash/corpora/reve-v1.json``, recorded in the store's root attributes):
-|v0_samples| samples of |recipe_window| seconds at |recipe_sfreq| Hz (|recipe_points|
-points), in float32 microvolts, band-passed |recipe_band| Hz (|v0_capped_band| Hz for the
-|v0_capped| datasets recorded at |v0_capped_rates| Hz) and not normalised, with each
-session's per-channel mean and standard deviation and the electrode positions in metres
-stored beside them; |v0_tokens| tokens per epoch. Each bucket holds one dataset and one
-exact channel set (|v0_buckets| buckets). Three tables sit beside the store:
-``eegdash-corpus-reve-v0-buckets.csv`` (one row per bucket),
-``eegdash-corpus-reve-v0-manifest.csv`` (one row per session) and
-``eegdash-corpus-reve-v0-licences.csv``.
+.. corpus-component:: table
+   :wrap: value, detail
+   :caption: The store's format, from the recipe recorded in its root attributes.
+
+   the store, value, detail
+   format, Zarr v3, ``eegdash-corpus-reve-v0.zarr``
+   recipe, ``reve`` version 1, "``eegdash/corpora/reve-v1.json``, recorded in the store's root attributes"
+   samples, |v0_samples|, "|recipe_window| seconds at |recipe_sfreq| Hz (|recipe_points| points)"
+   values, float32 microvolts, not normalised
+   band-pass, |recipe_band| Hz, "|v0_capped_band| Hz for the |v0_capped| datasets recorded at |v0_capped_rates| Hz"
+   stored beside the samples, statistics and positions, "each session's per-channel mean and standard deviation; the electrode positions in metres"
+   buckets, |v0_buckets|, one dataset and one exact channel set each
+   tokens per epoch, |v0_tokens|,
+   tables beside the store, three, "``eegdash-corpus-reve-v0-buckets.csv`` (one row per bucket), ``eegdash-corpus-reve-v0-manifest.csv`` (one row per session), ``eegdash-corpus-reve-v0-licences.csv``"
 
 .. _corpus-download:
 
 2. Download
 ===========
 
+.. corpus-component:: opener
+   :eyebrow: 02 · Get it
+   :lede: No account and no token: install EEGDash, accept the datasets' licences, download, open.
+
+.. corpus-component:: steps
+
+   install, Install, "EEGDash's development version, Python 3.11 or newer"
+   licence, Accept the licences, "each dataset keeps its own; no file of the store is fetched without ``accept_licences=True``"
+   download, Download, "the whole store or some datasets, buckets or licences; resumes when run again", corpus.download_zarr(accept_licences=True)
+   data, Open, "the store's root attributes, then any bucket", meta = corpus.open_zarr()
+
 The corpus table,
 :download:`eegdash-corpus-reve-v0.csv </_static/corpus_generated/eegdash-corpus-reve-v0.csv>`,
 lists the |v0_datasets| datasets, one row each: the dataset id, EEGDash's id for it, the
 name, paradigm and archive, subjects, sessions, hours, mean channel count, native sampling
 rate, the size of the raw copy (``raw_GB``) and of the dataset's files in the store
-(``zarr_GB``, in this table; the copy EEGDash ships at the commit below lacks it), licence
+(``zarr_GB``; the copy EEGDash ships at the commit below predates it), licence
 and the terms it sets. It ships with EEGDash: ``EEGDashCorpus("eegdash-corpus-reve-v0")``
 reads it offline.
 
@@ -56,13 +80,15 @@ braindecode. :ref:`installation` gives the other ways to install EEGDash.
 
    pip install "eegdash @ git+https://github.com/eegdash/EEGDash.git@3f8e689e"
 
-**Access.** No account and no token: the store is public. The corpus has no licence of its
-own: each dataset keeps its own, and nothing is relicensed (|v0_licences|). A download reads
-the corpus record and its file list but fetches no file of the store until
-``accept_licences=True`` is passed; without it, ``LicenceTermsNotAccepted`` gives the terms
-of what would be downloaded: the licences it holds, with how many datasets each, and what
-using them together means (credit for the CC-BY datasets; non-commercial use, share-alike
-or the GPL's terms when a dataset under such a licence is included).
+.. important::
+
+   **Access.** No account and no token: the store is public. The corpus has no licence of its
+   own: each dataset keeps its own, and nothing is relicensed (|v0_licences|). A download reads
+   the corpus record and its file list but fetches no file of the store until
+   ``accept_licences=True`` is passed; without it, ``LicenceTermsNotAccepted`` gives the terms
+   of what would be downloaded: the licences it holds, with how many datasets each, and what
+   using them together means (credit for the CC-BY datasets; non-commercial use, share-alike
+   or the GPL's terms when a dataset under such a licence is included).
 
 **A first try: one small dataset.** AlexMI (``nm000138``, motor imagery, 44 MB in one
 bucket). The file list gives every file's size and SHA-256, with the bucket, dataset and
@@ -93,8 +119,11 @@ The files go to ``<cache_dir>/eegdash-corpus-reve-v0/``: the store in
 ``eegdash-corpus-reve-v0.zarr`` and the tables beside it. A file already there with its
 listed size is skipped, so a download that stopped resumes when run again. A downloaded
 file is kept only once it passes the same check; after trying every file, a failure raises
-one ``OSError`` that names the failed files. For the whole store, start it where it
-survives a logout (``tmux``, ``screen`` or a job).
+one ``OSError`` that names the failed files.
+
+.. tip::
+
+   For the whole store, start it where it survives a logout (``tmux``, ``screen`` or a job).
 
 **Integrity.** ``verify="hash"`` checks every file, already there or downloaded, against
 its SHA-256 as well as its size. The file list, `eegdash-corpus-reve-v0-files.csv
@@ -111,6 +140,10 @@ download, install, pretrain.
 
 3. Load
 =======
+
+.. corpus-component:: opener
+   :eyebrow: 03 · Read it
+   :lede: The store's description, then one bucket, normalised at load as REVE does.
 
 ``open_zarr()`` reads the store's root attributes: its datasets, licences, buckets and
 sample count, which describe the whole store whatever part of it was downloaded. A bucket
@@ -139,6 +172,10 @@ per channel.
 
 4. Your own model
 =================
+
+.. corpus-component:: opener
+   :eyebrow: 04 · Train on it
+   :lede: A PyTorch ``Dataset`` over the buckets, for any model.
 
 A PyTorch ``Dataset`` over one bucket, normalised as above, gives samples of shape
 (C, 2000), float32, 200 Hz; the buckets of one channel set batch together.
@@ -176,6 +213,10 @@ A PyTorch ``Dataset`` over one bucket, normalised as above, gives samples of sha
 5. The raw datasets
 ===================
 
+.. corpus-component:: opener
+   :eyebrow: 05 · The sources
+   :lede: The archives' own files, the ones the converter read: plan, download, verify, status.
+
 The install of :ref:`corpus-download` serves this section too. The raw copy is what the
 converter turned into the store: the archives' own files,
 fetched through EEGDash into a cache that mirrors each archive's layout. The ids of the
@@ -190,6 +231,13 @@ Both interfaces accept the shipped name, ``eegdash-corpus-reve-v0``, as well as 
 comma-separated dataset ids. The CLI commands below read the optional corpus table linked
 above, saved as ``eegdash-corpus-reve-v0.csv``; with the name in its place, no table is needed.
 No separate table is needed for the Python example.
+
+.. corpus-component:: steps
+
+   code, Plan, "the files each dataset needs, from the catalogue", python -m eegdash.corpus plan
+   download, Download, "a few datasets at a time, smallest first; resumable", python -m eegdash.corpus download
+   check, Verify, "offline, sizes or checksums; a ``COMPLETE`` marker", python -m eegdash.corpus verify
+   data, Status, "offline, from the manifests", python -m eegdash.corpus status
 
 **Plan.** The files each dataset needs, from EEGDash's catalogue, without downloading:
 
@@ -258,6 +306,9 @@ against the catalogue during planning.
 6. Electrode coverage
 =====================
 
+.. corpus-component:: opener
+   :eyebrow: 06 · Charts
+
 One mark per electrode position of the Zarr store (|v0_positions| positions in
 |v0_buckets| channel sets), coloured and sized by the hours recorded there or by the
 number of datasets that include it.
@@ -275,10 +326,16 @@ number of datasets that include it.
 7. Hours per dataset
 ====================
 
+.. corpus-component:: opener
+   :eyebrow: 07 · Charts
+
 .. corpus-figure:: hours
 
 8. Channel count per dataset
 ============================
+
+.. corpus-component:: opener
+   :eyebrow: 08 · Charts
 
 Both bar lists follow the same order; switch it on either.
 
@@ -286,6 +343,9 @@ Both bar lists follow the same order; switch it on either.
 
 9. Distributions
 ================
+
+.. corpus-component:: opener
+   :eyebrow: 09 · Charts
 
 9.1 Channel-count bands
 -----------------------
@@ -327,6 +387,9 @@ epoch and their shares. Hours are summed from the channel-set buckets before rou
 10. Recordings
 ==============
 
+.. corpus-component:: opener
+   :eyebrow: 10 · Charts
+
 10.1 Recording length
 ---------------------
 
@@ -346,12 +409,18 @@ and the subject with the most.
 11. People
 ==========
 
+.. corpus-component:: opener
+   :eyebrow: 11 · Charts
+
 Ages and sex of the subjects, for the datasets whose records state them.
 
 .. corpus-figure:: people
 
 12. From archive to licence
 ===========================
+
+.. corpus-component:: opener
+   :eyebrow: 12 · Charts
 
 Where the hours come from and under which licence; switch the flow width to datasets
 to count datasets instead.
@@ -361,6 +430,9 @@ to count datasets instead.
 13. Training budget
 ===================
 
+.. corpus-component:: opener
+   :eyebrow: 13 · Charts
+
 What one training epoch reads: |v0_tokens| tokens, per dataset, grouped by paradigm,
 each tile shaded by its share of the tokens.
 
@@ -368,6 +440,9 @@ each tile shaded by its share of the tokens.
 
 14. Montages
 ============
+
+.. corpus-component:: opener
+   :eyebrow: 14 · Charts
 
 A channel is one electrode. The columns are the datasets, by channel count, and the
 rows the |montage_rows| standard names used by at least |montage_min| datasets, so nets
@@ -378,6 +453,10 @@ coincide.
 
 15. The |v0_datasets| datasets
 ==============================
+
+.. corpus-component:: opener
+   :eyebrow: 15 · The table
+   :title: 15. The |v0_datasets| datasets
 
 .. corpus-figure:: table-v0
 

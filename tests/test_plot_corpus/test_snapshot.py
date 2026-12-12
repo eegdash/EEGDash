@@ -327,7 +327,7 @@ def test_five_pages_and_their_links():
 
 def test_one_release_named_and_no_hub_download():
     """The pages name the paper's corpus once, in the landing page's note, download nothing from Hugging Face or
-    with a checksum tool (every download goes through EEGDash) and quote one store size.
+    with a checksum tool (every download goes through EEGDash) and quote one size of reve-v0.
     """
     texts = {p.stem: p.read_text() for p in RST.glob("*.rst")}
     assert {
@@ -339,7 +339,8 @@ def test_one_release_named_and_no_hub_download():
     assert (
         "``eegdash-corpus-v0``" in note
         and "Zhou2016" in note
-        and "The paper's results hold." in note
+        and "The paper's results, on that corpus, stand" in note
+        and ":ref:`corpus-pretraining-reve`" in note
     )
     for word in (
         "huggingface",
@@ -350,9 +351,18 @@ def test_one_release_named_and_no_hub_download():
         "hf_corpus",
     ):
         assert not [k for k, t in texts.items() if word in t.lower()], word
-    # one size figure, the download's (|v0_download|): no other store size is quoted
-    sizes = {m for t in texts.values() for m in re.findall(r"\d+\.\d+ TB", t)}
-    assert sizes == {numbers([], [], [], "x")["v0_download"]}
+    # one size figure outside reve-full-v0, the download's (|v0_download|); reve-full-v0's header quotes its own
+    # total and the 11 datasets' share, the table's GB totals in TB
+    tb = lambda t: {m for m in re.findall(r"\d+\.\d+ TB", t)}  # noqa: E731
+    assert set().union(*(tb(t) for k, t in texts.items() if k != "reve_full_v0")) == {
+        numbers([], [], [], "x")["v0_download"]
+    }
+    full = texts["reve_full_v0"]
+    assert (
+        tb(full) == {"6.62 TB", "2.87 TB"}
+        and '"**2,869.09**"' in full
+        and '"**6,620.78**"' in full
+    )
 
 
 def test_one_install_pin_and_the_guarded_normalisation():
@@ -442,12 +452,19 @@ def test_pretraining_page():
         "RESUME",
         "ACCELERATE_ARGS",
     ):  # every setting of the three scripts
-        assert f"   * - ``{name}``\n" in settings, name
+        assert f"\n   ``{name}``, " in settings, name
+    # the two score grids (linear probe, fine-tuning): the means they compute are the ones the stat strip prints
+    grids = re.findall(
+        r"\.\. corpus-component:: score-grid\n.*\n\n   task, .*\n((?:   .+\n)+)",
+        results,
+    )
+    means = [tuple(round(sum(c) / len(c), 3) for c in zip(*[map(float, r.split(", ")[1:]) for r in g.splitlines()]))
+             for g in grids]  # fmt: skip
+    assert means == [(0.333, 0.317), (0.325, 0.280)]
+    assert "0.317, linear probe" in page and "0.280, full fine-tuning" in page
     for line in (
         "encoder.pth",
         "loss.csv",
-        "**0.317**",
-        "**0.280**",
         "averaged 0.331 with a linear probe and 0.273",
         "one pretraining seed",
         "CHB-MIT",
@@ -648,14 +665,15 @@ def test_load_and_dataset_examples_run_on_a_store(tmp_path, monkeypatch):
 
 
 def test_reve_full_v0_table_adds_up():
-    """The holder's page: 11 datasets in the store's order, their first buckets follow reve-v0's and each other, and
-    the totals are the rows' sums, and with reve-v0 the full store's 1,190 buckets and 25,965,416 samples; no gated
+    """The holder's page: 11 datasets in the corpus's order, their first buckets follow reve-v0's and each other, and
+    the totals are the rows' sums, and with reve-v0 the full corpus's 1,190 buckets and 25,965,416 samples; no gated
     file, subject or session name is printed.
     """
     page = (RST / "reve_full_v0.rst").read_text()
-    table = page.split(".. csv-table::")[1].split("\n\n", 2)[1]
-    rows = [[c.strip().strip('"*`') for c in re.split(r",(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)", ln)]
-            for ln in table.strip().splitlines()]  # fmt: skip
+    table = page.split(".. corpus-component:: table")[1].split("\n\n", 2)[1]
+    head, *rows = [[c.strip().strip('"*`') for c in re.split(r",(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)", ln)]
+                   for ln in table.strip().splitlines()]  # fmt: skip
+    assert head[5:8] == ["BIDS files", "BIDS GB", "corpus GB"]
     data, totals = rows[:-2], rows[-2:]
     n = lambda c: int(c.replace(",", ""))  # noqa: E731
     assert [r[0] for r in data] == ["nm000118", "nm000135", "nm000140", "nm000144", "nm000169", "nm000188",

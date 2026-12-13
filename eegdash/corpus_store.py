@@ -89,6 +89,38 @@ def licence_terms(file_list: "ZarrFileList") -> str:
     )
 
 
+# The SPDX licences licence_tier="commercial" keeps, and the known ones it leaves out; a licence in
+# neither is refused. CC-BY-SA-4.0's placement to be confirmed in #548; GPL-3.0 is left out by choice
+# (copyleft).
+COMMERCIAL_LICENCES = frozenset({"CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0"})
+NOT_COMMERCIAL_LICENCES = frozenset({"CC-BY-NC-4.0", "CC-BY-NC-SA-4.0", "GPL-3.0"})
+
+
+def tier_licences(
+    licence_tier: str, held: Iterable[str | None], where: str
+) -> set[str]:
+    """The licences among *held* (one per bucket) that *licence_tier* keeps.
+
+    Raises ``ValueError`` for a tier other than ``"commercial"``, for a held
+    licence in neither :data:`COMMERCIAL_LICENCES` nor
+    :data:`NOT_COMMERCIAL_LICENCES` (or a bucket with none: it is never
+    classed by guess), and when it keeps none of them.
+    """
+    if licence_tier != "commercial":
+        raise ValueError(
+            f"licence_tier must be 'commercial', or None for every licence; got {licence_tier!r}"
+        )
+    held = set(held)
+    if unknown := held - COMMERCIAL_LICENCES - NOT_COMMERCIAL_LICENCES:
+        raise ValueError(
+            f"{where}: licence_tier={licence_tier!r} needs every bucket's licence "
+            f"known; unknown: {sorted(map(str, unknown))} (select with licences= instead)"
+        )
+    if not (allowed := held & COMMERCIAL_LICENCES):
+        raise ValueError(f"{where}: no bucket is in the licence tier {licence_tier!r}")
+    return allowed
+
+
 @dataclass(frozen=True)
 class ZarrFileEntry:
     """One file in a pre-converted Zarr v3 store file list."""
@@ -155,6 +187,7 @@ class ZarrFileList:
         licences: Iterable[str] | None = None,
         datasets: Iterable[str] | None = None,
         buckets: Iterable[str | int] | None = None,
+        licence_tier: str | None = None,
     ) -> ZarrFileList:
         """Keep the files of these licences, datasets and buckets, and every file without a bucket.
 
@@ -172,6 +205,9 @@ class ZarrFileList:
             Dataset identifiers to keep.
         buckets : iterable of str or int, optional
             Bucket identifiers to keep.
+        licence_tier : {"commercial"}, optional
+            Keep the licences of :data:`COMMERCIAL_LICENCES`, in place of
+            ``licences``. A convenience filter, not access control.
 
         Returns
         -------
@@ -179,6 +215,14 @@ class ZarrFileList:
             The kept files, with the same ``base_url``.
 
         """
+        if licence_tier is not None:
+            if licences is not None:
+                raise ValueError("pass licence_tier or licences, not both")
+            licences = tier_licences(
+                licence_tier,
+                {f.licence for f in self.files if f.bucket},
+                self.corpus_id,
+            )
         keep = {"licence": licences, "dataset": datasets, "bucket": buckets}
         keep = {
             k: {str(x).strip() for x in ([v] if isinstance(v, str) else v)}
@@ -219,6 +263,7 @@ def fetch_zarr_file_list(
     licences: Iterable[str] | None = None,
     datasets: Iterable[str] | None = None,
     buckets: Iterable[str | int] | None = None,
+    licence_tier: str | None = None,
     client: Any,
 ) -> ZarrFileList:
     """Load and optionally filter the corpus's hosted Zarr file list.
@@ -247,7 +292,7 @@ def fetch_zarr_file_list(
         raise ValueError(f"{corpus_id}: the file list has no {sorted(missing)} column")
     files = tuple(_entry(line, row) for line, row in enumerate(reader, start=2))
     return ZarrFileList(corpus_id, files, base_url=art.get("base_url")).filter(
-        licences=licences, datasets=datasets, buckets=buckets
+        licences=licences, datasets=datasets, buckets=buckets, licence_tier=licence_tier
     )
 
 
@@ -411,12 +456,15 @@ class ZarrCorpusMetadata:
         *,
         licences: Iterable[str] | None = None,
         datasets: Iterable[str] | None = None,
+        licence_tier: str | None = None,
         sd_floor: float = 1e-6,
         clip: float = 15.0,
     ) -> ZarrCorpusDataset:
         """The windows of the selected buckets as a :class:`ZarrCorpusDataset`.
 
-        A bare string is one value. Raises ``ValueError`` for a store of
+        A bare string is one value; ``licence_tier`` selects as in
+        :meth:`ZarrFileList.filter`, so a store downloaded with a tier is read
+        with the same tier. Raises ``ValueError`` for a store of
         another format, version or window, a dataset or licence the store does
         not hold, a selection with no bucket, and a selected bucket whose group
         is absent from disk (rerun :meth:`eegdash.EEGDashCorpus.download_zarr`
@@ -434,6 +482,10 @@ class ZarrCorpusMetadata:
         )
         every = self.buckets()
         held = {k: {b[k] for b in every} for k in ("dataset", "licence")}
+        if licence_tier is not None:
+            if licences is not None:
+                raise ValueError("pass licence_tier or licences, not both")
+            licences = tier_licences(licence_tier, held["licence"], str(self.path))
         for k, wanted in {"dataset": datasets, "licence": licences}.items():
             if unknown := (wanted or set()) - held[k]:
                 raise ValueError(

@@ -30,6 +30,12 @@ from eegdash.dataset.bids_dataset import glob_dir
 SFREQ, WINDOW = RECIPE["sfreq"], RECIPE["window"]
 L_FREQ, H_FREQ = RECIPE["l_freq"], RECIPE["h_freq"]
 MIN_RESOLVABLE = RECIPE["min_channels"]
+# A flat channel keeps a residue of SD 1e-21 to 3e-11 µV (consistent with the band-pass
+# of a constant channel). REVE adds 1e-10 to the SD only when some channel's SD is exactly
+# 0, so it divides the residue by its own SD, into unit-variance noise. No SD of the
+# census's 89-dataset store lies between 1e-10 and 1e-5 µV; the reader's sd_floor is
+# also 1e-6. A channel at or below it is stored as zeros.
+FLAT_SD_UV = 1e-6
 BIOSEMI_RE = re.compile(r"[A-D]([1-9]|[12]\d|3[0-2])")  # A1..D32
 RING_E_RE = re.compile(
     r"E([1-9]|[12]\d|3[0-2])"
@@ -478,6 +484,8 @@ class ZarrGroupWriter:
     Layout (`<out>/samples.zarr`):  <g>/data (N, 2000, C) float32 — one row per REVE training sample
                                     <g>/session (N,) int32      — which session each sample came from
                                     <g>/stats (S, 2, C) float32 — per-session mean/std, for REVE's normalisation
+                                                                  (a channel of SD at most FLAT_SD_UV is stored
+                                                                  as zeros, its mean and SD 0)
                                     <g>/positions (C, 3) float32 — metres, from the position bank or the dataset
     One chunk per sample, grouped SHARD_SAMPLES to a file. Signals are microvolts, not normalised.
     """
@@ -544,15 +552,18 @@ class ZarrGroupWriter:
             )
         grp = self._group(prep)
         s = len(grp.sessions)
+        # over the whole session
+        stats = np.stack([prep.data.mean(0), prep.data.std(0)]).astype("<f4")
+        flat = stats[1] <= FLAT_SD_UV
+        if flat.any():  # in place, and only then
+            prep.data[:, flat] = stats[:, flat] = 0
         n = (T - 1) // WINDOW  # REVE excludes the end at T - WINDOW
         samples = prep.data[: n * WINDOW].reshape(
             n, WINDOW, C
         )  # offsets are 0, 2000, 4000, … so this is exact
         first = grp.data.shape[0] + sum(map(len, grp.pending))
         grp.pending.append(samples)
-        grp.stats.append(
-            np.stack([prep.data.mean(0), prep.data.std(0)]).astype("<f4")
-        )  # over the whole session
+        grp.stats.append(stats)
         grp.sessions.append(
             dict(file=file, duration=T, n_samples=n, first_sample=first)
         )

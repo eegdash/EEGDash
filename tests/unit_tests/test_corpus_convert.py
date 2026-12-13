@@ -13,7 +13,14 @@ from mne_bids import BIDSPath, write_raw_bids
 
 import eegdash.corpus as corpus_mod
 import eegdash.corpus_convert as corpus_convert
-from eegdash.corpus_convert import Bank, Skipped, convert_shard, preprocess_recording
+from eegdash.corpus_convert import (
+    Bank,
+    Prepared,
+    Skipped,
+    ZarrGroupWriter,
+    convert_shard,
+    preprocess_recording,
+)
 from eegdash.corpus_merge import merge_parts
 from eegdash.corpus_shards import (
     pack_subjects,
@@ -142,6 +149,41 @@ def test_a_recording_of_one_window_or_less_is_skipped(bank, sfreq, n_times, outc
     )
     res = preprocess_recording(raw, bank)
     assert (res.reason if isinstance(res, Skipped) else "kept") == outcome
+
+
+# a constant channel leaves a band-pass residue (1e-21 to 3e-11 µV in reve-v0);
+# amplitudes are powers of two so that the float32 mean and SD are exact
+@pytest.mark.parametrize(
+    "floor, sd_in, zeroed",
+    [
+        (1e-6, 2.0**-40, True),  # a residue of about 1e-12 µV
+        (2.0**-20, 2.0**-20, True),  # an SD equal to the threshold is flat
+        (1e-6, 2.0**4, False),  # a live channel
+    ],
+)
+def test_a_flat_channel_is_stored_as_zeros(
+    tmp_path, bank, monkeypatch, floor, sd_in, zeroed
+):
+    import zarr
+
+    assert corpus_convert.FLAT_SD_UV == 1e-6
+    monkeypatch.setattr(corpus_convert, "FLAT_SD_UV", floor)
+    T = 4096
+    probe = sd_in * np.where(np.arange(T) % 2, 2.0, 0.0)  # mean and SD sd_in
+    live = np.random.default_rng(0).normal(0, 20, T)
+    data = np.stack([probe, live], axis=1).astype("<f4")
+    expected, live_stats = data.copy(), [data.mean(0)[1], data.std(0)[1]]
+    writer = ZarrGroupWriter(tmp_path, DSID, bank, compress=False)
+    writer.append(Prepared(data, ["Cz", "Fz"], [], 200.0), "r0", {})
+    writer.finalize({})
+    root = zarr.open_group(tmp_path / "samples.zarr", mode="r")
+    if zeroed:
+        expected[:, 0] = 0
+    windows = expected[: 2 * 2000].reshape(2, 2000, 2)
+    np.testing.assert_array_equal(root["0/data"][:], windows)  # Fz kept in every case
+    stats = root["0/stats"][0]
+    assert list(stats[:, 0]) == ([0, 0] if zeroed else [sd_in, sd_in])
+    assert list(stats[:, 1]) == live_stats
 
 
 def test_bytes_pack_the_sized_subjects_and_other_limits_are_off_by_default():

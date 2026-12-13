@@ -399,6 +399,39 @@ def test_zarr_dataset_items_are_the_windows_normalised_by_session(store):
     assert (meta.dataset(sd_floor=0)[5][0][1] != 0).any()
 
 
+def test_zarr_dataset_raw_values_and_metadata(store):
+    meta, raw = store
+    ds = meta.dataset(normalize=False, metadata=True)
+    x, pos, info = ds[6]
+    signal = raw["ds999902"][0][0]
+    want = signal[WINDOW : 2 * WINDOW].T.copy()
+    want[1] = 0  # the flat channel, stored as zeros by the writer
+    np.testing.assert_array_equal(x.numpy(), want)
+    assert (
+        x.dtype == pos.dtype == torch.float32 and ds[0][0][1, 7] == 1e4
+    )  # µV, unclipped
+    assert torch.equal(
+        meta.dataset(normalize=False, sd_floor=1e9, clip=1.0)[0][0], ds[0][0]
+    )
+    assert len(meta.dataset()[0]) == 2  # (x, pos) unless metadata=True
+    assert [ds[i][2] for i in (1, 2, 6)] == [
+        {"dataset": "ds999901", "bucket": 0, "session": 0, "row": 1, "file": "r0"},
+        {"dataset": "ds999901", "bucket": 0, "session": 1, "row": 2, "file": "r1"},
+        {"dataset": "ds999902", "bucket": 1, "session": 0, "row": 1, "file": "r0"},
+    ]
+    assert all(
+        type(v) is int for k, v in ds[2][2].items() if k in ("bucket", "session", "row")
+    )
+    assert (
+        meta.dataset(buckets=[1], metadata=True)[0][2]["bucket"] == 1
+    )  # the id, not the position
+    x, pos, info = next(iter(DataLoader(meta.dataset(metadata=True), batch_size=2)))
+    assert x.shape == (2, 2, WINDOW) and info["dataset"] == ["ds999901"] * 2
+    assert info["file"] == ["r0"] * 2
+    for key, want in {"bucket": [0, 0], "session": [0, 0], "row": [0, 1]}.items():
+        assert torch.equal(info[key], torch.tensor(want))
+
+
 def test_zarr_dataset_n_chans_feeds_braindecodes_grouped_sampler(store):
     samplers = pytest.importorskip("braindecode.samplers")
     if not hasattr(samplers, "GroupedBatchSampler"):
@@ -431,10 +464,18 @@ def test_zarr_dataset_filters_and_refusals(store):
     assert torch.equal(meta.dataset(datasets=["ds999902"])[0][0], meta.dataset()[5][0])
     assert len(meta.dataset(licences=(lic for lic in ["CC0-1.0"]))) == 5
     assert len(meta.dataset(datasets="ds999901")) == 5  # a bare string is one value
+    assert torch.equal(meta.dataset(buckets=[1])[1][0], meta.dataset()[6][0])
+    assert len(meta.dataset(buckets="0", licences=["CC0-1.0"])) == 5
+    assert len(meta.dataset(buckets=[0], licence_tier="commercial")) == 5
     for kw, error in [
         ({"datasets": ["ds999901", "ds999999"]}, r"dataset \['ds999999'\]"),
         ({"licences": ["MIT"]}, r"licence \['MIT'\]"),
-        ({"datasets": ["ds999901"], "licences": ["CC-BY-NC-4.0"]}, "no bucket matches"),
+        ({"buckets": [0, 9]}, r"no bucket \['9'\]"),
+        ({"buckets": "10"}, r"no bucket \['10'\]"),  # one id, not "1" and "0"
+        ({"buckets": []}, "no bucket matches"),
+        ({"datasets": ["ds999901"], "licences": ["CC-BY-NC-4.0"]}, r"matches .*'\}$"),
+        ({"datasets": ["ds999901"], "buckets": [1]}, "no bucket matches"),
+        ({"licence_tier": "commercial", "buckets": [1]}, "no bucket matches"),
     ]:
         with pytest.raises(ValueError, match=error):
             meta.dataset(**kw)

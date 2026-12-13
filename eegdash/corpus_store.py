@@ -459,6 +459,9 @@ class ZarrCorpusMetadata:
         licence_tier: str | None = None,
         sd_floor: float = 1e-6,
         clip: float = 15.0,
+        buckets: Iterable[str | int] | None = None,
+        normalize: bool = True,
+        metadata: bool = False,
     ) -> ZarrCorpusDataset:
         """The windows of the selected buckets as a :class:`ZarrCorpusDataset`.
 
@@ -470,6 +473,13 @@ class ZarrCorpusMetadata:
         is absent from disk (rerun :meth:`eegdash.EEGDashCorpus.download_zarr`
         to complete an interrupted download; a bucket missing only some chunk
         files is not detected here, ``download_zarr`` checks every file).
+
+        ``buckets`` keeps these bucket numbers (str or int), combined with
+        ``licences``, ``licence_tier`` and ``datasets`` (a bucket is kept when it matches every
+        filter given); a bucket the store does not hold is refused.
+        ``normalize=False`` reads the stored microvolts, so ``sd_floor`` and
+        ``clip`` are then ignored; ``metadata=True`` adds each window's
+        metadata to its item (see :class:`ZarrCorpusDataset`).
         """
         from .corpus_merge import RECIPE  # noqa: PLC0415
 
@@ -492,15 +502,35 @@ class ZarrCorpusMetadata:
                     f"{self.path}: no bucket has the {k} {sorted(unknown)}"
                 )
         rows = self.buckets(licences=licences, datasets=datasets)
+        if buckets is not None:
+            buckets = {
+                str(b).strip()
+                for b in ([buckets] if isinstance(buckets, str) else buckets)
+            }
+            if unknown := buckets - {str(b["bucket"]) for b in every}:
+                raise ValueError(
+                    f"{self.path}: the store has no bucket {sorted(unknown)}"
+                )
+            rows = [b for b in rows if str(b["bucket"]) in buckets]
         if not rows:
-            raise ValueError(f"{self.path}: no bucket matches {licences=}, {datasets=}")
+            given = "" if buckets is None else f", buckets={sorted(buckets)}"
+            raise ValueError(
+                f"{self.path}: no bucket matches {licences=}, {datasets=}{given}"
+            )
         if missing := [
             b["bucket"]
             for b in rows
             if not (self.path / str(b["bucket"]) / "zarr.json").exists()
         ]:
             raise ValueError(f"{self.path}: selected buckets missing on disk {missing}")
-        return ZarrCorpusDataset(self.path, rows, sd_floor=sd_floor, clip=clip)
+        return ZarrCorpusDataset(
+            self.path,
+            rows,
+            sd_floor=sd_floor,
+            clip=clip,
+            normalize=normalize,
+            metadata=metadata,
+        )
 
 
 class ZarrCorpusDataset(Dataset):
@@ -510,7 +540,14 @@ class ZarrCorpusDataset(Dataset):
     ``x`` float32 ``(C, window)``, ``clip((x - mean) / sd, -clip, clip)`` with
     the stats of the window's session, where a channel whose SD is at most
     ``sd_floor`` reads 0 (so ``sd_floor=0`` still zeroes a channel of SD 0); ``pos`` float32 ``(C, 3)``, the bucket's stored
-    electrode positions in metres. ``n_chans`` holds one channel count per
+    electrode positions in metres. With ``normalize=False``, ``x`` is the
+    stored window in microvolts, neither normalised nor clipped. With
+    ``metadata=True``, item ``i`` is ``(x, pos, meta)``, ``meta`` a dict of
+    the window's ``dataset`` (str), ``bucket`` (int), ``session`` (int, its
+    index in the bucket's ``session`` array and ``sessions`` attribute),
+    ``row`` (int, its index in the bucket) and ``file`` (str, the session's
+    source recording as the bucket's ``sessions`` attribute records it), which
+    torch's default collate batches. ``n_chans`` holds one channel count per
     window, for samplers that batch windows of one channel count together.
     Construction reads no array: a bucket's sessions, stats and positions
     are loaded on its first window. Zarr's local store keeps no file open,
@@ -520,10 +557,19 @@ class ZarrCorpusDataset(Dataset):
     """
 
     def __init__(
-        self, path, buckets: list[dict[str, Any]], *, sd_floor: float, clip: float
+        self,
+        path,
+        buckets: list[dict[str, Any]],
+        *,
+        sd_floor: float,
+        clip: float,
+        normalize: bool = True,
+        metadata: bool = False,
     ):
         self.path, self.sd_floor, self.clip = str(path), sd_floor, clip
+        self.normalize, self.metadata = normalize, metadata
         self.buckets = [str(b["bucket"]) for b in buckets]
+        self._datasets = [str(b["dataset"]) for b in buckets]  # one a bucket
         counts = [int(b["n_samples"]) for b in buckets]
         self.n_chans = np.repeat(  # 2 bytes a window
             np.array([b["n_chans"] for b in buckets], dtype=np.int16), counts
@@ -546,20 +592,37 @@ class ZarrCorpusDataset(Dataset):
                 g["session"][:],
                 stats,
                 torch.from_numpy(g["positions"][:]).float(),
+                [str(s["file"]) for s in g.attrs["sessions"]]
+                if self.metadata
+                else None,
             )
         return self._cache[k]
 
-    def __getitem__(self, i: int) -> tuple[torch.Tensor, torch.Tensor]:
+    def __getitem__(self, i: int) -> tuple:
         if not 0 <= i < len(self):
             raise IndexError(i)
         k = int(np.searchsorted(self._ends, i, side="right"))
         row = int(i - (self._ends[k - 1] if k else 0))
-        data, session, stats, pos = self._bucket(k)
-        mean, sd = stats[session[row]]
-        x = np.clip((data[row] - mean) / sd, -self.clip, self.clip)
-        return torch.from_numpy(
-            np.ascontiguousarray(x.T, dtype=np.float32)
-        ), pos.clone()
+        data, session, stats, pos, files = self._bucket(k)
+        x = data[row]
+        if self.normalize:
+            mean, sd = stats[session[row]]
+            x = np.clip((x - mean) / sd, -self.clip, self.clip)
+        item = (
+            torch.from_numpy(np.ascontiguousarray(x.T, dtype=np.float32)),
+            pos.clone(),
+        )
+        if not self.metadata:
+            return item
+        s = int(session[row])
+        meta = dict(
+            dataset=self._datasets[k],
+            bucket=int(self.buckets[k]),
+            session=s,
+            row=row,
+            file=files[s],
+        )
+        return (*item, meta)
 
 
 __all__ = [

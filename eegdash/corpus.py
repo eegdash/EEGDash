@@ -1019,6 +1019,7 @@ class EEGDashCorpus:
         licences: Iterable[str] | None = None,
         datasets: Iterable[str] | None = None,
         buckets: Iterable[str | int] | None = None,
+        licence_tier: str | None = None,
     ) -> ZarrFileList:
         """Fetch and filter the hosted Zarr store file list for this corpus.
 
@@ -1030,6 +1031,9 @@ class EEGDashCorpus:
             Restrict the file list to specific dataset identifiers.
         buckets : iterable of str or int, optional
             Restrict the file list to specific Zarr bucket identifiers.
+        licence_tier : {"commercial"}, optional
+            Keep the licences of ``corpus_store.COMMERCIAL_LICENCES``, in place
+            of ``licences``.
 
         Returns
         -------
@@ -1046,6 +1050,7 @@ class EEGDashCorpus:
             licences=licences,
             datasets=datasets,
             buckets=buckets,
+            licence_tier=licence_tier,
             client=self._get_client(),
         )
 
@@ -1056,6 +1061,7 @@ class EEGDashCorpus:
         licences: Iterable[str] | None = None,
         datasets: Iterable[str] | None = None,
         buckets: Iterable[str | int] | None = None,
+        licence_tier: str | None = None,
         n_jobs: int = 8,
         verify: str = "size",
         accept_licences: bool = False,
@@ -1075,6 +1081,9 @@ class EEGDashCorpus:
             Restrict downloads to specific dataset identifiers.
         buckets : iterable of str or int, optional
             Restrict downloads to specific Zarr bucket identifiers.
+        licence_tier : {"commercial"}, optional
+            Keep the licences of ``corpus_store.COMMERCIAL_LICENCES``, in place
+            of ``licences``; read the store with the same tier.
         n_jobs : int, default 8
             Number of parallel download worker threads.
         verify : {"size", "hash"}, default "size"
@@ -1100,6 +1109,7 @@ class EEGDashCorpus:
             licences=licences,
             datasets=datasets,
             buckets=buckets,
+            licence_tier=licence_tier,
         )
         terms = licence_terms(file_list)
         if accept_licences is not True:

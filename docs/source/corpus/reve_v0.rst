@@ -114,6 +114,14 @@ buckets or licences:
    corpus.download_zarr(accept_licences=True)                          # everything, 3.75 TB
    corpus.download_zarr(buckets=[0, 1], accept_licences=True)
    corpus.download_zarr(licences=["CC0-1.0", "CC-BY-4.0"], accept_licences=True)
+   corpus.download_zarr(licence_tier="commercial", accept_licences=True)   # 76 of the 78 datasets
+
+``licence_tier="commercial"`` selects by use, in place of ``licences=``: it keeps the datasets
+under CC0-1.0, CC-BY-4.0 and CC-BY-SA-4.0, 76 of the 78 datasets, 44,677 of the 45,261 files;
+GPL-3.0 is kept out by choice, for its copyleft terms. Without it, every licence is kept.
+It is a convenience filter, not access control: every dataset keeps its own licence, and
+the store's root ``zarr.json`` and the tables beside it still name all 78 datasets, so read
+a store downloaded with a tier with the same tier, ``meta.dataset(licence_tier="commercial")``.
 
 The files go to ``<cache_dir>/eegdash-corpus-reve-v0/``: the store in
 ``eegdash-corpus-reve-v0.zarr`` and the tables beside it. A file already there with its

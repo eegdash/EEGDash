@@ -19,6 +19,8 @@ from eegdash import EEGDash, EEGDashCorpus, downloader
 from eegdash.corpus_convert import WINDOW, Bank, Prepared, ZarrGroupWriter
 from eegdash.corpus_merge import merge_parts
 from eegdash.corpus_store import (
+    COMMERCIAL_LICENCES,
+    NOT_COMMERCIAL_LICENCES,
     LicenceTermsNotAccepted,
     ZarrCorpusMetadata,
     licence_terms,
@@ -479,3 +481,66 @@ def test_licence_terms_name_each_licence_and_its_duties(monkeypatch):
         files=(ZarrFileEntry(path="s.zarr/zarr.json", size=1, sha256="0" * 64),),
     )
     assert "names no dataset or licence" in licence_terms(bare)
+
+
+def test_licence_tier_selects_the_file_list_the_terms_and_the_reader(
+    monkeypatch, store
+):
+    assert (COMMERCIAL_LICENCES, NOT_COMMERCIAL_LICENCES) == (
+        {"CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0"},
+        {"CC-BY-NC-4.0", "CC-BY-NC-SA-4.0", "GPL-3.0"},
+    )
+    tiered = _FILE_LIST + f"eegdash-corpus-v0.zarr/2/zarr.json,40,{H},2,ds003,GPL-3.0\n"
+    corpus = _corpus(monkeypatch, tiered)
+    buckets = lambda tier: corpus.zarr_file_list(licence_tier=tier).buckets  # noqa: E731
+    # commercial keeps CC0 and leaves out the -NC and the GPL buckets; None keeps every licence
+    assert (buckets("commercial"), buckets(None)) == (["0"], ["0", "1", "2"])
+    # the 4 root files kept
+    assert len(corpus.zarr_file_list(licence_tier="commercial").files) == 5
+    with pytest.raises(LicenceTermsNotAccepted) as terms:
+        corpus.download_zarr(licence_tier="commercial")
+    assert "1 dataset," in str(terms.value)
+    assert "-NC" not in str(terms.value) and "GNU" not in str(terms.value)
+
+    meta, _ = store
+    assert (
+        len(meta.dataset(licence_tier="commercial")) == 5 and len(meta.dataset()) == 7
+    )
+    # as after a commercial download: the tier reads, the whole store does not
+    shutil.rmtree(meta.path / "1")
+    assert meta.dataset(licence_tier="commercial").buckets == ["0"]
+
+    custom = tiered.replace("CC0-1.0", "LicenseRef-x")
+    nc_only = "\n".join(tiered.splitlines()[:5] + tiered.splitlines()[6:]) + "\n"
+    for text, kw, error in [
+        (tiered, {"licence_tier": "permissive"}, "must be 'commercial'"),
+        (tiered, {"licence_tier": ["commercial"]}, "must be 'commercial'"),
+        (tiered, {"licence_tier": "commercial", "licences": ["CC0-1.0"]}, "not both"),
+        (custom, {"licence_tier": "commercial"}, r"unknown: \['LicenseRef-x'\]"),
+        (nc_only, {"licence_tier": "commercial"}, "no bucket is in the licence tier"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            _corpus(monkeypatch, text).zarr_file_list(**kw)
+    # no tier: no refusal
+    assert len(_corpus(monkeypatch, custom).zarr_file_list().files) == 7
+    # the root metadata's buckets, relabelled for the last two
+    rows = meta._attrs["buckets"]
+    for licence, kw, error in [
+        (None, {"licence_tier": "permissive"}, "must be 'commercial'"),
+        (None, {"licence_tier": "commercial", "licences": ["CC0-1.0"]}, "not both"),
+        (
+            "LicenseRef-x",
+            {"licence_tier": "commercial"},
+            r"unknown: \['LicenseRef-x'\]",
+        ),
+        (
+            "CC-BY-NC-4.0",
+            {"licence_tier": "commercial"},
+            "no bucket is in the licence tier",
+        ),
+    ]:
+        meta._attrs["buckets"] = [
+            dict(b, licence=licence) if licence else b for b in rows
+        ]
+        with pytest.raises(ValueError, match=error):
+            meta.dataset(**kw)

@@ -339,7 +339,7 @@ def store(tmp_path: Path):
         writer = ZarrGroupWriter(tmp_path / dsid, dsid, bank, compress=False)
         signals = [s.astype("<f4") for s in signals]
         for k, signal in enumerate(signals):
-            writer.append(Prepared(signal, names, [], 200.0), f"r{k}", {})
+            writer.append(Prepared(signal.copy(), names, [], 200.0), f"r{k}", {})
         writer.finalize({})
         raw[dsid] = (signals, bank.positions(names))
     merge_parts(
@@ -388,6 +388,14 @@ def test_zarr_dataset_items_are_the_windows_normalised_by_session(store):
         with pytest.raises(IndexError):
             ds[i]
     assert meta.dataset(clip=1.0)[0][0].abs().max() == 1
+    # a store written before the writer zeroed flat channels keeps their residue
+    zarr = pytest.importorskip("zarr")
+    g = zarr.open_group(meta.path, mode="r+")["1"]
+    data, stats = g["data"][:], g["stats"][:]
+    data[:, :, 1] = 1e-8 * np.where(np.arange(WINDOW) % 2, 1, -1)
+    stats[0, :, 1] = 0, 1e-8
+    g["data"][:], g["stats"][:] = data, stats
+    assert (meta.dataset()[5][0][1] == 0).all()
     assert (meta.dataset(sd_floor=0)[5][0][1] != 0).any()
 
 

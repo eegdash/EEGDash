@@ -1175,6 +1175,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "merge",
             "files",
             "bids",
+            "download-zarr",
         ),
     )
     parser.add_argument(
@@ -1189,7 +1190,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--time-budget", type=float, help="download: seconds, then no new dataset"
     )
     parser.add_argument(
-        "--level", choices=("size", "hash"), default="size", help="verify"
+        "--level",
+        choices=("size", "hash"),
+        default="size",
+        help="verify, download-zarr",
     )
     parser.add_argument("--json", help="write the report here as JSON")
     parser.add_argument(
@@ -1217,7 +1221,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="convert: also a dataset whose raw files are not all verified",
     )
     parser.add_argument("--name", help="merge: the store's name")
-    parser.add_argument("--dest", help="merge: the folder the release goes to")
+    parser.add_argument(
+        "--dest",
+        help="merge: the folder the release goes to; "
+        "download-zarr: the folder the store goes to (default <cache-dir>/<corpus>)",
+    )
     parser.add_argument("--base", help="merge: a finished store to extend")
     parser.add_argument(
         "--link",
@@ -1239,6 +1247,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="bids: read every header, write only --json",
     )
     parser.add_argument("--adapter", help="bids: another adapter, module:Class")
+    parser.add_argument("--datasets", help="download-zarr: only these, a,b,c")
+    parser.add_argument("--buckets", help="download-zarr: only these, 0,1")
+    parser.add_argument("--licences", help="download-zarr: only these, a,b,c")
+    parser.add_argument(
+        "--licence-tier",
+        choices=("commercial",),
+        help="download-zarr: only the licences that allow commercial use",
+    )
+    parser.add_argument(
+        "--accept-licences",
+        action="store_true",
+        help="download-zarr: accept the datasets' licences; without it, their terms",
+    )
     args = parser.parse_args(argv)
     command = args.command
     dataset_id = args.corpus.strip()
@@ -1334,6 +1355,33 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"MERGE REFUSED: {exc}")
             return 1
         print(json.dumps(merged.to_dict(), indent=1))
+        return 0
+    if command == "download-zarr":
+        for option in ("datasets", "buckets", "licences"):
+            if getattr(args, option) == "":
+                parser.error(f"--{option} needs at least one value")
+        try:
+            done = corpus.download_zarr(
+                args.dest,
+                licences=args.licences.split(",") if args.licences else None,
+                licence_tier=args.licence_tier,
+                datasets=args.datasets.split(",") if args.datasets else None,
+                buckets=args.buckets.split(",") if args.buckets else None,
+                n_jobs=args.n_jobs,
+                verify=args.level,
+                accept_licences=args.accept_licences,
+            )
+        except LicenceTermsNotAccepted as exc:
+            print(f"DOWNLOAD REFUSED: {exc}")
+            print("On the command line, pass --accept-licences.")
+            return 1
+        except ValueError as exc:
+            print(f"DOWNLOAD REFUSED: {exc}")
+            return 1
+        print(
+            f"download-zarr: {done.downloaded} downloaded, {done.skipped} skipped, "
+            f"{done.bytes_downloaded / 1e9:.2f} GB -> {done.dest}"
+        )
         return 0
     if command == "plan":
         report = corpus.plan()

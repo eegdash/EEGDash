@@ -61,7 +61,7 @@ into the folder you start in, so pick one outside a small home directory:
 
    git clone https://github.com/eegdash/eegdash-corpus.git && cd eegdash-corpus
    python3.11 -m venv ../eegdash-env && source ../eegdash-env/bin/activate
-   pip install "eegdash @ git+https://github.com/eegdash/EEGDash.git@3f8e689e"
+   pip install "eegdash @ git+https://github.com/eegdash/EEGDash.git@62c26f9d"
    bash download.sh /data                       # prints the datasets' licence terms and stops
    ACCEPT_LICENCES=1 bash download.sh /data     # accepts them and downloads
    deactivate

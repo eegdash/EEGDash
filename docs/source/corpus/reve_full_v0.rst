@@ -106,7 +106,7 @@ TUEG and I-CARE become BIDS trees; TDBRAIN, BIDS already, is linked in. ``$TUEG_
 holds ``training/``, and ``validation/`` and ``test/`` when served). TUEG's tree only links the
 EDF files you hold; I-CARE's is written anew, as EDF from the WFDB records, so it needs its full
 size on disk again (1,693.67 GB). I-CARE's step needs EEGDash's ``icare`` extra
-(``pip install "eegdash[icare] @ git+https://github.com/eegdash/EEGDash.git@3f8e689e"``).
+(``pip install "eegdash[icare] @ git+https://github.com/eegdash/EEGDash.git@62c26f9d"``).
 
 .. code-block:: bash
 

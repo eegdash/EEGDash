@@ -41,7 +41,7 @@ RST = DOCS / "source" / "corpus"
 PAGES = ["index", "introduction", "pretraining_reve", "reve_full_v0", "reve_v0"]
 CODE_URL = "https://github.com/eegdash/eegdash-corpus"
 TABLE_LINK = ":download:`eegdash-corpus-reve-v0.csv </_static/corpus_generated/eegdash-corpus-reve-v0.csv>`"
-PIN = "3f8e689e"  # the EEGDash commit every install line names
+PIN = "62c26f9d"  # the EEGDash commit every install line names
 GUARDED = "np.clip((x - mean) / np.where(sd > 1e-6, sd, np.inf), -15, 15)"  # REVE's normalisation, guarded
 # The ten paradigm groups of reve-v0, as atlas.csv's paradigm column reads for its rows.
 PARADIGMS = {
@@ -556,6 +556,9 @@ def test_download_section():
         'corpus.download_zarr(datasets=["nm000138"], accept_licences=True)',
         "corpus.download_zarr(accept_licences=True)                          # everything, 3.75 TB",
         'corpus.download_zarr(verify="hash", accept_licences=True)',
+        "python -m eegdash.corpus download-zarr eegdash-corpus-reve-v0 --cache-dir eegdash-cache "
+        "--datasets nm000138 --accept-licences",
+        "--licence-tier commercial --accept-licences",
         "|v0_download| in |v0_files| files",
         "|v0_files_sha256|",
         ":ref:`corpus-pretraining-reve`",
@@ -613,7 +616,8 @@ def _blocks(section: str) -> list[str]:
 def test_load_and_dataset_examples_run_on_a_store(tmp_path, monkeypatch):
     """The reve-v0 page's Load and Your own model blocks, run as written on a two-sample store of nm000138 whose
     signal is constant (a standard deviation of 0): every value is finite and 0, where the unguarded division gives
-    NaN; the Dataset's batch is (N, C, 2000) float32 with (N, C, 3) positions.
+    NaN; ``meta.dataset()``'s batch is (N, C, 2000) float32 with (N, C, 3) positions, its raw read the stored
+    values and its metadata the sample's dataset, bucket, session, row and file.
     """
     pytest.importorskip("torch")
     pytest.importorskip("zarr")
@@ -662,6 +666,13 @@ def test_load_and_dataset_examples_run_on_a_store(tmp_path, monkeypatch):
         and not batch.isnan().any()
         and not batch.any()
     )
+    raw, info = ns["raw"], ns["info"]
+    assert raw.normalize is False and len(raw) == 2
+    assert not raw[0][0].any()  # the flat channel stored as zeros
+    assert info == dict(
+        dataset="nm000138", bucket=ns["bucket"], session=0, row=0, file="x"
+    )
+    assert ns["data"].n_chans.tolist() == [2, 2]
 
 
 def test_reve_full_v0_table_adds_up():

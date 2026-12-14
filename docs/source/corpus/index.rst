@@ -69,7 +69,7 @@ Start in minutes
 
       .. code-block:: bash
 
-         pip install "eegdash @ git+https://github.com/eegdash/EEGDash.git@3f8e689e"
+         pip install "eegdash @ git+https://github.com/eegdash/EEGDash.git@62c26f9d"
 
       .. code-block:: python
 

@@ -68,7 +68,7 @@ The corpus table,
 lists the |v0_datasets| datasets, one row each: the dataset id, EEGDash's id for it, the
 name, paradigm and archive, subjects, sessions, hours, mean channel count, native sampling
 rate, the size of the raw copy (``raw_GB``) and of the dataset's files in the store
-(``zarr_GB``; the copy EEGDash ships at the commit below predates it), licence
+(``zarr_GB``), licence
 and the terms it sets. It ships with EEGDash: ``EEGDashCorpus("eegdash-corpus-reve-v0")``
 reads it offline.
 
@@ -78,7 +78,7 @@ braindecode. :ref:`installation` gives the other ways to install EEGDash.
 
 .. code-block:: bash
 
-   pip install "eegdash @ git+https://github.com/eegdash/EEGDash.git@3f8e689e"
+   pip install "eegdash @ git+https://github.com/eegdash/EEGDash.git@62c26f9d"
 
 .. important::
 
@@ -122,6 +122,17 @@ GPL-3.0 is kept out by choice, for its copyleft terms. Without it, every licence
 It is a convenience filter, not access control: every dataset keeps its own licence, and
 the store's root ``zarr.json`` and the tables beside it still name all 78 datasets, so read
 a store downloaded with a tier with the same tier, ``meta.dataset(licence_tier="commercial")``.
+
+**From the command line**, the same download with the same options:
+
+.. code-block:: bash
+
+   python -m eegdash.corpus download-zarr eegdash-corpus-reve-v0 --cache-dir eegdash-cache --datasets nm000138 --accept-licences
+   python -m eegdash.corpus download-zarr eegdash-corpus-reve-v0 --cache-dir eegdash-cache --licence-tier commercial --accept-licences
+
+Without ``--accept-licences`` it prints the terms and downloads nothing; ``--buckets`` and
+``--licences`` take comma-separated lists, ``--dest`` another folder and ``--level hash``
+the SHA-256 check below.
 
 The files go to ``<cache_dir>/eegdash-corpus-reve-v0/``: the store in
 ``eegdash-corpus-reve-v0.zarr`` and the tables beside it. A file already there with its
@@ -185,36 +196,27 @@ per channel.
    :eyebrow: 04 · Train on it
    :lede: A PyTorch ``Dataset`` over the buckets, for any model.
 
-A PyTorch ``Dataset`` over one bucket, normalised as above, gives samples of shape
-(C, 2000), float32, 200 Hz; the buckets of one channel set batch together.
+``meta.dataset()`` is a PyTorch ``Dataset`` over the buckets it selects (every bucket by
+default; one not downloaded is refused), normalised as above:
+each item is a sample (C, 2000), float32, 200 Hz, and its electrode positions (C, 3). It
+selects with ``datasets=``, ``buckets=``, ``licences=`` or ``licence_tier="commercial"``;
+``normalize=False`` gives the stored microvolts, unclipped; ``metadata=True`` adds to each
+item its dataset, bucket, session, row and source file.
 
 .. code-block:: python
 
-   import torch
-   from torch.utils.data import ConcatDataset, DataLoader, Dataset
+   from torch.utils.data import DataLoader
 
-
-   class Bucket(Dataset):
-       """One bucket's samples, normalised at load, and its electrode positions."""
-
-       def __init__(self, store, bucket):
-           self.b = zarr.open_group(store, mode="r")[str(bucket)]
-           self.session, self.stats = self.b["session"][:], self.b["stats"][:]
-           self.positions = torch.from_numpy(self.b["positions"][:])
-
-       def __len__(self):
-           return len(self.session)
-
-       def __getitem__(self, i):
-           x = self.b["data"][i]
-           mean, sd = self.stats[self.session[i]]
-           z = np.clip((x - mean) / np.where(sd > 1e-6, sd, np.inf), -15, 15)
-           return torch.from_numpy(np.ascontiguousarray(z.T)), self.positions
-
-
-   data = ConcatDataset([Bucket(meta.path, r["bucket"]) for r in meta.buckets(datasets=["nm000138"])])
+   data = meta.dataset(datasets=["nm000138"])
    x, pos = next(iter(DataLoader(data, batch_size=32, shuffle=True)))
    print(x.shape, x.dtype, pos.shape)            # torch.Size([32, 16, 2000]) torch.float32 torch.Size([32, 16, 3])
+   raw = meta.dataset(buckets=[bucket], normalize=False)          # the stored µV
+   _, _, info = meta.dataset(datasets=["nm000138"], metadata=True)[0]
+   print(info["dataset"], info["bucket"], info["session"], info["row"], info["file"])
+
+Samples of different channel counts do not batch together: ``data.n_chans`` gives each
+sample's count, for a sampler that batches by it (braindecode's ``GroupedBatchSampler``,
+not yet in a stable release).
 
 .. _corpus-raw:
 

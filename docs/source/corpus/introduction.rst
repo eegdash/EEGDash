@@ -106,7 +106,7 @@ version, which has the corpus code, on Python 3.11 or newer:
 
 .. code-block:: bash
 
-   pip install "eegdash @ git+https://github.com/eegdash/EEGDash.git@3f8e689e"
+   pip install "eegdash @ git+https://github.com/eegdash/EEGDash.git@62c26f9d"
 
 **The public half: the converted store.** reve-v0 is served from EEGDash's public bucket,
 with no account. Download it whole (|v0_download|) or the buckets of some datasets, once

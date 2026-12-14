@@ -90,8 +90,7 @@ def licence_terms(file_list: "ZarrFileList") -> str:
 
 
 # The SPDX licences licence_tier="commercial" keeps, and the known ones it leaves out; a licence in
-# neither is refused. CC-BY-SA-4.0's placement to be confirmed in #548; GPL-3.0 is left out by choice
-# (copyleft).
+# neither is refused. GPL-3.0 is left out by choice (copyleft).
 COMMERCIAL_LICENCES = frozenset({"CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0"})
 NOT_COMMERCIAL_LICENCES = frozenset({"CC-BY-NC-4.0", "CC-BY-NC-SA-4.0", "GPL-3.0"})
 

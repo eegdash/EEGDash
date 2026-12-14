@@ -15,6 +15,7 @@ import torch
 from botocore.exceptions import ClientError
 from torch.utils.data import DataLoader
 
+import eegdash.corpus as corpus_mod
 from eegdash import EEGDash, EEGDashCorpus, downloader
 from eegdash.corpus_convert import WINDOW, Bank, Prepared, ZarrGroupWriter
 from eegdash.corpus_merge import merge_parts
@@ -23,6 +24,7 @@ from eegdash.corpus_store import (
     NOT_COMMERCIAL_LICENCES,
     LicenceTermsNotAccepted,
     ZarrCorpusMetadata,
+    ZarrDownloadReport,
     licence_terms,
 )
 from eegdash.http_api_client import EEGDashAPIClient
@@ -311,6 +313,143 @@ def test_download_zarr_resumes_verifies_and_raises_naming_the_failed_file(
         _corpus(monkeypatch, csv_text, base_url="https://host/").download_zarr(
             tmp_path, accept_licences=True
         )
+
+
+@pytest.mark.parametrize(
+    "options, expected",
+    [
+        (
+            [],
+            dict(
+                dest=None,
+                licences=None,
+                licence_tier=None,
+                datasets=None,
+                buckets=None,
+                n_jobs=8,
+                verify="size",
+                accept_licences=False,
+            ),
+        ),
+        (
+            "--dest D --licences CC0-1.0,CC-BY-4.0 --datasets ds001,ds002 "
+            "--buckets 0,1 --n-jobs 2 --level hash --accept-licences".split(),
+            dict(
+                dest="D",
+                licences=["CC0-1.0", "CC-BY-4.0"],
+                licence_tier=None,
+                datasets=["ds001", "ds002"],
+                buckets=["0", "1"],
+                n_jobs=2,
+                verify="hash",
+                accept_licences=True,
+            ),
+        ),
+        (
+            ["--licence-tier", "commercial"],
+            dict(
+                dest=None,
+                licences=None,
+                licence_tier="commercial",
+                datasets=None,
+                buckets=None,
+                n_jobs=8,
+                verify="size",
+                accept_licences=False,
+            ),
+        ),
+    ],
+)
+def test_download_zarr_command_passes_each_option_to_download_zarr(
+    monkeypatch, options, expected
+):
+    calls = []
+
+    def download_zarr(self, dest=None, **kw):
+        calls.append((self.name, dict(dest=dest, **kw)))
+        return ZarrDownloadReport(dest=Path("D"), total_files=0)
+
+    monkeypatch.setattr(EEGDashCorpus, "download_zarr", download_zarr)
+    argv = ["download-zarr", "eegdash-corpus-reve-v0", *options]
+    assert corpus_mod.main(argv) == 0
+    assert calls == [("eegdash-corpus-reve-v0", expected)]
+
+
+@pytest.mark.parametrize("option", ["--datasets", "--buckets", "--licences"])
+def test_download_zarr_command_refuses_an_empty_list(monkeypatch, capsys, option):
+    monkeypatch.setattr(EEGDashCorpus, "download_zarr", MagicMock())
+    with pytest.raises(SystemExit) as exit_:
+        corpus_mod.main(["download-zarr", "eegdash-corpus-reve-v0", option, ""])
+    assert exit_.value.code == 2 and f"{option} needs at least one value" in (
+        capsys.readouterr().err
+    )
+    EEGDashCorpus.download_zarr.assert_not_called()
+
+
+def test_download_zarr_command_refuses_another_licence_tier(monkeypatch, capsys):
+    monkeypatch.setattr(EEGDashCorpus, "download_zarr", MagicMock())
+    with pytest.raises(SystemExit) as exit_:
+        corpus_mod.main(["download-zarr", "x", "--licence-tier", "non-commercial"])
+    assert exit_.value.code == 2 and "invalid choice" in capsys.readouterr().err
+    EEGDashCorpus.download_zarr.assert_not_called()
+
+
+def test_download_zarr_command_refuses_without_the_licences_then_downloads_a_subset(
+    monkeypatch, tmp_path: Path, capsys
+):
+    data = {
+        "eegdash-corpus-v0.zarr/zarr.json": b"{}",
+        "eegdash-corpus-v0.zarr/0/c": b"x",
+    }
+    csv_text = "path,size,sha256,bucket,dataset,licence\n" + "".join(
+        f"{path},{len(b)},{hashlib.sha256(b).hexdigest()},{row}\n"
+        for (path, b), row in zip(data.items(), [",,", "0,ds001,CC0-1.0"])
+    )
+    csv_text += f"eegdash-corpus-v0.zarr/1/c,1,{H},1,ds002,CC-BY-NC-4.0\n"
+    s3 = _FakeS3({f"eegdash-corpus/v0/{p}": b for p, b in data.items()})
+    fs = downloader.S3Client()
+    fs._client = s3
+    monkeypatch.setattr(downloader, "get_s3_filesystem", lambda **kw: fs)
+    corpus = _corpus(monkeypatch, csv_text)
+    monkeypatch.setattr("eegdash.api.EEGDash", lambda: corpus.client)
+    with pytest.raises(LicenceTermsNotAccepted) as refused:
+        corpus.download_zarr(datasets=["ds001"])
+    assert "CC0-1.0 (1)" in str(refused.value)
+    assert "CC-BY-NC" not in str(refused.value)
+    capsys.readouterr()  # the setup's output, such as the cache directory logged once
+    argv = ["download-zarr", "eegdash-corpus-v0", "--dest", str(tmp_path)]
+
+    # without --accept-licences: the Python message unchanged, no file fetched
+    assert corpus_mod.main([*argv, "--datasets", "ds001"]) == 1
+    assert capsys.readouterr().out == (
+        f"DOWNLOAD REFUSED: {refused.value}\n"
+        "On the command line, pass --accept-licences.\n"
+    )
+    assert s3.calls == [] and not any(tmp_path.iterdir())
+    assert corpus_mod.main([*argv, "--datasets", "ds999", "--accept-licences"]) == 1
+    assert capsys.readouterr().out.startswith(
+        "DOWNLOAD REFUSED: eegdash-corpus-v0: no file has the dataset ['ds999']"
+    )
+
+    assert corpus_mod.main([*argv, "--datasets", "ds001", "--accept-licences"]) == 0
+    assert "2 downloaded, 0 skipped" in capsys.readouterr().out
+    assert sorted(s3.calls) == sorted(f"eegdash-corpus/v0/{p}" for p in data)
+    assert (tmp_path / "eegdash-corpus-v0.zarr/0/c").read_bytes() == b"x"
+
+    # --licence-tier commercial: the CC-BY-NC bucket left out, the rest already there
+    argv_tier = [*argv, "--licence-tier", "commercial", "--accept-licences"]
+    assert corpus_mod.main(argv_tier) == 0
+    assert "0 downloaded, 2 skipped" in capsys.readouterr().out
+    assert len(s3.calls) == 2 and not (tmp_path / "eegdash-corpus-v0.zarr/1").exists()
+    assert corpus_mod.main([*argv_tier, "--licences", "CC0-1.0"]) == 1
+    assert "pass licence_tier or licences, not both" in capsys.readouterr().out
+
+    # without --dest: into <cache-dir>/<corpus>/
+    cache = tmp_path / "cache"
+    argv = ["download-zarr", "eegdash-corpus-v0", "--cache-dir", str(cache)]
+    assert corpus_mod.main([*argv, "--datasets", "ds001", "--accept-licences"]) == 0
+    store = cache / "eegdash-corpus-v0" / "eegdash-corpus-v0.zarr"
+    assert (store / "0/c").read_bytes() == b"x"
 
 
 @pytest.fixture

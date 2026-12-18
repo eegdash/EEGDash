@@ -155,7 +155,7 @@ its own SHA-256 is |v0_files_sha256|.
    corpus.download_zarr(verify="hash", accept_licences=True)          # sizes and SHA-256
 
 **Train.** :ref:`corpus-pretraining-reve` pretrains REVE on the store in three steps:
-download, install, pretrain.
+install, download, pretrain.
 
 3. Load
 =======

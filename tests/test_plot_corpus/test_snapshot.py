@@ -382,47 +382,47 @@ def test_one_install_pin_and_the_guarded_normalisation():
 
 
 def test_pretraining_page():
-    """The tutorial is three numbered steps around the code repository's two scripts and a fourth section with the
-    baseline's run time and scores and the paper's means; it downloads through EEGDash, names no cluster, and the
-    reve-v0 page points to it.
+    """The tutorial is three numbered steps around the code repository's two scripts, in one environment, and a fourth
+    section with the baseline's run time and scores and the paper's means; it downloads through EEGDash, trains with
+    braindecode and EEGDash (no reve_eeg), names no cluster, and the reve-v0 page points to it.
     """
     page = (RST / "pretraining_reve.rst").read_text()
     assert "\n.. _corpus-pretraining-reve:\n" in page and CODE_URL in page
     steps = re.findall(r"\n(\d)\. (.+)\n=+\n", page)
     assert steps == [
-        ("1", "Download the corpus"),
-        ("2", "Install"),
+        ("1", "Install"),
+        ("2", "Download the corpus"),
         ("3", "Pretrain REVE"),
         ("4", "What you get"),
         ("5", "Settings of the scripts"),
     ]
-    download = page.split("\n1. Download the corpus\n")[1].split("\n2. Install\n")[0]
+    install = page.split("\n1. Install\n")[1].split("\n2. Download the corpus\n")[0]
     for line in (
-        "git clone --branch reve-eeg-route https://github.com/eegdash/eegdash-corpus.git",
-        "python3.11 -m venv ../eegdash-env",
-        f'pip install "eegdash @ git+https://github.com/eegdash/EEGDash.git@{PIN}"',
+        "git clone https://github.com/eegdash/eegdash-corpus.git",
+        "python3.11 -m venv ../reve-env",
+        "pip install -r requirements-training.txt --extra-index-url https://download.pytorch.org/whl/cu126",
+    ):
+        assert line in install, line
+    download = page.split("\n2. Download the corpus\n")[1].split(
+        "\n3. Pretrain REVE\n"
+    )[0]
+    for line in (
         "bash download.sh /data",
         "ACCEPT_LICENCES=1 bash download.sh /data",
         'corpus = EEGDashCorpus.from_server("eegdash-corpus-reve-v0")',
     ):
         assert line in download, line
-    install = page.split("\n2. Install\n")[1].split("\n3. Pretrain REVE\n")[0]
-    for line in (
-        "python3.11 -m venv ../reve-env",
-        "pip install -r requirements-pretraining.txt --extra-index-url https://download.pytorch.org/whl/cu126",
-        "git -C ../reve_eeg checkout 06a7059",
-        "bash patches/apply_patches.sh ../reve_eeg",
-    ):
-        assert line in install, line
+    assert "venv" not in download  # one environment downloads and trains
     for line in (
         "DATA=/data/eegdash-corpus-reve-v0/eegdash-corpus-reve-v0.zarr CKPT=/ckpt/reve-base-reve-v0 bash pretrain.sh",
-        'bash "$HERE/train.sh"',
+        "-m training.train --config configs/reve-base.yaml",
         "NNODES=4 NODE_RANK=0 MAIN_HOST=node01",
         "- ``NNODES``:",
         "- ``NODE_RANK``:",
         "- ``MAIN_HOST``:",
     ):
         assert line in page, line
+    assert not re.search(r"reve_eeg|apply_patches|reve-eeg-route|\btrain\.sh", page)
     results = page.split("\n4. What you get\n")[1].split(
         "\n5. Settings of the scripts\n"
     )[0]
@@ -434,24 +434,21 @@ def test_pretraining_page():
         "DATA",
         "CKPT",
         "SEED",
-        "RUN",
-        "REVE_EEG",
         "GPUS",
         "NNODES",
         "NODE_RANK",
         "MAIN_HOST",
-        "EPOCHS",
-        "ENCODER",
-        "LR",
-        "BETAS",
-        "BS",
-        "WORKERS",
-        "MIXED_PRECISION",
-        "EXCLUDE_DATASETS",
-        "REVE_ENCODER_EVERY",
-        "RESUME",
-        "ACCELERATE_ARGS",
-    ):  # every setting of the three scripts
+        "trainer.epochs",
+        "optimizer.lr",
+        "optimizer.betas",
+        "data.tokens",
+        "data.num_workers",
+        "trainer.mixed_precision",
+        "data.exclude",
+        "data.datasets",
+        "trainer.encoder_every",
+        "trainer.keep_states",
+    ):  # every setting of the two scripts, and the training settings most often changed
         assert f"\n   ``{name}``, " in settings, name
     # the two score grids (linear probe, fine-tuning): the means they compute are the ones the stat strip prints
     grids = re.findall(
@@ -460,15 +457,15 @@ def test_pretraining_page():
     )
     means = [tuple(round(sum(c) / len(c), 3) for c in zip(*[map(float, r.split(", ")[1:]) for r in g.splitlines()]))
              for g in grids]  # fmt: skip
-    assert means == [(0.333, 0.317), (0.325, 0.280)]
-    assert "0.317, linear probe" in page and "0.280, full fine-tuning" in page
+    assert means == [(0.333, 0.354), (0.325, 0.275)]
+    assert "0.354, linear probe" in page and "0.275, full fine-tuning" in page
     for line in (
         "encoder.pth",
         "loss.csv",
+        "REVE.from_pretrained",
         "averaged 0.331 with a linear probe and 0.273",
         "one pretraining seed",
         "CHB-MIT",
-        "export_encoder.py",
     ):
         assert line in results, line
     assert (

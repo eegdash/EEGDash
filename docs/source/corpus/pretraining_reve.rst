@@ -26,7 +26,7 @@ Pretraining REVE
 This page pretrains the REVE foundation model from scratch on
 :ref:`eegdash-corpus-reve-v0 <corpus-reve-v0>`, in three steps: download the corpus,
 install, pretrain. The two scripts it uses, ``download.sh`` and ``pretrain.sh``, come from
-the code repository `eegdash/eegdash-corpus <https://github.com/eegdash/eegdash-corpus>`__
+the code repository `eegdash/eegdash-corpus <https://github.com/eegdash/eegdash-corpus/tree/reve-eeg-route>`__
 and are shown in full below. They run REVE's own training code with the baseline's settings,
 whose run used 16 GPUs on 4 machines; the same commands work on one machine with fewer GPUs,
 only slower. The repository's README holds the details this page leaves out.
@@ -52,14 +52,15 @@ only slower. The repository's README holds the details this page leaves out.
    :eyebrow: Step 1 · Download
    :lede: The store and its three tables, |v0_download|, through EEGDash.
 
-The code repository first, then EEGDash's development version in a Python environment of
-its own (it brings its own dependencies, braindecode and MNE among them, apart from the
-training environment's pins), then the download. Everything on this page goes side by side
+The code repository first (at the tag ``reve-eeg-route``, the code this page describes),
+then EEGDash's development version in a Python environment of its own (it brings its own
+dependencies, braindecode and MNE among them, apart from the training environment's pins),
+then the download. Everything on this page goes side by side
 into the folder you start in, so pick one outside a small home directory:
 
 .. code-block:: bash
 
-   git clone https://github.com/eegdash/eegdash-corpus.git && cd eegdash-corpus
+   git clone --branch reve-eeg-route https://github.com/eegdash/eegdash-corpus.git && cd eegdash-corpus
    python3.11 -m venv ../eegdash-env && source ../eegdash-env/bin/activate
    pip install "eegdash @ git+https://github.com/eegdash/EEGDash.git@62c26f9d"
    bash download.sh /data                       # prints the datasets' licence terms and stops
@@ -240,7 +241,7 @@ leaderboard does not score, is the released weights run through the same scoring
 paper's two runs, on the corpus it released, averaged 0.331 with a linear probe and 0.273
 fine-tuned.
 
-To use the encoder, convert it to braindecode's format with ``scripts/export_encoder.py``
+To use the encoder, convert it to braindecode's format with ``evaluation/export_encoder.py``
 from the code repository, which needs braindecode (not in ``requirements-pretraining.txt``;
 the repository's full ``requirements.txt`` has it). Then fine-tune it as in
 :ref:`the REVE fine-tuning tutorial <sphx_glr_generated_auto_examples_tutorials_70_transfer_foundation_plot_75_finetune_reve.py>`.

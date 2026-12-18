@@ -398,7 +398,7 @@ def test_pretraining_page():
     ]
     download = page.split("\n1. Download the corpus\n")[1].split("\n2. Install\n")[0]
     for line in (
-        "git clone https://github.com/eegdash/eegdash-corpus.git",
+        "git clone --branch reve-eeg-route https://github.com/eegdash/eegdash-corpus.git",
         "python3.11 -m venv ../eegdash-env",
         f'pip install "eegdash @ git+https://github.com/eegdash/EEGDash.git@{PIN}"',
         "bash download.sh /data",

@@ -347,3 +347,38 @@ def test_same_label_column_in_electrodes_and_channels_tsv(tmp_path):
         "A1": {"region": "hippocampus", "region_channels": "CA1"},
         "A2": {"region": np.nan, "region_channels": "amygdala"},
     }
+
+
+def test_same_label_column_in_nwb_electrodes_and_channels_tsv(tmp_path):
+    """Each source names its copy of a column: NWB, ``_electrodes``, ``_channels``."""
+    h5py = pytest.importorskip("h5py")
+    from eegdash.dataset.base import electrode_labels
+
+    ieeg = tmp_path / "fakeds" / "sub-01" / "ieeg"
+    ieeg.mkdir(parents=True)
+    nwb = ieeg / "sub-01_task-sleep_ieeg.nwb"
+    with h5py.File(nwb, "w") as f:
+        tab = f.create_group("general/extracellular_ephys/electrodes")
+        tab["id"] = [0, 1]
+        tab["location"] = [b"hippocampus", b"amygdala"]
+    (ieeg / "sub-01_task-sleep_electrodes.tsv").write_text(
+        "name\tx\ty\tz\tlocation\n0\tn/a\tn/a\tn/a\tCA1\n1\tn/a\tn/a\tn/a\tBLA\n"
+    )
+    (ieeg / "sub-01_task-sleep_channels.tsv").write_text(
+        "name\ttype\tlocation\n0\tSEEG\tleft\n1\tSEEG\tright\n"
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        labels = electrode_labels(nwb)
+    assert labels.to_dict("index") == {
+        "0": {
+            "location": "hippocampus",
+            "location_electrodes": "CA1",
+            "location_channels": "left",
+        },
+        "1": {
+            "location": "amygdala",
+            "location_electrodes": "BLA",
+            "location_channels": "right",
+        },
+    }

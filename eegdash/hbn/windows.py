@@ -95,12 +95,7 @@ def build_trial_table(events_df: pd.DataFrame) -> pd.DataFrame:
         )
         rt_from_trial = (resp_onset - start) if not np.isnan(resp_onset) else np.nan
 
-        correct = None
-        if isinstance(feedback, str):
-            if feedback == "smiley_face":
-                correct = True
-            elif feedback == "sad_face":
-                correct = False
+        correct = {"smiley_face": True, "sad_face": False}.get(feedback)
 
         rows.append(
             {
@@ -135,7 +130,7 @@ def _to_int_or_none(x):
 
 def _to_str_or_none(x):
     """Safely convert a value to string or None."""
-    return None if (x is None or (isinstance(x, float) and np.isnan(x))) else str(x)
+    return None if pd.isna(x) else str(x)
 
 
 def annotate_trials_with_target(
@@ -264,22 +259,17 @@ def add_aux_anchors(
 
         stim_t = ex.get("stimulus_onset")
         resp_t = ex.get("response_onset")
+        rtt = ex.get("rt_from_trialstart")
+        rts = ex.get("rt_from_stimulus")
+        if pd.isna(stim_t) and rtt is not None and rts is not None:
+            stim_t = t0 + float(rtt) - float(rts)
+        if pd.isna(resp_t) and rtt is not None:
+            resp_t = t0 + float(rtt)
 
-        if stim_t is None or (isinstance(stim_t, float) and np.isnan(stim_t)):
-            rtt = ex.get("rt_from_trialstart")
-            rts = ex.get("rt_from_stimulus")
-            if rtt is not None and rts is not None:
-                stim_t = t0 + float(rtt) - float(rts)
-
-        if resp_t is None or (isinstance(resp_t, float) and np.isnan(resp_t)):
-            rtt = ex.get("rt_from_trialstart")
-            if rtt is not None:
-                resp_t = t0 + float(rtt)
-
-        if stim_t is not None and not (isinstance(stim_t, float) and np.isnan(stim_t)):
+        if not pd.isna(stim_t):
             stim_onsets.append(float(stim_t))
             stim_extras.append(dict(ex, anchor="stimulus"))
-        if resp_t is not None and not (isinstance(resp_t, float) and np.isnan(resp_t)):
+        if not pd.isna(resp_t):
             resp_onsets.append(float(resp_t))
             resp_extras.append(dict(ex, anchor="response"))
 

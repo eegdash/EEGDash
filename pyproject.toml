@@ -193,7 +193,6 @@ digestion = [
   "hishel",
   "pydantic>=2",
   "pydantic-settings>=2",
-  "PyGithub>=2",
 ]
 
 all = [

@@ -38,7 +38,7 @@ from braindecode.datasets import BaseConcatDataset
 from braindecode.preprocessing import create_fixed_length_windows
 from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import LeaveOneGroupOut
+from sklearn.model_selection import LeaveOneGroupOut, cross_val_predict
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -172,13 +172,11 @@ print(
 # windows from the same night. Thousands of windows would still be only three
 # independent people. Hyperparameter selection needs additional validation
 # participants within training, not feedback from these outer test predictions.
-predicted, baseline = np.empty_like(y), np.empty_like(y)
-for train, test in LeaveOneGroupOut().split(X, y, groups):
-    model = make_pipeline(StandardScaler(), Ridge(alpha=10))
-    predicted[test] = np.clip(model.fit(X[train], y[train]).predict(X[test]), 0, 600)
-    baseline[test] = np.clip(
-        DummyRegressor().fit(X[train], y[train]).predict(X[test]), 0, 600
-    )
+model = make_pipeline(StandardScaler(), Ridge(alpha=10))
+predicted, baseline = (
+    np.clip(cross_val_predict(m, X, y, groups=groups, cv=LeaveOneGroupOut()), 0, 600)
+    for m in (model, DummyRegressor())
+)
 
 # %%
 # 5. Compute bMAE using ground-truth time-to-onset bins

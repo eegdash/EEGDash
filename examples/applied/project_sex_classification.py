@@ -44,7 +44,7 @@ from eegdash.features import (
 )
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import ConfusionMatrixDisplay, balanced_accuracy_score
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import StratifiedKFold, cross_val_predict
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -189,12 +189,9 @@ y = participants["sex"].to_numpy()
 # With only six people, one changed prediction has a
 # large effect; the result should not be interpreted as a stable population
 # estimate or as a statement about any individual's gender identity.
-predicted = np.empty(len(y), dtype=object)
-for train, test in StratifiedKFold(n_splits=3, shuffle=True, random_state=42).split(
-    X, y
-):
-    model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000))
-    predicted[test] = model.fit(X[train], y[train]).predict(X[test])
+model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000))
+cv = StratifiedKFold(n_splits=3, shuffle=True, random_state=42)
+predicted = cross_val_predict(model, X, y, cv=cv)
 print(pd.DataFrame({"subject": identities, "observed": y, "predicted": predicted}))
 print("Participant balanced accuracy:", balanced_accuracy_score(y, predicted))
 ConfusionMatrixDisplay.from_predictions(y, predicted)

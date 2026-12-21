@@ -682,6 +682,8 @@ def electrode_labels(path: Path) -> pd.DataFrame:
     Returns a DataFrame indexed by channel/electrode name with the label columns
     the deposit carries (eg anatomical_label, region, target, location); empty if
     none. BIDS channels.tsv ``anatomy``/``location`` columns are honoured too.
+    A column found in several sources keeps its name from the first (NWB, then
+    electrodes.tsv) and gets ``_electrodes`` or ``_channels`` from the others.
     """
     path = Path(path)
     frames = []
@@ -705,9 +707,8 @@ def electrode_labels(path: Path) -> pd.DataFrame:
                         ]
                     else:
                         names = [str(i) for i in range(len(loc))]
-                    frames.append(
-                        pd.DataFrame({"name": names, "location": loc}).set_index("name")
-                    )
+                    nwb = pd.DataFrame({"name": names, "location": loc})
+                    frames.append(("_nwb", nwb.set_index("name")))
         except Exception:
             pass
     for suffix, ext in (("electrodes", ".tsv"), ("channels", ".tsv")):
@@ -734,12 +735,20 @@ def electrode_labels(path: Path) -> pd.DataFrame:
             if c != "name" and any(sub in c.lower() for sub in _LABEL_SUBSTR)
         ]
         if cols:
-            frames.append(df.set_index("name")[cols])
+            frames.append((f"_{suffix}", df.set_index("name")[cols]))
     if not frames:
         return pd.DataFrame()
-    out = frames[0]
-    for extra in frames[1:]:
-        out = out.join(extra, how="outer", lsuffix="", rsuffix="_channels")
+    out = frames[0][1]
+    # a later source's copy of a shared column gets its own suffix; merge is what
+    # join(lsuffix=, rsuffix=) runs, and those keywords warn in pandas 3.1
+    for source, extra in frames[1:]:
+        out = out.merge(
+            extra,
+            how="outer",
+            left_index=True,
+            right_index=True,
+            suffixes=("", source),
+        )
     out.index.name = "name"
     out = out.replace({"n/a": np.nan, "": np.nan})  # BIDS n/a / empty -> NaN
     return out.dropna(how="all")

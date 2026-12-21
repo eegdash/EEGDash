@@ -51,7 +51,15 @@ def test_features_dataset_init(sample_feature_dataset):
     # Check getitem
     X, y, crop = ds[0]
     assert X.shape == (3,)
+    assert X.dtype == np.float32
     assert isinstance(y, int) or isinstance(y, np.integer)
+
+
+def test_features_dataset_getitem_rejects_complex_features(features_dataset):
+    # a float32 cast would silently drop the imaginary part
+    features_dataset.features = features_dataset.features.assign(feat2=[1 + 2j, 3j])
+    with pytest.raises(TypeError, match="complex"):
+        features_dataset[0]
 
 
 def test_features_concat_dataset_stats(sample_feature_dataset):
@@ -257,6 +265,73 @@ def test_features_concat_ops(concat_dataset):
 
     # drop
     concat_dataset.drop(columns=["feat1"])
+
+
+@pytest.mark.parametrize(
+    "method, args, kwargs",
+    [
+        ("fillna", (0,), {}),
+        ("replace", (5.0, 0.0), {}),
+        ("interpolate", (), {}),
+        ("dropna", (), {}),
+        ("drop", (), {"columns": ["feat1"]}),
+    ],
+)
+def test_features_concat_inplace_methods(concat_dataset, method, args, kwargs):
+    # pandas 3.1 deprecates ``inplace=`` (PDEP-8); the wrappers must still
+    # update every dataset in place, return None and emit no warning.
+    concat_dataset.datasets[0].features.iloc[1, 0] = np.nan
+    expected = [
+        getattr(ds.features, method)(*args, **kwargs) for ds in concat_dataset.datasets
+    ]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert getattr(concat_dataset, method)(*args, **kwargs) is None
+    for ds, exp in zip(concat_dataset.datasets, expected):
+        pd.testing.assert_frame_equal(ds.features, exp)
+        assert ds.n_features == exp.columns.size
+
+
+@pytest.mark.parametrize("method, kwargs", [("dropna", {}), ("drop", {"index": [0]})])
+def test_features_concat_dropping_rows_keeps_windows_aligned(
+    concat_dataset, method, kwargs
+):
+    # the first window of each recording goes; targets, crop_inds, metadata
+    # and the concat's cumulative sizes must follow the surviving rows
+    for ds in concat_dataset.datasets:
+        ds.features.iloc[0, 0] = np.nan
+    getattr(concat_dataset, method)(**kwargs)
+    assert len(concat_dataset) == 2
+    items = [
+        (X.tolist(), y, crop)
+        for X, y, crop in map(concat_dataset.__getitem__, range(2))
+    ]
+    assert items == [([2.0, 4.0], 1, [1, 100, 200]), ([6.0, 8.0], 1, [1, 100, 200])]
+    assert concat_dataset.get_metadata()["target"].tolist() == [1, 1]
+
+
+def test_to_dataframe_suffixes_metadata_columns_that_clash_with_features():
+    # pandas 3.1 deprecates join(lsuffix=, rsuffix=); the output must not change.
+    metadata = pd.DataFrame(
+        {
+            "i_window_in_trial": [0, 1],
+            "i_start_in_trial": [0, 100],
+            "i_stop_in_trial": [100, 200],
+            "target": [0, 1],
+            "subject": ["a", "a"],
+        }
+    )
+    features = pd.DataFrame({"target": [1.0, 2.0], "subject": [3.0, 4.0]})
+    concat = FeaturesConcatDataset([FeaturesDataset(features, metadata, {})])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with_target = concat.to_dataframe(include_target=True)
+        with_subject = concat.to_dataframe(include_metadata=["subject"])
+    pd.testing.assert_frame_equal(with_target, features.assign(target_metadata=[0, 1]))
+    pd.testing.assert_frame_equal(
+        with_subject,
+        pd.DataFrame({"subject_metadata": ["a", "a"]}).join(features),
+    )
 
 
 def test_features_concat_join(features_dataset):

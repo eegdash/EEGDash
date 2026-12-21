@@ -127,13 +127,18 @@ class FeaturesDataset(RecordDataset):
     def __getitem__(self, index: int) -> tuple[np.ndarray, int, list]:
         r"""Return the feature vector ``X``, target ``y`` and ``crop_inds`` of a window.
 
-        ``X`` has shape ``(n_features,)``; the ``transform`` given at
-        initialization, if any, is applied to it.
+        ``X`` has shape ``(n_features,)`` and dtype float32; the ``transform``
+        given at initialization, if any, is applied to it. Complex features
+        raise ``TypeError``.
         """
         crop_inds = self.crop_inds[index].tolist()
         X = self.features.iloc[index].to_numpy()
-        X = X.copy()
-        X.astype("float32")
+        if np.iscomplexobj(X):  # float32 would silently drop the imaginary part
+            raise TypeError(
+                f"Window {index} has complex features; FeaturesDataset returns "
+                f"real float32 vectors. Keep np.abs, np.real or np.angle of them."
+            )
+        X = X.astype("float32")  # a copy: transforms may edit X in place
         if self.transform is not None:
             X = self.transform(X)
         y = self.y[index]
@@ -213,25 +218,40 @@ def _pooled_var(
 
 
 def _features_inplace(method: str) -> Callable:
-    """Make a method calling ``pandas.DataFrame.<method>`` in place on every
-    dataset's features; ``inplace=False`` raises ``ValueError``.
+    """Make a method replacing every dataset's features by the result of
+    ``pandas.DataFrame.<method>``; ``inplace=False`` raises ``ValueError``.
+
+    pandas 3.1 deprecates ``inplace=`` (PDEP-8), so it is never passed on: the
+    frame is replaced, and a reference to the old frame does not see the change.
+    ``n_features`` is recomputed. When rows are dropped, each dataset's
+    ``metadata``, ``y`` and ``crop_inds`` keep the surviving rows and the
+    concat's cumulative sizes are recomputed.
     """
 
     def apply(self, *args, **kwargs) -> None:
-        if kwargs.get("inplace", True) is False:
+        if kwargs.pop("inplace", True) is False:
             raise ValueError(
                 f"{method}() operates in-place and does not support inplace=False. "
                 f"Remove the inplace argument or set it to True."
             )
-        kwargs["inplace"] = True
         for ds in self.datasets:
-            getattr(ds.features, method)(*args, **kwargs)
+            features = getattr(ds.features, method)(*args, **kwargs)
+            if not features.index.equals(ds.features.index):
+                # rows were dropped: keep each window's metadata, target and crop
+                rows = ds.features.index.get_indexer(features.index)
+                ds.metadata = ds.metadata.iloc[rows]
+                ds.y = [ds.y[i] for i in rows]
+                ds.crop_inds = ds.crop_inds[rows]
+            ds.features = features
+            ds.n_features = features.columns.size
+        self.cumulative_sizes = self.cumsum(self.datasets)
 
     apply.__name__ = method
     apply.__qualname__ = f"FeaturesConcatDataset.{method}"
     apply.__doc__ = (
-        f"Apply :meth:`pandas.DataFrame.{method}` in place to the features of "
-        f"every dataset (``inplace`` is always True)."
+        f"Apply :meth:`pandas.DataFrame.{method}` to the features of every "
+        f"dataset and replace each dataset's ``features`` frame by the result "
+        f"(``inplace=False`` is not supported)."
     )
     return apply
 
@@ -421,9 +441,17 @@ class FeaturesConcatDataset(BaseConcatDataset):
         >>> df = concat_ds.to_dataframe(include_metadata=["subject_id"], include_target=True)
 
         """
+        # merge on the index, as DataFrame.join does: join's lsuffix/rsuffix
+        # are deprecated in pandas 3.1 and its replacement needs pandas 3.1
         if include_metadata is False and not include_crop_inds:
             dataframes = [
-                ds.features.join(ds.metadata["target"], rsuffix="_metadata")
+                ds.features.merge(
+                    ds.metadata[["target"]],
+                    how="left",
+                    left_index=True,
+                    right_index=True,
+                    suffixes=("", "_metadata"),
+                )
                 if include_target
                 else ds.features
                 for ds in self.datasets
@@ -452,7 +480,13 @@ class FeaturesConcatDataset(BaseConcatDataset):
             if include_dataset:
                 cols.remove("i_dataset")
         dataframes = [
-            ds.metadata[cols].join(ds.features, how="right", lsuffix="_metadata")
+            ds.metadata[cols].merge(
+                ds.features,
+                how="right",
+                left_index=True,
+                right_index=True,
+                suffixes=("_metadata", ""),
+            )
             for ds in self.datasets
         ]
         if include_dataset:

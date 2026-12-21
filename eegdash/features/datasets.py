@@ -215,6 +215,8 @@ def _features_inplace(method: str) -> Callable:
     ``pandas.DataFrame.<method>``; ``inplace=False`` raises ``ValueError``.
 
     pandas 3.1 deprecates ``inplace=`` (PDEP-8), so it is never passed on.
+    When rows are dropped, each dataset's ``metadata``, ``y`` and ``crop_inds``
+    keep the surviving rows and the concat's cumulative sizes are recomputed.
     """
 
     def apply(self, *args, **kwargs) -> None:
@@ -224,7 +226,15 @@ def _features_inplace(method: str) -> Callable:
                 f"Remove the inplace argument or set it to True."
             )
         for ds in self.datasets:
-            ds.features = getattr(ds.features, method)(*args, **kwargs)
+            features = getattr(ds.features, method)(*args, **kwargs)
+            if not features.index.equals(ds.features.index):
+                # rows were dropped: keep each window's metadata, target and crop
+                rows = ds.features.index.get_indexer(features.index)
+                ds.metadata = ds.metadata.iloc[rows]
+                ds.y = [ds.y[i] for i in rows]
+                ds.crop_inds = ds.crop_inds[rows]
+            ds.features = features
+        self.cumulative_sizes = self.cumsum(self.datasets)
 
     apply.__name__ = method
     apply.__qualname__ = f"FeaturesConcatDataset.{method}"

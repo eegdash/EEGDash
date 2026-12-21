@@ -284,6 +284,24 @@ def test_features_concat_inplace_methods(concat_dataset, method, args, kwargs):
         pd.testing.assert_frame_equal(ds.features, exp)
 
 
+@pytest.mark.parametrize("method, kwargs", [("dropna", {}), ("drop", {"index": [0]})])
+def test_features_concat_dropping_rows_keeps_windows_aligned(
+    concat_dataset, method, kwargs
+):
+    # the first window of each recording goes; targets, crop_inds, metadata
+    # and the concat's cumulative sizes must follow the surviving rows
+    for ds in concat_dataset.datasets:
+        ds.features.iloc[0, 0] = np.nan
+    getattr(concat_dataset, method)(**kwargs)
+    assert len(concat_dataset) == 2
+    items = [
+        (X.tolist(), y, crop)
+        for X, y, crop in map(concat_dataset.__getitem__, range(2))
+    ]
+    assert items == [([2.0, 4.0], 1, [1, 100, 200]), ([6.0, 8.0], 1, [1, 100, 200])]
+    assert concat_dataset.get_metadata()["target"].tolist() == [1, 1]
+
+
 def test_to_dataframe_suffixes_metadata_columns_that_clash_with_features():
     # pandas 3.1 deprecates join(lsuffix=, rsuffix=); the output must not change.
     metadata = pd.DataFrame(

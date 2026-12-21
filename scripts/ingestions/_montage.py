@@ -723,22 +723,6 @@ def _extract_template_from_channels(
 # MEG — sensor positions inside the raw file header
 # ---------------------------------------------------------------------------
 
-# Map from MNE channel "kind" integer to human label. Sourced from
-# mne/io/constants.py::FIFF.FIFFV_*_CH.
-_MNE_CH_KIND_LABEL = {
-    1: "MEG",  # FIFFV_MEG_CH
-    2: "EEG",  # FIFFV_EEG_CH
-    3: "MCG",  # FIFFV_MCG_CH
-    101: "REF_MEG",  # FIFFV_REF_MEG_CH
-    202: "EOG",
-    302: "EMG",
-    402: "ECG",
-    502: "MISC",
-    602: "RESP",
-    702: "IAS",
-    1000: "FIFFV_STIM_CH",
-}
-
 # Map from MNE coord_frame integer to human label. Crucial for MEG
 # deduplication: device-frame positions are invariant across subjects
 # (the hash stays stable for any recording on the same helmet), while
@@ -1017,9 +1001,10 @@ def extract_meg_layout(
 
     Supports FIF (``.fif``), CTF (``.ds`` directory), and KIT
     (``.sqd`` / ``.con``). Only the header is read, so this is cheap
-    even for multi-GB recordings. MEG/EEG reference channels and
-    stimulus/misc channels are filtered out — only channels with a
-    valid sensor location are kept.
+    even for multi-GB recordings. MEG sensors with a valid location make
+    ``sensors`` (and the hash); CTF/KIT reference coils (``REF_MEG``) are
+    listed apart in ``reference_sensors``. EEG, stimulus and misc channels
+    are filtered out.
 
     When the FIF file is a broken git-annex symlink (shallow clone),
     attempts a directory-aware S3 Range-fetch via
@@ -1125,12 +1110,15 @@ def extract_meg_layout(
 
     sensors: list[dict[str, Any]] = []
     coord_frames_seen: set[int] = set()
+    references: list[dict[str, Any]] = []
     for ch in info["chs"]:
         kind = ch.get("kind")
-        # Only MEG channels (and MEG references) carry meaningful sensor
-        # positions. Skip EEG channels on MEG datasets — those are
-        # handled by the EEG extractor via _electrodes.tsv.
-        if kind not in (1, 101):  # MEG, REF_MEG
+        # MEG sensors (FIFFV_MEG_CH = 1) make the layout and its hash. CTF/KIT
+        # reference coils (FIFFV_REF_MEG_CH = 301) sit in the dewar, off the
+        # helmet: they are kept apart in ``reference_sensors``, outside the
+        # hash, so viewers and helmet deduplication see the helmet only. EEG
+        # channels on MEG datasets go through the EEG extractor.
+        if kind not in (1, 301):
             continue
         loc = np.asarray(ch.get("loc", []), dtype=float)
         if loc.size < 3:
@@ -1138,18 +1126,20 @@ def extract_meg_layout(
         x, y, z = float(loc[0]), float(loc[1]), float(loc[2])
         if not all(np.isfinite([x, y, z])):
             continue
-        coord_frame = int(ch.get("coord_frame", 0))
-        coord_frames_seen.add(coord_frame)
-        sensors.append(
-            {
-                "name": str(ch.get("ch_name") or "").strip(),
-                "x": x,
-                "y": y,
-                "z": z,
-                "type": _MNE_CH_KIND_LABEL.get(kind, "MEG"),
-                "coil_type": int(ch.get("coil_type", 0)),
-            }
-        )
+        sensor = {
+            "name": str(ch.get("ch_name") or "").strip(),
+            "x": x,
+            "y": y,
+            "z": z,
+            "type": "MEG" if kind == 1 else "REF_MEG",
+            "coil_type": int(ch.get("coil_type", 0)),
+        }
+        if kind == 301:
+            if any((x, y, z)):  # an unset position is stored as the origin
+                references.append(sensor)
+            continue
+        coord_frames_seen.add(int(ch.get("coord_frame", 0)))
+        sensors.append(sensor)
 
     if len(sensors) < 4:
         return None
@@ -1171,7 +1161,7 @@ def extract_meg_layout(
         )
 
     h = _hash_sensors("meg", sensors)
-    return h, {
+    doc = {
         "hash": h,
         "modality": "meg",
         "n_sensors": len(sensors),
@@ -1183,6 +1173,9 @@ def extract_meg_layout(
         "units_declared": "m",
         "sensors": sensors,
     }
+    if references:
+        doc["reference_sensors"] = references
+    return h, doc
 
 
 # ---------------------------------------------------------------------------

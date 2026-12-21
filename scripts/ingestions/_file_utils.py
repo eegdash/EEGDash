@@ -410,9 +410,9 @@ def list_osf_files(node_id: str, path: str = "/") -> list[dict]:
 
     .. warning::
         **Secondary Source.** Same caveats as
-        :func:`list_figshare_files`. Pagination is currently stubbed
-        (line ~593): the helper recurses but does not chase ``next``
-        page links, so OSF nodes with > 100 files may return a
+        :func:`list_figshare_files`. The helper recurses into folders
+        but does not follow ``next`` page links, so OSF nodes with
+        > 100 files may return a
         partial listing. See
         ADRs/0001-secondary-source-deferral.md``.
     """
@@ -455,14 +455,6 @@ def list_osf_files(node_id: str, path: str = "/") -> list[dict]:
                             file_info["zip_contents"] = zip_contents
 
                 result.append(file_info)
-
-        # Handle pagination
-        next_url = data.get("links", {}).get("next")
-        if next_url:
-            next_resp = request_response("get", next_url, headers=headers, timeout=30)
-            if next_resp and next_resp.status_code == 200:
-                # Extract path from next URL and recurse
-                pass  # Simplified - OSF pagination rarely needed for single datasets
 
     except (
         httpx.RequestError,

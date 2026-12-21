@@ -142,10 +142,8 @@ def verify_file(
             f"Incomplete download for {display_path or path}: expected {size} bytes, got {got}."
         )
     if verify_hash and algorithm is not None:
-        h = hashlib.new(algorithm)
         with open(path, "rb") as fh:
-            while chunk := fh.read(1024 * 1024):
-                h.update(chunk)
+            h = hashlib.file_digest(fh, algorithm)
         if h.hexdigest() != digest:
             raise DownloadIntegrityError(
                 f"Checksum mismatch for {display_path or path}: expected {algorithm} {digest}, "

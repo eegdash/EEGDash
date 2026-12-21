@@ -2,10 +2,13 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
+import pytest
 
+from eegdash.features.decorators import feature_predecessor
 from eegdash.features.extractors import (
     FeatureExtractor,
 )
+from eegdash.features.output_types import SignalOutputType
 from eegdash.features.utils import (
     extract_features,
     fit_feature_extractors,
@@ -229,3 +232,36 @@ def test_extract_features_list_input():
     features_dict = dict(enumerate(features_list))
     assert 0 in features_dict
     assert features_dict[0] == mean_feature
+
+
+def _plain_preprocessor(x):
+    return x
+
+
+@feature_predecessor(_plain_preprocessor)
+def _after_plain(x):
+    return x
+
+
+@feature_predecessor(_plain_preprocessor, SignalOutputType)
+def _flexible_preprocessor(x):
+    return x
+
+
+@feature_predecessor(_flexible_preprocessor)
+def _after_flexible(x):
+    return x
+
+
+@pytest.mark.parametrize(
+    "preprocessor, feature",
+    [
+        # no declared parent types: the tree is validated against raw signals
+        (_plain_preprocessor, _after_plain),
+        # a function among the parent types must not reach issubclass
+        (_flexible_preprocessor, _after_flexible),
+    ],
+)
+def test_fit_feature_extractors_returns_validated_extractor(preprocessor, feature):
+    fe = FeatureExtractor({"f": feature}, preprocessor=preprocessor)
+    assert fit_feature_extractors(MagicMock(), fe) is fe

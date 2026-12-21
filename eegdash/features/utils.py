@@ -13,6 +13,7 @@ The module provides the following functions:
 """
 
 import copy
+import inspect
 from collections.abc import Callable
 from typing import Any, Dict, List
 
@@ -66,7 +67,7 @@ def _get_feature_extractor_from_parameter(
         features = FeatureExtractor(features)
     if hasattr(features, "parent_extractor_type"):
         for pt in features.parent_extractor_type:
-            if issubclass(pt, SignalOutputType):
+            if inspect.isclass(pt) and issubclass(pt, SignalOutputType):
                 return features
     try:
         features._validate_execution_tree(parent_type=SignalOutputType)
@@ -77,6 +78,7 @@ def _get_feature_extractor_from_parameter(
             f"Wrap your extractor in another FeatureExtractor without a preprocessor, "
             f"or verify @feature_predecessor annotations."
         ) from e
+    return features
 
 
 def _batches(win_ds: EEGWindowsDataset | WindowsDataset, batch_size: int):

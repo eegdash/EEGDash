@@ -619,9 +619,7 @@ def _match_subject_fallback(subject: str, subj_val: str, index: pd.Index) -> str
     if subject.lower() in lower_map:
         return lower_map[subject.lower()]
 
-    # Extract the part after "sub-"
     bare = subj_val.removeprefix("sub-")
-
     numeric_match = re.search(r"(\d+)$", bare)
     if not numeric_match:
         return None
@@ -629,35 +627,16 @@ def _match_subject_fallback(subject: str, subj_val: str, index: pd.Index) -> str
     digits = numeric_match.group(1)
     prefix = bare[: numeric_match.start()]
     stripped = digits.lstrip("0") or "0"
-
-    # Tier 2: numeric suffix with prefix preserved (e.g., sub-S01 -> sub-S1, sub-S001)
-    if prefix:
-        candidates_prefix = [
-            f"sub-{prefix}{digits}",
-            f"sub-{prefix}{stripped}",
-            f"sub-{prefix}{stripped.zfill(2)}",
-            f"sub-{prefix}{stripped.zfill(3)}",
-            f"sub-{prefix}{stripped.zfill(4)}",
-        ]
-        for candidate in candidates_prefix:
+    numbers = [digits, stripped, *(stripped.zfill(n) for n in (2, 3, 4))]
+    # Tier 2 keeps the prefix (sub-S01 -> sub-S1), tier 3 strips it
+    # (sub-FFE001 -> sub-001); each candidate exactly, then ignoring case.
+    for kept in [prefix] * bool(prefix) + [""]:
+        for number in numbers:
+            candidate = f"sub-{kept}{number}"
             if candidate in index:
                 return candidate
             if candidate.lower() in lower_map:
                 return lower_map[candidate.lower()]
-
-    # Tier 3: numeric suffix with prefix stripped (e.g., sub-FFE001 -> sub-001)
-    candidates_stripped = [
-        f"sub-{digits}",
-        f"sub-{stripped}",
-        f"sub-{stripped.zfill(2)}",
-        f"sub-{stripped.zfill(3)}",
-        f"sub-{stripped.zfill(4)}",
-    ]
-    for candidate in candidates_stripped:
-        if candidate in index:
-            return candidate
-        if candidate.lower() in lower_map:
-            return lower_map[candidate.lower()]
 
     return None
 

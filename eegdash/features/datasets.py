@@ -131,9 +131,7 @@ class FeaturesDataset(RecordDataset):
         initialization, if any, is applied to it.
         """
         crop_inds = self.crop_inds[index].tolist()
-        X = self.features.iloc[index].to_numpy()
-        X = X.copy()
-        X.astype("float32")
+        X = self.features.iloc[index].to_numpy(dtype="float32", copy=True)
         if self.transform is not None:
             X = self.transform(X)
         y = self.y[index]

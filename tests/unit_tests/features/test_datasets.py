@@ -51,6 +51,7 @@ def test_features_dataset_init(sample_feature_dataset):
     # Check getitem
     X, y, crop = ds[0]
     assert X.shape == (3,)
+    assert X.dtype == np.float32
     assert isinstance(y, int) or isinstance(y, np.integer)
 
 

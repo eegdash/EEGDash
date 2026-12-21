@@ -9,6 +9,7 @@ safe to import from any stage.
 
 from __future__ import annotations
 
+import functools
 import re
 from pathlib import Path
 from typing import Any
@@ -153,22 +154,15 @@ def normalize_modality(modality: str | None) -> str | None:
     return MODALITY_CANONICAL_MAP.get(lowered, lowered)
 
 
-NEURO_DATA_EXTENSIONS: set[str] | None = None
-
-
-def _load_neuro_data_extensions() -> set[str]:
-    """Return MNE-BIDS neurophysiology data extensions (module-level cached)."""
-    global NEURO_DATA_EXTENSIONS
-    if NEURO_DATA_EXTENSIONS is not None:
-        return NEURO_DATA_EXTENSIONS
-
-    extensions: set[str] = set()
-    for modality, exts in ALLOWED_DATATYPE_EXTENSIONS.items():
-        if modality in NEURO_MODALITIES or modality in MODALITY_DETECTION_TARGETS:
-            extensions.update(exts)
-
-    NEURO_DATA_EXTENSIONS = extensions
-    return extensions
+@functools.cache
+def _load_neuro_data_extensions() -> frozenset[str]:
+    """Return MNE-BIDS neurophysiology data extensions."""
+    return frozenset(
+        ext
+        for modality, exts in ALLOWED_DATATYPE_EXTENSIONS.items()
+        if modality in NEURO_MODALITIES or modality in MODALITY_DETECTION_TARGETS
+        for ext in exts
+    )
 
 
 _CALIBRATION_RE = re.compile(r"_acq-(crosstalk|calibration)_meg\.")

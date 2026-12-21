@@ -701,7 +701,7 @@ def test_dataset_offline_enrichment(tmp_path):
             cache_dir=str(tmp_path), dataset="ds_offline", download=False
         )
         # Verify enrichment
-        assert ds.datasets[0].description["age"] == 25.0
+        assert ds.datasets[0].description["age"] == "25"
 
 
 def test_dataset_various_errors(tmp_path):

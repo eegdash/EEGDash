@@ -98,8 +98,41 @@ def set_spectral_default_kwargs(kwargs, metadata):
     return f_min, f_max, kwargs
 
 
+def _spectral_kwargs_signature(
+    *,
+    fs: int | None = None,
+    f_min: float | None = None,
+    f_max: float | None = None,
+    window_size_in_sec: float | None = 4,
+    overlap_in_sec: float | None = None,
+):
+    """Keyword parameters that :func:`spectral_kwargs` adds (signature only)."""
+
+
+_SPECTRAL_KWARGS_DOCS = {
+    "fs": r"Sampling frequency. Defaults to `sfreq` in MNE's info. "
+    r"Do not use unless you know what you are doing.",
+    "f_min": r"The minimum frequency. Use `None` for half the window"
+    r" length. Defaults to the highpass frequency used to MNE's"
+    r":meth:`~mne.io.Raw.filter`.",
+    "f_max": r"The maximum frequency. Use `None` for Nyquist. "
+    r"Defaults to the lowpass frequency used to MNE's "
+    r":meth:`~mne.io.Raw.filter`.",
+    "window_size_in_sec": r"Window size in seconds, replacing `nperseg`. "
+    r"Only used if `nperseg` is not provided. "
+    r"Defaults to 4 seconds.",
+    "overlap_in_sec": r"Window overlap in seconds, replacing `noverlap`. "
+    r"Only used if `nperseg` and `noverlap` are not provided."
+    r"defaults to half of `window_size_in_sec`.",
+}
+
+
 def spectral_kwargs(func: Callable):
     r"""A decorator for functions receiving spectral-like parameters.
+
+    Adds the keyword parameters of :func:`_spectral_kwargs_signature` to the
+    signature and docstring of ``func`` and resolves their defaults with
+    :func:`set_spectral_default_kwargs` before calling it.
 
     Parameters
     ----------
@@ -112,61 +145,10 @@ def spectral_kwargs(func: Callable):
         A wrapped function with extra parameters and a suitable docstring.
 
     """
+    params = inspect.signature(_spectral_kwargs_signature).parameters
     new_params = [
-        {
-            "signature": inspect.Parameter(
-                name="fs",
-                kind=inspect.Parameter.KEYWORD_ONLY,
-                default=None,
-                annotation=int | None,
-            ),
-            "doc": r"Sampling frequency. Defaults to `sfreq` in MNE's info. "
-            + r"Do not use unless you know what you are doing.",
-        },
-        {
-            "signature": inspect.Parameter(
-                name="f_min",
-                kind=inspect.Parameter.KEYWORD_ONLY,
-                default=None,
-                annotation=float | None,
-            ),
-            "doc": r"The minimum frequency. Use `None` for half the window"
-            + r" length. Defaults to the highpass frequency used to MNE's"
-            + r":meth:`~mne.io.Raw.filter`.",
-        },
-        {
-            "signature": inspect.Parameter(
-                name="f_max",
-                kind=inspect.Parameter.KEYWORD_ONLY,
-                default=None,
-                annotation=float | None,
-            ),
-            "doc": r"The maximum frequency. Use `None` for Nyquist. "
-            + r"Defaults to the lowpass frequency used to MNE's "
-            + r":meth:`~mne.io.Raw.filter`.",
-        },
-        {
-            "signature": inspect.Parameter(
-                name="window_size_in_sec",
-                kind=inspect.Parameter.KEYWORD_ONLY,
-                default=4,
-                annotation=float | None,
-            ),
-            "doc": r"Window size in seconds, replacing `nperseg`. "
-            + r"Only used if `nperseg` is not provided. "
-            r"Defaults to 4 seconds.",
-        },
-        {
-            "signature": inspect.Parameter(
-                name="overlap_in_sec",
-                kind=inspect.Parameter.KEYWORD_ONLY,
-                default=None,
-                annotation=float | None,
-            ),
-            "doc": r"Window overlap in seconds, replacing `noverlap`. "
-            + r"Only used if `nperseg` and `noverlap` are not provided."
-            + r"defaults to half of `window_size_in_sec`.",
-        },
+        {"signature": param, "doc": _SPECTRAL_KWARGS_DOCS[name]}
+        for name, param in params.items()
     ]
 
     @wraps(func, new_args=new_params)

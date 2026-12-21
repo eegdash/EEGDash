@@ -80,6 +80,21 @@ def test_features_concat_dataset_stats(sample_feature_dataset):
     vars_ = concat_ds.var()
     np.testing.assert_allclose(vars_.values, 26.0, atol=5.0)
 
+    # Pooled statistics equal those of the stacked feature table
+    stacked = pd.concat([ds1.features, ds2.features])
+    np.testing.assert_allclose(means, stacked.mean(), rtol=1e-10)
+    for ddof in (0, 1):
+        np.testing.assert_allclose(
+            concat_ds.var(ddof=ddof), stacked.var(ddof=ddof), rtol=1e-10
+        )
+    concat_ds.zscore()
+    np.testing.assert_allclose(
+        concat_ds.to_dataframe(),
+        ((stacked - stacked.mean()) / stacked.std()).reset_index(drop=True),
+        rtol=1e-10,
+        atol=1e-12,
+    )
+
 
 def test_features_concat_dataset_save(tmp_path, sample_feature_dataset):
     concat_ds = FeaturesConcatDataset([sample_feature_dataset])

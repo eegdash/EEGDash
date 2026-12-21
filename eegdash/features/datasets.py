@@ -46,8 +46,7 @@ def _build_features_repr(
         cls_name, n_windows, mne_obj, crop_inds, description, metadata
     )
     if features is not None:
-        feature_names = ", ".join(f"{f}" for f in features.columns)
-        b.add_row("features", feature_names)
+        b.add_row("features", ", ".join(map(str, features.columns)))
     return b
 
 
@@ -454,12 +453,12 @@ class FeaturesConcatDataset(BaseConcatDataset):
             of :class:`FeaturesDataset`.
 
         """
-        if not all([isinstance(ds, FeaturesDataset) for ds in self.datasets]):
-            non_conforming = [
-                (i, type(ds).__name__)
-                for i, ds in enumerate(self.datasets)
-                if not isinstance(ds, FeaturesDataset)
-            ]
+        non_conforming = [
+            (i, type(ds).__name__)
+            for i, ds in enumerate(self.datasets)
+            if not isinstance(ds, FeaturesDataset)
+        ]
+        if non_conforming:
             raise TypeError(
                 f"All datasets must be FeaturesDataset to access .metadata. "
                 f"Non-conforming datasets: {non_conforming}."
@@ -537,7 +536,7 @@ class FeaturesConcatDataset(BaseConcatDataset):
                 "produced for at least one recording."
             )
         path_contents = os.listdir(path)
-        n_sub_dirs = len([os.path.isdir(os.path.join(path, e)) for e in path_contents])
+        n_sub_dirs = len(path_contents)
         for i_ds, ds in enumerate(self.datasets):
             sub_dir_name = str(i_ds + offset)
             if sub_dir_name in path_contents:
@@ -624,7 +623,7 @@ class FeaturesConcatDataset(BaseConcatDataset):
             The dataset instance containing the raw information.
 
         """
-        if hasattr(ds, "raw_info") and ds.raw_info is not None:
+        if getattr(ds, "raw_info", None) is not None:
             fif_file_name = "raw-info.fif"
             fif_file_path = os.path.join(sub_dir, fif_file_name)
             ds.raw_info.save(fif_file_path, overwrite=True)
@@ -650,13 +649,10 @@ class FeaturesConcatDataset(BaseConcatDataset):
             "window_preproc_kwargs",
             "features_kwargs",
         ]:
-            if hasattr(ds, kwargs_name):
-                kwargs = getattr(ds, kwargs_name)
-                if kwargs is not None:
-                    kwargs_file_name = ".".join([kwargs_name, "json"])
-                    kwargs_file_path = os.path.join(sub_dir, kwargs_file_name)
-                    with open(kwargs_file_path, "w") as f:
-                        json.dump(kwargs, f, indent=4)
+            kwargs = getattr(ds, kwargs_name, None)
+            if kwargs is not None:
+                with open(os.path.join(sub_dir, f"{kwargs_name}.json"), "w") as f:
+                    json.dump(kwargs, f, indent=4)
 
     def to_dataframe(
         self,
@@ -798,8 +794,7 @@ class FeaturesConcatDataset(BaseConcatDataset):
             delayed(_compute_stats)(ds, return_count=True, numeric_only=numeric_only)
             for ds in self.datasets
         )
-        counts = np.array([s[0] for s in stats])
-        count = counts.sum(axis=0)
+        count = np.array([s[0] for s in stats]).sum(axis=0)
         return pd.Series(count, index=self._numeric_columns())
 
     def mean(self, numeric_only: bool = False, n_jobs: int = 1) -> pd.Series:
@@ -831,7 +826,7 @@ class FeaturesConcatDataset(BaseConcatDataset):
             )
             for ds in self.datasets
         )
-        counts, means = np.array([s[0] for s in stats]), np.array([s[1] for s in stats])
+        counts, means = map(np.array, zip(*stats))
         count = counts.sum(axis=0, keepdims=True)
         mean = np.sum((counts / count) * means, axis=0)
         return pd.Series(mean, index=self._numeric_columns())
@@ -873,11 +868,7 @@ class FeaturesConcatDataset(BaseConcatDataset):
             )
             for ds in self.datasets
         )
-        counts, means, variances = (
-            np.array([s[0] for s in stats]),
-            np.array([s[1] for s in stats]),
-            np.array([s[2] for s in stats]),
-        )
+        counts, means, variances = map(np.array, zip(*stats))
         _, _, var = _pooled_var(counts, means, variances, ddof, ddof_in=0)
         return pd.Series(var, index=self._numeric_columns())
 
@@ -938,11 +929,7 @@ class FeaturesConcatDataset(BaseConcatDataset):
             )
             for ds in self.datasets
         )
-        counts, means, variances = (
-            np.array([s[0] for s in stats]),
-            np.array([s[1] for s in stats]),
-            np.array([s[2] for s in stats]),
-        )
+        counts, means, variances = map(np.array, zip(*stats))
         _, mean, var = _pooled_var(counts, means, variances, ddof, ddof_in=0)
         std = np.sqrt(var + eps)
         for ds in self.datasets:

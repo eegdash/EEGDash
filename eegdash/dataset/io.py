@@ -29,6 +29,7 @@ from ..io import READERS, get_reader, tolerant
 from ..io import eeglab as eeglab_io
 from ..io.bids import _find_matching_sidecar
 from ..logging import logger
+from .channel_positions import read_electrode_table
 
 
 class _MultiLocaleParserInfo(parserinfo):
@@ -164,14 +165,9 @@ def _warn_no_coordsystem(bids_path, dataset) -> None:
 
 def _has_positions(electrodes_tsv: Path) -> bool:
     """Whether a row of electrodes.tsv has numeric x, y, z, not all 0."""
-    columns = _from_tsv(electrodes_tsv)
-    for xyz in zip(*(columns.get(axis, ()) for axis in "xyz")):
-        try:
-            if any(float(v) != 0 for v in xyz):
-                return True
-        except ValueError:  # n/a
-            continue
-    return False
+    encoding = _detect_file_encoding(electrodes_tsv, chunk_size=None)
+    table = read_electrode_table(electrodes_tsv, encoding=encoding)
+    return any(xyz and any(xyz) for xyz in table.values())
 
 
 def _generate_coordsystem_json(electrodes_tsv: Path, datatype: str = "eeg") -> bool:

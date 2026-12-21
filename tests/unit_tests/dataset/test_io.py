@@ -327,6 +327,21 @@ def test_warn_no_coordsystem_writes_nothing(tmp_path):
     assert log.warning.call_args.args[1:] == ("ds1", "sub-01_task-rest_ieeg.vhdr")
 
 
+@pytest.mark.parametrize(
+    "rows", ["Ch1\tn/a\tn/a\tn/a\n", "Ch1\t0\t0\t0\n", ""], ids=["n/a", "zeros", "none"]
+)
+def test_warn_no_coordsystem_silent_without_positions(tmp_path, rows):
+    """ds004944, on004819: electrodes.tsv without positions has nothing to skip."""
+    ieeg_dir = tmp_path / "sub-01" / "ieeg"
+    ieeg_dir.mkdir(parents=True)
+    (ieeg_dir / "sub-01_electrodes.tsv").write_text("name\tx\ty\tz\n" + rows)
+
+    with patch("eegdash.dataset.io.logger") as log:
+        _warn_no_coordsystem(_bp(tmp_path, "ieeg"), "ds1")
+
+    log.warning.assert_not_called()
+
+
 def test_warn_no_coordsystem_keeps_correct_keys_ieeg(tmp_path):
     """coordsystem.json with correct iEEG keys in ieeg dir is left unchanged."""
     ieeg_dir = tmp_path / "sub-01" / "ieeg"

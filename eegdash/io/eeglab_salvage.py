@@ -6,7 +6,6 @@ struct or named top-level fields are supported. No signature scanning,
 compressed streams, complex arrays, epochs, or guessed channel metadata.
 """
 
-import csv
 import json
 import struct
 from pathlib import Path
@@ -15,8 +14,7 @@ import mne
 import numpy as np
 from mne.io import BaseRaw
 from mne.utils import warn
-
-from .bids import tsv_encoding
+from mne_bids.tsv_handler import _from_tsv
 
 _TYPES = {
     1: "i1",
@@ -173,8 +171,8 @@ def read_raw_truncated_eeglab(path, *, preload=False):
     offset, dtype, (nch, declared), keep, fields = _data_location(path)
     # ponytail: exact recording sidecars only; inherited metadata needs a BIDS resolver.
     channels = path.with_name(path.stem.rsplit("_", 1)[0] + "_channels.tsv")
-    with channels.open(encoding=tsv_encoding(channels), newline="") as fid:
-        rows = list(csv.DictReader(fid, delimiter="\t"))
+    table = _from_tsv(channels)
+    rows = [dict(zip(table, row)) for row in zip(*table.values())]
     if len(rows) != nch:
         raise ValueError("Deposited channels.tsv does not match data dimensions")
     names = [r["name"].strip() for r in rows]

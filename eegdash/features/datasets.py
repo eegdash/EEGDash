@@ -341,9 +341,7 @@ class FeaturesConcatDataset(BaseConcatDataset):
         list_of_ds: list[FeaturesDataset] | None = None,
         target_transform: Callable | None = None,
     ):
-        # if a list of FeaturesConcatDataset is provided, get all the individual datasets
-        if list_of_ds and isinstance(list_of_ds[0], FeaturesConcatDataset):
-            list_of_ds = [d for ds in list_of_ds for d in ds.datasets]
+        # BaseConcatDataset flattens nested concat datasets
         super().__init__(list_of_ds)
 
         self.target_transform = target_transform
@@ -597,22 +595,6 @@ class FeaturesConcatDataset(BaseConcatDataset):
         st_file_path = os.path.join(sub_dir, st_file_name)
         tensors = {col: ds.features[col].values for col in ds.features.columns}
         _save_safetensors(tensors, st_file_path)
-
-    @staticmethod
-    def _save_metadata(sub_dir: str, ds: FeaturesDataset):
-        r"""Save the metadata DataFrame to a pickle file.
-
-        Parameters
-        ----------
-        sub_dir : str
-            Path to the directory where the file will be saved.
-        ds : FeaturesDataset
-            The dataset instance containing the metadata.
-
-        """
-        metadata_file_name = "metadata_df.pkl"
-        metadata_file_path = os.path.join(sub_dir, metadata_file_name)
-        ds.metadata.to_pickle(metadata_file_path)
 
     @staticmethod
     def _save_description(sub_dir: str, description: pd.Series):

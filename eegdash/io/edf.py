@@ -51,56 +51,39 @@ _VOLT_PREFIX = {"nV": 1e-9, "pV": 1e-12}
 _MAX_ABS = {"V": 1.0, "rad": 100.0}
 
 
-class _View(io.RawIOBase):
-    """``head``, then the file's bytes from ``skip`` on: a header fixed in memory."""
+class _Header(io.BytesIO):
+    """A header fixed in memory, whose end is that of ``head`` + the file from ``skip`` on.
+
+    ``_read_edf_header`` reads the header, then seeks to the end to count the
+    data records from the size; the data are read later from the file itself.
+    """
 
     def __init__(self, fname, head, skip):
-        self._fid = open(fname, "rb")
-        self._head, self._shift, self._pos = head, skip - len(head), 0
-
-    def readable(self):
-        return True
-
-    def seekable(self):
-        return True
+        super().__init__(head)
+        self._end = len(head) + os.path.getsize(fname) - skip
 
     def seek(self, offset, whence=io.SEEK_SET):
-        end = os.fstat(self._fid.fileno()).st_size - self._shift
-        self._pos = (offset, self._pos + offset, end + offset)[whence]
-        return self._pos
-
-    def tell(self):
-        return self._pos
-
-    def readinto(self, buffer):
-        n = max(0, min(len(buffer), len(self._head) - self._pos))
-        buffer[:n] = self._head[self._pos : self._pos + n]
-        if n < len(buffer):
-            self._fid.seek(self._pos + n + self._shift)
-            n += self._fid.readinto(memoryview(buffer)[n:])
-        self._pos += n
-        return n
-
-    def close(self):
-        self._fid.close()
-        super().close()
+        if whence == io.SEEK_END:
+            return super().seek(self._end + offset)
+        return super().seek(offset, whence)
 
 
 def _without_start_date(fname):
-    """The file as is, except that MNE cannot parse its start date.
+    """The file's header as is, except that MNE cannot parse its start date.
 
     The header start date (bytes 168-176) is blanked and, in an EDF+ recording
     id (``Startdate 02-MAR-2002 ...``), the date is crossed out, so that
     ``_read_edf_header`` takes its own invalid-date branch.
     """
     with open(fname, "rb") as fid:
-        head = bytearray(fid.read(184))
+        head = bytearray(fid.read(256))
+        head += fid.read(256 * int(head[252:256]))
     recording_id = head[88:168].decode("latin-1").rstrip().split(" ")
     if len(recording_id) == 5:  # the layout MNE parses the date from
         start = 88 + len(recording_id[0]) + 1
         head[start : start + len(recording_id[1])] = b"X" * len(recording_id[1])
     head[168:176] = b" " * 8
-    return _View(fname, bytes(head), len(head))
+    return _Header(fname, bytes(head), len(head))
 
 
 def _header_over_data(fname, n_bytes):
@@ -188,7 +171,7 @@ def _read_edf_header_fixed(fname, exclude, infer_types, file_type, *args, **kwar
             return _orig_read_edf_header(fid, *args, **kwargs)
 
     head, offset = fixed
-    with _View(fname, head, offset) as fid:
+    with _Header(fname, head, offset) as fid:
         edf_info, orig_units = _orig_read_edf_header(fid, *args, **kwargs)
     edf_info["data_offset"] = offset  # what MNE reads the data from, as the field says
     n_bad = -(-(len(head) - offset) // n_bytes)

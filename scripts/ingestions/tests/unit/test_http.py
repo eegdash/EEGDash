@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import warnings
-
 import httpx
 import pytest
 import respx
@@ -14,7 +12,6 @@ from _http import (
     close_client,
     get_client,
     make_authed_client,
-    make_retry_client,
     request_json,
     request_response,
     request_text,
@@ -198,34 +195,6 @@ def test_request_json_custom_retry_statuses():
     assert route.call_count == 2
 
 
-def test_make_retry_client_emits_deprecation_warning():
-    with warnings.catch_warnings(record=True) as captured:
-        warnings.simplefilter("always")
-        client = make_retry_client("dummy_token")
-        client.close()
-
-    deprecation = [w for w in captured if issubclass(w.category, DeprecationWarning)]
-    assert deprecation, "expected DeprecationWarning"
-    assert "make_authed_client" in str(deprecation[0].message)
-
-
-def test_make_retry_client_returns_same_shape_as_authed_client():
-    """Deprecation alias produces identical headers and timeout to make_authed_client."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        deprecated_client = make_retry_client("dummy_token")
-        new_client = make_authed_client("dummy_token")
-
-    try:
-        assert deprecated_client.headers.get("Authorization") == new_client.headers.get(
-            "Authorization"
-        )
-        assert deprecated_client.timeout == new_client.timeout
-    finally:
-        deprecated_client.close()
-        new_client.close()
-
-
 @pytest.mark.parametrize(
     ("kwargs", "expected_key_values"),
     [
@@ -388,27 +357,5 @@ def test_make_authed_client_sets_authorization_header():
         assert "Authorization" in client.headers
         assert "my_token_abc" in client.headers["Authorization"]
         assert client.headers["Authorization"].startswith("Bearer ")
-    finally:
-        client.close()
-
-
-def test_make_retry_client_includes_authorization():
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        client = make_retry_client("retry_token_xyz")
-    try:
-        assert "Authorization" in client.headers
-        assert "retry_token_xyz" in client.headers["Authorization"]
-    finally:
-        client.close()
-
-
-def test_make_retry_client_has_transport_with_retries():
-    """make_retry_client sets a non-default transport on the httpx.Client."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        client = make_retry_client("token")
-    try:
-        assert client._transport is not None
     finally:
         client.close()

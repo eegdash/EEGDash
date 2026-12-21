@@ -3,29 +3,18 @@
 from __future__ import annotations
 
 import os
-import warnings
 from collections.abc import Iterable
 from typing import Any
 
 import httpx
-
-try:
-    from tenacity import (
-        RetryError,
-        retry,
-        retry_if_exception_type,
-        retry_if_result,
-        stop_after_attempt,
-        wait_exponential,
-    )
-
-    _TENACITY_AVAILABLE = True
-except ImportError:  # pragma: no cover - optional dependency
-    _TENACITY_AVAILABLE = False
-
-    class RetryError(Exception):  # type: ignore[no-redef]
-        """Fallback when tenacity is missing; never raised in that case."""
-
+from tenacity import (
+    RetryError,
+    retry,
+    retry_if_exception_type,
+    retry_if_result,
+    stop_after_attempt,
+    wait_exponential,
+)
 
 try:
     import hishel
@@ -132,12 +121,6 @@ def make_authed_client(auth_token: str) -> httpx.Client:
     httpx.Client
         Configured client. The caller is responsible for closing it,
         either explicitly or via the ``with`` statement.
-
-    Notes
-    -----
-    Renamed from ``make_retry_client`` — the old name implied that
-    retries were baked into the client itself, which they are not.
-    The old name remains as a deprecated alias for one release.
     """
     headers = build_headers(
         extra={
@@ -150,26 +133,6 @@ def make_authed_client(auth_token: str) -> httpx.Client:
         headers=headers,
         timeout=DEFAULT_TIMEOUT,
     )
-
-
-def make_retry_client(auth_token: str) -> httpx.Client:
-    """Deprecated alias for :func:`make_authed_client`.
-
-    .. deprecated:: 0.1
-        ``make_retry_client`` is misleadingly named — the client it
-        returns has ``retries=0``; retries happen at call sites via
-        tenacity. Use :func:`make_authed_client` instead. Will be
-        removed in 0.2.
-    """
-    warnings.warn(
-        "make_retry_client is deprecated; use make_authed_client. "
-        "The returned client does NOT have retries baked in; retries "
-        "are injected by request_json / request_text. "
-        "Will be removed in v0.2.",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    return make_authed_client(auth_token)
 
 
 def _should_retry_response(
@@ -211,9 +174,6 @@ def _request_with_retry(
             follow_redirects=follow_redirects,
             stream=stream,
         )
-
-    if not _TENACITY_AVAILABLE:
-        return _do_request()
 
     @retry(
         reraise=True,

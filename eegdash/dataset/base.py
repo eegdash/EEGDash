@@ -1888,8 +1888,8 @@ class EEGDashRaw(RawDataset):
           when it has keys for another datatype (e.g. ``EEGCoordinateSystem``
           in iEEG data). We (re-)generate a minimal ``coordsystem.json`` with
           the datatype-specific keys and retry.
-        - **SNIRF** metadata issues: regenerates ``channels.tsv`` /
-          ``scans.tsv`` and retries.
+        - **SNIRF** metadata issues: regenerates ``channels.tsv`` from the
+          file's channel names and retries.
         - **EEGLAB char-encoding** (``.set`` files with non-UTF char fields):
           ``scipy.io.loadmat`` raises ``TypeError: buffer is too small``.
           Retries with ``uint16_codec='latin-1'`` via ``extra_params``.
@@ -1909,8 +1909,9 @@ class EEGDashRaw(RawDataset):
         - **Non-numeric ``run`` entity** (e.g. ``run-5H``): MNE-BIDS rejects
           non-integer run values. Falls back to direct MNE reader for any
           file format.
-        - **CTF "Illegal date"** (numeric dash dates like 14-10-1925): patches
-          MNE's CTF date parser to try %d-%m-%Y and retries.
+        - **CTF "Illegal date"** (MNE reads %d-%m-%Y and English %d-%b-%Y):
+          patches its date parser to also read %m-%d-%Y, %Y-%m-%d and
+          non-English month names (14-Okt-1925), and retries.
         - **Empty/malformed channels.tsv** (KeyError: 'name'): removes empty
           files or renames the first column to 'name' and retries.
         - **Missing sidecars** (channels.tsv, events.tsv absent from S3):

@@ -2968,3 +2968,20 @@ def test_nemar_directory_recording_fetched_file_by_file(tmp_path, monkeypatch):
         "s3://nemar/on1/objects/SHA256E-s4--bb.res4",
     ]
     assert not dest.with_name(dest.name + ".part").exists()
+
+
+@pytest.mark.parametrize(
+    "datatype,ch_type",
+    [
+        ("eeg", "eeg"),
+        ("emg", "emg"),
+        ("ieeg", "misc"),
+        ("meg", "misc"),
+        ("nirs", "misc"),
+    ],
+)
+def test_make_mne_info_maps_datatype_to_channel_type(tmp_path, datatype, ch_type):
+    """A datatype MNE has no channel type for (ieeg, meg, nirs) becomes misc."""
+    ds = _make_local_eegdashraw(tmp_path, "ds", "sub-01/eeg/sub-01_task-rest_eeg.edf")
+    ds.record = {**ds.record, "datatype": datatype, "nchans": 2}
+    assert ds._make_mne_info().get_channel_types() == [ch_type, ch_type]

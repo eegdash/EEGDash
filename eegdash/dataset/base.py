@@ -102,42 +102,6 @@ _SPLIT_FIF_MISSING_RE = re.compile(
 _SPLIT_ENTITY_RE = re.compile(r"_split-(?P<num>\d+)(?=_)")
 _SPLIT_PART_RE = re.compile(r"-(?P<num>\d+)(?=\.fif$)", re.IGNORECASE)
 
-# `mne.create_info` rejects unknown channel types (e.g. ``ieeg``, ``fnirs``,
-# ``meg``); BIDS ``datatype`` doesn't always overlap. The lazy
-# :meth:`EEGDashRaw._make_mne_info` falls back to ``misc`` for the rest.
-_MNE_CHANNEL_TYPES = frozenset(
-    {
-        "eeg",
-        "seeg",
-        "dbs",
-        "ecog",
-        "eog",
-        "emg",
-        "ecg",
-        "resp",
-        "bio",
-        "misc",
-        "stim",
-        "exci",
-        "syst",
-        "ias",
-        "gof",
-        "dipole",
-        "chpi",
-        "fnirs_cw_amplitude",
-        "fnirs_fd_ac_amplitude",
-        "fnirs_fd_phase",
-        "fnirs_od",
-        "hbo",
-        "hbr",
-        "csd",
-        "temperature",
-        "gsr",
-        "eyegaze",
-        "pupil",
-    }
-)
-
 
 def _clamp_negative_annotation_durations(raw: BaseRaw) -> None:
     """Clamp any negative annotation durations to zero on a loaded Raw.
@@ -2623,7 +2587,8 @@ class EEGDashRaw(RawDataset):
             f"ch{i}" for i in range(int(self.record.get("nchans") or 1))
         ]
         ch_type = (self.record.get("datatype") or "misc").lower()
-        if ch_type not in _MNE_CHANNEL_TYPES:
+        # BIDS datatypes such as ieeg, meg or nirs are no MNE channel type
+        if ch_type not in mne.io.get_channel_type_constants():
             ch_type = "misc"
         return mne.create_info(
             ch_names=ch_names,

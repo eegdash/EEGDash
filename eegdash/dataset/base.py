@@ -49,6 +49,7 @@ from .channel_positions import fill_missing_positions
 from .exceptions import DataIntegrityError, StorageAccessError
 from .io import (
     _ANNEX_KEY_RE,
+    _clamp_negative_durations,
     _convert_time_with_numeric_dash,
     _eeglab_fdt_path,
     _eeglab_load_first_eeg,
@@ -101,27 +102,6 @@ _SPLIT_FIF_MISSING_RE = re.compile(
 )
 _SPLIT_ENTITY_RE = re.compile(r"_split-(?P<num>\d+)(?=_)")
 _SPLIT_PART_RE = re.compile(r"-(?P<num>\d+)(?=\.fif$)", re.IGNORECASE)
-
-
-def _clamp_negative_annotation_durations(raw: BaseRaw) -> None:
-    """Clamp any negative annotation durations to zero on a loaded Raw.
-
-    Some datasets (especially EEGLAB ``.set`` files) produce annotations
-    whose computed duration is negative.  MNE asserts
-    ``(self.duration >= 0).all()`` inside ``Annotations.crop``, which
-    crashes downstream operations.  This helper fixes them in-place
-    after loading so subsequent processing is safe.
-    """
-    import numpy as np
-
-    annots = raw.annotations
-    if annots is None or len(annots) == 0:
-        return
-    mask = annots.duration < 0
-    if np.any(mask):
-        n_neg = int(np.sum(mask))
-        logger.warning("Clamping %d annotation(s) with negative duration to 0.", n_neg)
-        annots.duration[mask] = 0.0
 
 
 def _parse_split_fif_missing_path(message: str) -> Path | None:
@@ -1729,10 +1709,8 @@ class EEGDashRaw(RawDataset):
                 )
                 raise
 
-            # Clamp any negative annotation durations to 0.  Some files
-            # (especially EEGLAB .set) produce annotations with negative
-            # durations that crash downstream MNE operations.
-            _clamp_negative_annotation_durations(self._raw)
+            # negative durations crash later crops (EEGLAB .set)
+            _clamp_negative_durations(self._raw.annotations)
             self._fill_derived_positions()
 
             # Validate that data is actually readable (catches corrupt/truncated

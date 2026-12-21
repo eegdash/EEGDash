@@ -743,17 +743,23 @@ def _repair_participants_tsv_ids(
         return False
 
 
+def _clamp_negative_durations(annotations: mne.Annotations) -> None:
+    """Set negative annotation durations to 0 in place.
+
+    Some EEGLAB ``.set`` events get a negative duration, and
+    ``Annotations.crop`` asserts ``(duration >= 0).all()``.
+    """
+    mask = annotations.duration < 0
+    if mask.any():
+        logger.warning(
+            "Clamping %d annotation(s) with negative duration to 0.", mask.sum()
+        )
+        annotations.duration[mask] = 0.0
+
+
 def _clamping_crop(self, *args, orig_crop, **kwargs):
     """Patched ``Annotations.crop`` that clamps negative durations first."""
-    if hasattr(self, "duration") and self.duration is not None:
-        mask = self.duration < 0
-        if np.any(mask):
-            n_neg = int(np.sum(mask))
-            logger.warning(
-                "Clamping %d annotation(s) with negative duration to 0.",
-                n_neg,
-            )
-            self.duration[mask] = 0.0
+    _clamp_negative_durations(self)
     return orig_crop(self, *args, **kwargs)
 
 

@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
+import mne
 import pytest
 
 from eegdash.dataset.base import EEGDashRaw
@@ -504,8 +505,7 @@ def test_ensure_raw_vhdr_handling(
     before = {p.name: p.read_bytes() for p in eeg_dir.iterdir()}
 
     dataset = EEGDashRaw(record, cache_dir=str(tmp_path))
-    mock_raw = MagicMock()
-    mock_raw.n_times = 100
+    mock_raw = MagicMock(n_times=100, annotations=mne.Annotations([], [], []))
     dataset._load_raw = MagicMock(return_value=mock_raw)
     dataset._ensure_raw()
 

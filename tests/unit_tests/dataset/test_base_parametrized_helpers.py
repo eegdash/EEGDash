@@ -31,7 +31,6 @@ if "braindecode" not in sys.modules:
 from eegdash.dataset.base import (
     _SPLIT_ENTITY_RE,
     _SPLIT_PART_RE,
-    _clamp_negative_annotation_durations,
     _increment_name_match,
     _iter_split_fif_candidates,
     _make_tolerant_get_sample_info,
@@ -42,19 +41,6 @@ from eegdash.dataset.base import (
     _resolve_one_nemar_entry,
 )
 from eegdash.dataset.exceptions import StorageAccessError
-
-
-class _FakeAnnotations:
-    def __init__(self, durations):
-        self.duration = np.array(durations, dtype=float)
-
-    def __len__(self):
-        return len(self.duration)
-
-
-class _FakeRaw:
-    def __init__(self, durations):
-        self.annotations = None if durations is None else _FakeAnnotations(durations)
 
 
 @pytest.mark.parametrize(
@@ -463,18 +449,15 @@ def test_resolve_nemar_uris_missing_required_fields(record, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "durations",
-    [None, [], [0.1, 2.0], [0.1, -1.5, 0.0]],
-    ids=["no-annotations", "empty", "already-valid", "contains-negative"],
+    "durations, expected",
+    [([], []), ([0.1, 2.0], [0.1, 2.0]), ([0.1, -1.5, 0.0], [0.1, 0.0, 0.0])],
+    ids=["empty", "already-valid", "contains-negative"],
 )
-def test_clamp_negative_annotation_durations(durations):
-    raw = _FakeRaw(durations)
+def test_clamp_negative_durations(durations, expected):
+    import mne
 
-    _clamp_negative_annotation_durations(raw)
+    from eegdash.dataset.io import _clamp_negative_durations
 
-    if durations is None:
-        assert raw.annotations is None
-    elif len(durations) == 0:
-        assert raw.annotations.duration.size == 0
-    else:
-        assert np.all(raw.annotations.duration >= 0)
+    annotations = mne.Annotations(np.arange(len(durations)), durations, "x")
+    _clamp_negative_durations(annotations)
+    np.testing.assert_array_equal(annotations.duration, expected)

@@ -108,7 +108,7 @@ def test_discover_builds_matching_args(monkeypatch, tmp_path):
     assert captured["subjects"] == ["01", "02"]
     assert captured["sessions"] == ["01"]
     assert "runs" not in captured
-    assert captured["extensions"] == [".bdf", ".edf", ".set", ".vhdr"]
+    assert captured["ignore_json"] is True
 
 
 def test_discover_relpath_falls_back_to_basename(monkeypatch, tmp_path):
@@ -220,3 +220,19 @@ def test_discover_keeps_sourcedata_drops_derivatives(tmp_path):
 
     records = discover_local_bids_records(root, {"dataset": "ds1", "modality": "eeg"})
     assert [r["bids_relpath"] for r in records] == [kept]
+
+
+def test_discover_matches_extensions_ignoring_case(tmp_path):
+    """*_eeg.EDF is a recording; the _eeg.json and channels.tsv sidecars are not."""
+    root = tmp_path / "ds1"
+    eeg = root / "sub-1" / "eeg"
+    eeg.mkdir(parents=True)
+    for name in (
+        "sub-1_task-a_eeg.EDF",
+        "sub-1_task-a_eeg.json",
+        "sub-1_task-a_channels.tsv",
+    ):
+        (eeg / name).touch()
+
+    records = discover_local_bids_records(root, {"dataset": "ds1", "modality": "eeg"})
+    assert [r["bids_relpath"] for r in records] == ["sub-1/eeg/sub-1_task-a_eeg.EDF"]

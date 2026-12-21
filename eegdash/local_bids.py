@@ -96,21 +96,22 @@ def discover_local_bids_records(
         if values:
             matching_args[f"{entity}s"] = values
 
-    raw_extensions = {
-        ext
-        for m in modalities
-        for ext in ALLOWED_DATATYPE_EXTENSIONS.get(MODALITY_ALIASES.get(m, m), [])
-    }
     matched_paths = find_matching_paths(
         root=str(dataset_root),
         datatypes=modalities,
         suffixes=modalities,
-        extensions=sorted(raw_extensions),
+        ignore_json=True,
         **matching_args,
     )
 
     dataset_root_path = Path(dataset_root)
     records_out: list[dict[str, Any]] = []
+
+    valid_raw_extensions = {
+        ext
+        for m in modalities
+        for ext in ALLOWED_DATATYPE_EXTENSIONS.get(MODALITY_ALIASES.get(m, m), [])
+    }
 
     # create a dataset object to extract more metadata if possible
     try:
@@ -126,6 +127,11 @@ def discover_local_bids_records(
     for bids_path in matched_paths:
         file_path = Path(bids_path.fpath)
         if "derivatives" in file_path.parts:  # sourcedata/ stays (ds004802)
+            continue
+
+        # Keep recordings only; the extension is compared in lower case, so
+        # *_eeg.EDF is listed (find_matching_paths(extensions=) would drop it).
+        if file_path.suffix.lower() not in valid_raw_extensions:
             continue
 
         try:

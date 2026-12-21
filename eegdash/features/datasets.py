@@ -214,9 +214,11 @@ def _features_inplace(method: str) -> Callable:
     """Make a method replacing every dataset's features by the result of
     ``pandas.DataFrame.<method>``; ``inplace=False`` raises ``ValueError``.
 
-    pandas 3.1 deprecates ``inplace=`` (PDEP-8), so it is never passed on.
-    When rows are dropped, each dataset's ``metadata``, ``y`` and ``crop_inds``
-    keep the surviving rows and the concat's cumulative sizes are recomputed.
+    pandas 3.1 deprecates ``inplace=`` (PDEP-8), so it is never passed on: the
+    frame is replaced, and a reference to the old frame does not see the change.
+    ``n_features`` is recomputed. When rows are dropped, each dataset's
+    ``metadata``, ``y`` and ``crop_inds`` keep the surviving rows and the
+    concat's cumulative sizes are recomputed.
     """
 
     def apply(self, *args, **kwargs) -> None:
@@ -234,13 +236,15 @@ def _features_inplace(method: str) -> Callable:
                 ds.y = [ds.y[i] for i in rows]
                 ds.crop_inds = ds.crop_inds[rows]
             ds.features = features
+            ds.n_features = features.columns.size
         self.cumulative_sizes = self.cumsum(self.datasets)
 
     apply.__name__ = method
     apply.__qualname__ = f"FeaturesConcatDataset.{method}"
     apply.__doc__ = (
         f"Apply :meth:`pandas.DataFrame.{method}` to the features of every "
-        f"dataset, in place (``inplace=False`` is not supported)."
+        f"dataset and replace each dataset's ``features`` frame by the result "
+        f"(``inplace=False`` is not supported)."
     )
     return apply
 

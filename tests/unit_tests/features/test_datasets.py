@@ -282,6 +282,7 @@ def test_features_concat_inplace_methods(concat_dataset, method, args, kwargs):
         assert getattr(concat_dataset, method)(*args, **kwargs) is None
     for ds, exp in zip(concat_dataset.datasets, expected):
         pd.testing.assert_frame_equal(ds.features, exp)
+        assert ds.n_features == exp.columns.size
 
 
 @pytest.mark.parametrize("method, kwargs", [("dropna", {}), ("drop", {"index": [0]})])

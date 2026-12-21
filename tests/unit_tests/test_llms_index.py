@@ -76,8 +76,22 @@ def test_missing_generated_directory_is_explicit(tmp_path):
     assert "No generated dataset pages" in output.read_text()
 
 
-def test_curated_html_links_have_current_sources():
-    links = re.findall(r"\{site\}/([^)>]+\.html)", llms.CURATED_HEADER)
+STATIC_INDEX = (ROOT / "docs/source/_extra/llms.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "links",
+    [
+        re.findall(r"\{site\}/([^)>]+\.html)", llms.CURATED_HEADER),
+        # the committed copy served as-is outside the Sphinx extension
+        re.findall(
+            r"\(https://eegdash\.org/([^)>]+\.html)\)",
+            STATIC_INDEX.split("## API reference pages", 1)[0],
+        ),
+    ],
+    ids=["generated", "static"],
+)
+def test_curated_html_links_have_current_sources(links):
     missing = []
     for link in links:
         relative = Path(link).with_suffix(".rst")

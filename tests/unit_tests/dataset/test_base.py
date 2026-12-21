@@ -1243,7 +1243,9 @@ def test_load_raw_downloads_split_fif_continuations_until_load_succeeds(tmp_path
 
 def test_read_raw_bids_raises_on_missing_fif_split(tmp_path):
     """MNE-BIDS reads only the splits present (on_split_missing="warn"); EEGDash
-    must see the error that makes _load_raw download the continuation.
+    must see the error that makes _load_raw download the continuation. When the
+    continuation cannot be downloaded (local backend), _load_raw returns the
+    splits present with the sidecars applied, as MNE-BIDS did.
     """
     import mne
     import numpy as np
@@ -1261,6 +1263,12 @@ def test_read_raw_bids_raises_on_missing_fif_split(tmp_path):
     raw.save(meg / "sub-01_task-rest_meg.fif", split_size="2MB", split_naming="bids")
     for later in sorted(meg.glob("*_split-0[2-9]_meg.fif")):
         later.unlink()
+    (meg / "sub-01_task-rest_channels.tsv").write_text(
+        "name\ttype\tunits\nMEG1\tMEGMAG\tT\nMEG2\tMISC\tn/a\n"
+    )
+    (meg / "sub-01_task-rest_events.tsv").write_text(
+        "onset\tduration\ttrial_type\n1.0\t0\tstim\n"
+    )
     relpath = "sub-01/meg/sub-01_task-rest_split-01_meg.fif"
     record = {
         "dataset": "ds_split",
@@ -1275,8 +1283,10 @@ def test_read_raw_bids_raises_on_missing_fif_split(tmp_path):
 
     with pytest.raises(ValueError, match="Split raw file detected but next file"):
         ds._read_raw_bids()
-    loaded = ds._read_raw_bids(extra_params={"on_split_missing": "warn"})
+    loaded = ds._load_raw()
     assert 0 < loaded.n_times < raw.n_times
+    assert loaded.get_channel_types() == ["mag", "misc"]
+    assert list(loaded.annotations.description) == ["stim"]
 
 
 def test_load_raw_downloads_bids_split_continuation_and_preserves_split_entity(

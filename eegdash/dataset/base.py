@@ -2010,7 +2010,8 @@ class EEGDashRaw(RawDataset):
         - **participants.tsv subject mismatches**: repairs ``participant_id``
           values to match ``sub-*`` folder names and retries.
         - **Split FIF continuations missing locally**: derives the next split
-          key, downloads it from remote storage, and retries.
+          key, downloads it from remote storage, and retries. When it cannot,
+          reads the splits present with the sidecars (``on_split_missing="warn"``).
         - **Sidecar ``RecordingType: epoched``**: mne-bids refuses it; falls
           back to direct MNE reader (EEGLAB trials are concatenated).
         - **Invalid BIDS entity characters** (hyphens in task, etc.):
@@ -2188,14 +2189,22 @@ class EEGDashRaw(RawDataset):
                         current_split_key, current_split_path = split_download
                         continue
 
-                    # All download attempts failed — fall back to direct
-                    # reader which uses on_split_missing="warn" for .fif
-                    # files, loading only the available splits.
+                    # No continuation to download: read the splits present,
+                    # with the sidecars (MNE-BIDS's default), then without.
                     if self.filecache:
                         logger.warning(
                             "Split FIF continuation download failed — "
-                            "falling back to direct reader."
+                            "reading the splits present."
                         )
+                        try:
+                            return _attach_electrode_labels(
+                                self.filecache,
+                                self._read_raw_bids(
+                                    extra_params={"on_split_missing": "warn"}
+                                ),
+                            )
+                        except Exception as bids_err:
+                            logger.debug("Partial BIDS read failed: %s", bids_err)
                         try:
                             return _load_raw_direct(self.filecache)
                         except Exception as fallback_error:

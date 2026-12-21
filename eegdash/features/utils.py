@@ -142,6 +142,8 @@ def _extract_features_from_windowsdataset(
             ["i_window_in_trial", "i_start_in_trial", "i_stop_in_trial"],
             drop=False,
         )
+        # braindecode's target column is int64; pandas 3 refuses float y in it
+        metadata["target"] = metadata["target"].astype(object)
     features_dict = dict()
     for X, y, crop_inds, batch_metadata in _batches(win_ds, batch_size):
         if hasattr(y, "tolist"):
@@ -156,6 +158,7 @@ def _extract_features_from_windowsdataset(
     features_df = pd.DataFrame(features_dict)
     if not win_ds.targets_from == "metadata":
         metadata = metadata.reset_index(drop=True)
+        metadata["target"] = metadata["target"].infer_objects()
 
     return FeaturesDataset(
         features_df,

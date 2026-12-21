@@ -286,9 +286,11 @@ def _window_mean(x):
     return x.mean(axis=(1, 2))
 
 
-def test_extract_features_targets_from_channels():
+@pytest.mark.parametrize("targets", [[3, 4], [0.5, 1.5]])
+def test_extract_features_targets_from_channels(targets):
     # targets read from channels are written back into the window metadata;
-    # pandas 3.1 deprecates the inplace= that path used (PDEP-8).
+    # pandas 3.1 deprecates the inplace= that path used (PDEP-8), and pandas 3
+    # refuses float targets in braindecode's int64 target column.
     metadata = pd.DataFrame(
         {
             "i_window_in_trial": [0, 1],
@@ -302,7 +304,7 @@ def test_extract_features_targets_from_channels():
     )
     batch = (
         torch.zeros(2, 1, 100),
-        torch.tensor([3, 4]),
+        torch.tensor(targets),
         [torch.tensor([0, 1]), torch.tensor([0, 100]), torch.tensor([100, 200])],
     )
     with (
@@ -313,5 +315,5 @@ def test_extract_features_targets_from_channels():
         out = extract_features(
             MagicMock(datasets=[win_ds]), {"mean": _window_mean}
         ).datasets[0]
-    pd.testing.assert_frame_equal(out.metadata, metadata.assign(target=[3, 4]))
+    pd.testing.assert_frame_equal(out.metadata, metadata.assign(target=targets))
     pd.testing.assert_frame_equal(win_ds.metadata, metadata)

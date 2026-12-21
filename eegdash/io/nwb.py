@@ -47,6 +47,8 @@ def fixes():
 
 
 def read_raw_nwb(fname, **kwargs):
-    """Read an NWB file with :func:`mne.io.read_raw_nwb` under :func:`fixes`."""
-    with fixes():
+    """Read an NWB file with :func:`mne.io.read_raw_nwb` under :func:`eegdash.io.tolerant`."""
+    from eegdash.io import tolerant  # noqa: PLC0415 (eegdash.io imports this module)
+
+    with tolerant():
         return _mne_read_raw_nwb(fname, **kwargs)

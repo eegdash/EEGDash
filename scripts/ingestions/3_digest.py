@@ -60,7 +60,6 @@ from _manifest_digest import (  # noqa: F401 — re-export (canary + tests + bac
     _is_bids_data_zip,
 )
 from _metadata_cascade import (  # noqa: F401 — re-export for back-compat
-    _METADATA_FIELDS,
     CascadeContext,
     MetadataCascade,
     _parse_fif_with_mne,
@@ -110,42 +109,6 @@ def detect_source(dataset_dir: Path) -> str:
             manifest_src = None
 
     return _reconcile_source(manifest_src, dataset_id, context="detect_source")
-
-
-_PROV_MNE_BIDS = "mne_bids"
-_PROV_MODALITY_SIDECAR = "modality_sidecar"
-_PROV_CHANNELS_TSV = "channels_tsv"
-_PROV_BINARY_PARSER = "binary_parser"
-_PROV_MNE_FALLBACK = "mne_fallback"
-# Phase 1 cheap tiers: ntimes from sidecar arithmetic, duration_seconds derived.
-_PROV_SIDECAR_ARITHMETIC = "sidecar_arithmetic"
-_PROV_DERIVED = "derived"
-# Remote-header tiers (RH5): zero-byte size arithmetic (SET external .fdt) and
-# the opt-in ranged remote header read (EDF 256-byte main header).
-_PROV_SIZE_ARITHMETIC = "size_arithmetic"
-_PROV_REMOTE_HEADER = "remote_header"
-
-# _METADATA_FIELDS is imported from _metadata_cascade (single source of truth) so
-# the legacy _empty_provenance helper can never diverge from the cascade's field
-# set (which includes duration_seconds).
-
-
-def _empty_provenance() -> dict[str, str | None]:
-    """A fresh provenance dict — all fields unattributed."""
-    return {field: None for field in _METADATA_FIELDS}
-
-
-def _stamp_provenance(
-    provenance: dict[str, str | None],
-    source: str,
-    *,
-    field: str,
-    old_value: Any,
-    new_value: Any,
-) -> None:
-    """Set provenance[field] = source if this step was the first to fill it."""
-    if old_value is None and new_value is not None and provenance[field] is None:
-        provenance[field] = source
 
 
 def _emit_dataset_finished(dataset_id: str, summary: dict[str, Any]) -> None:

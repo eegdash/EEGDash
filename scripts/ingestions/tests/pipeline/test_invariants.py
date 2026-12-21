@@ -9,6 +9,7 @@ from _helpers import load_digest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+import _metadata_cascade as cascade
 from _file_utils import list_local_bids_files
 from _format_parser_registry import get_parser_for_extension, registered_extensions
 from eegdash.testing import data_file
@@ -16,17 +17,16 @@ from record_enumerator import EnumerationResult
 
 
 def test_provenance_sources_are_a_closed_set():
-    digest = load_digest()
     valid = {
-        digest._PROV_MNE_BIDS,
-        digest._PROV_MODALITY_SIDECAR,
-        digest._PROV_CHANNELS_TSV,
-        digest._PROV_BINARY_PARSER,
-        digest._PROV_MNE_FALLBACK,
-        digest._PROV_SIDECAR_ARITHMETIC,
-        digest._PROV_DERIVED,
-        digest._PROV_SIZE_ARITHMETIC,
-        digest._PROV_REMOTE_HEADER,
+        cascade.PROV_MNE_BIDS,
+        cascade.PROV_MODALITY_SIDECAR,
+        cascade.PROV_CHANNELS_TSV,
+        cascade.PROV_BINARY_PARSER,
+        cascade.PROV_MNE_FALLBACK,
+        cascade.PROV_SIDECAR_ARITHMETIC,
+        cascade.PROV_DERIVED,
+        cascade.PROV_SIZE_ARITHMETIC,
+        cascade.PROV_REMOTE_HEADER,
     }
     assert valid == {
         "mne_bids",
@@ -100,16 +100,12 @@ def test_all_registered_parsers_return_none_or_dict(tmp_path: Path):
     )
 )
 def test_stamp_provenance_idempotent_under_first_writer_wins(sources):
-    digest = load_digest()
-    prov = digest._empty_provenance()
+    result = cascade.CascadeResult()
     field = "sampling_frequency"
-    digest._stamp_provenance(
-        prov, sources[0], field=field, old_value=None, new_value=250.0
-    )
-    expected = sources[0]
+    result.stamp(sources[0], field, old=None, new=250.0)
     for s in sources[1:]:
-        digest._stamp_provenance(prov, s, field=field, old_value=250.0, new_value=250.0)
-    assert prov[field] == expected
+        result.stamp(s, field, old=250.0, new=250.0)
+    assert result.provenance[field] == sources[0]
 
 
 def test_every_snapshot_record_has_canonical_fields():

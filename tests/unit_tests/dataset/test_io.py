@@ -12,7 +12,6 @@ from scipy.io.matlab import MatWriteWarning
 
 from eegdash.dataset.io import (
     _convert_time_with_numeric_dash,
-    _deduplicate_channel_names,
     _eeglab_ch_names_from_eeg,
     _eeglab_fdt_path,
     _eeglab_get_first_eeg,
@@ -793,34 +792,33 @@ def test_load_raw_from_eeglab_epochs_concatenates(tmp_path):
     assert all(onset < raw_duration for onset in raw.annotations.onset)
 
 
-# ── _deduplicate_channel_names ────────────────────────────────────────
+# ── duplicate channel names (renamed by mne.create_info) ──────────────
 
 
-def test_deduplicate_channel_names_no_duplicates():
-    """No-op when all names are already unique."""
-    names = ["Fp1", "Fp2", "Cz"]
-    assert _deduplicate_channel_names(names) == names
+@pytest.mark.parametrize(
+    "names,expected",
+    [
+        (["Fp1", "Fp2", "Cz"], ["Fp1", "Fp2", "Cz"]),
+        (["EEG", "EEG", "EEG"], ["EEG-0", "EEG-1", "EEG-2"]),
+        (["Fp1", "Cz", "Fp1", "Oz", "Cz"], ["Fp1-0", "Cz-0", "Fp1-1", "Oz", "Cz-1"]),
+    ],
+    ids=["unique", "all_same", "mixed"],
+)
+def test_eeglab_fallback_renames_duplicate_channels(tmp_path, names, expected):
+    """Only duplicated names get -0, -1, ... suffixes; unique names are kept."""
+    from eegdash.dataset.io import _load_raw_eeglab_fallback
 
-
-def test_deduplicate_channel_names_all_same():
-    """All-same names get sequential suffixes."""
-    names = ["EEG", "EEG", "EEG"]
-    result = _deduplicate_channel_names(names)
-    assert result == ["EEG-0", "EEG-1", "EEG-2"]
-    assert len(set(result)) == 3
-
-
-def test_deduplicate_channel_names_mixed():
-    """Only duplicated names get suffixes; unique names are unchanged."""
-    names = ["Fp1", "Cz", "Fp1", "Oz", "Cz"]
-    result = _deduplicate_channel_names(names)
-    assert result == ["Fp1-0", "Cz-0", "Fp1-1", "Oz", "Cz-1"]
-    assert len(set(result)) == 5
-
-
-def test_deduplicate_channel_names_empty():
-    """Empty list returns empty list."""
-    assert _deduplicate_channel_names([]) == []
+    set_path = tmp_path / "dup.set"
+    set_path.write_text("placeholder")
+    meta = {
+        "nbchan": len(names),
+        "pnts": 3,
+        "srate": 128.0,
+        "ch_names": names,
+        "data": np.zeros((len(names), 3), dtype=np.float32),
+    }
+    with patch("eegdash.dataset.io._parse_set_metadata", return_value=meta):
+        assert _load_raw_eeglab_fallback(set_path).ch_names == expected
 
 
 def test_read_raw_mef_has_pymef(tmp_path):

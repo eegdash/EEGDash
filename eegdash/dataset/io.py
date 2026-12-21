@@ -9,7 +9,6 @@ import configparser
 import json
 import os
 import re
-from collections import Counter
 from contextlib import contextmanager
 from functools import partial, partialmethod
 from pathlib import Path
@@ -594,40 +593,6 @@ def _repair_channels_tsv(
     return repaired_any
 
 
-def _deduplicate_channel_names(ch_names: list[str]) -> list[str]:
-    """Return a list of channel names with duplicates made unique.
-
-    For each duplicate name, appends ``-0``, ``-1``, … so that all names
-    are distinct.  Non-duplicate names are left unchanged.
-
-    Parameters
-    ----------
-    ch_names : list of str
-        Original channel names (may contain duplicates).
-
-    Returns
-    -------
-    list of str
-        Channel names with duplicates disambiguated.
-
-    """
-    counts = Counter(ch_names)
-    duplicates = {name for name, cnt in counts.items() if cnt > 1}
-    if not duplicates:
-        return ch_names
-
-    seen: dict[str, int] = {}
-    result: list[str] = []
-    for name in ch_names:
-        if name in duplicates:
-            idx = seen.get(name, 0)
-            result.append(f"{name}-{idx}")
-            seen[name] = idx + 1
-        else:
-            result.append(name)
-    return result
-
-
 def _repair_participants_tsv_ids(
     bids_root: Path, *, protected: set[Path] | None = None
 ) -> bool:
@@ -1077,13 +1042,11 @@ def _load_raw_eeglab_fallback(set_path: Path, bids_root: Path | None = None):
     if ch_types is None:
         ch_types = ["eeg"] * n_channels
 
-    # --- Deduplicate channel names if needed ---
-    ch_names = _deduplicate_channel_names(ch_names)
-
     # --- Scale: EEGLAB stores microvolts, MNE expects volts ---
     data = data.astype(np.float64) * 1e-6
 
-    info = mne.create_info(ch_names=ch_names, sfreq=sfreq, ch_types=ch_types)
+    # create_info renames duplicates -0, -1, ... (silently at verbose="ERROR")
+    info = mne.create_info(ch_names, sfreq, ch_types, verbose="ERROR")
     raw = mne.io.RawArray(data, info, verbose="ERROR")
 
     logger.warning(
@@ -1282,9 +1245,7 @@ def _load_raw_from_eeglab_epochs(set_path: Path):
         if ch_types is None:
             ch_types = ["eeg"] * n_channels
 
-        ch_names = _deduplicate_channel_names(ch_names)
-
-        info = mne.create_info(ch_names=ch_names, sfreq=sfreq, ch_types=ch_types)
+        info = mne.create_info(ch_names, sfreq, ch_types, verbose="ERROR")
         event_id = None
         events = None
         tmin = 0.0
@@ -1485,8 +1446,7 @@ def _load_raw_eeglab_alleeg(filepath: Path):
         elif data.shape[0] != nbchan or data.shape[1] != pnts:
             data = data[:nbchan, :pnts]
 
-    ch_names = _deduplicate_channel_names(ch_names)
-    info = mne.create_info(ch_names, srate, ch_types="eeg")
+    info = mne.create_info(ch_names, srate, "eeg", verbose="ERROR")
     raw = mne.io.RawArray(data * _EEGLAB_UV_TO_V, info, verbose="ERROR")
     logger.warning(
         "Loaded ALLEEG .set using first dataset: %s",

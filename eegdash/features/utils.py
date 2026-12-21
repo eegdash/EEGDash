@@ -79,6 +79,18 @@ def _get_feature_extractor_from_parameter(
         ) from e
 
 
+def _batches(win_ds: EEGWindowsDataset | WindowsDataset, batch_size: int):
+    """Yield ``(X, y, crop_inds, _metadata)`` for consecutive window batches.
+
+    ``X`` is a NumPy array; ``_metadata`` holds the recording ``info`` and
+    ``description`` and the batch's ``batch_size`` and ``crop_inds``.
+    """
+    batch_metadata = {"info": win_ds.raw.info, "description": win_ds.description}
+    for X, y, crop_inds in DataLoader(win_ds, batch_size=batch_size, shuffle=False):
+        batch_metadata.update(batch_size=X.shape[0], crop_inds=crop_inds)
+        yield X.numpy(), y, crop_inds, batch_metadata
+
+
 def _extract_features_from_windowsdataset(
     win_ds: EEGWindowsDataset | WindowsDataset,
     feature_extractor: FeatureExtractor,
@@ -121,14 +133,10 @@ def _extract_features_from_windowsdataset(
             drop=False,
             inplace=True,
         )
-    win_dl = DataLoader(win_ds, batch_size=batch_size, shuffle=False, drop_last=False)
     features_dict = dict()
-    batch_metadata = {"info": win_ds.raw.info, "description": win_ds.description}
-    for X, y, crop_inds in win_dl:
-        X = X.numpy()
+    for X, y, crop_inds, batch_metadata in _batches(win_ds, batch_size):
         if hasattr(y, "tolist"):
             y = y.tolist()
-        batch_metadata.update(batch_size=X.shape[0], crop_inds=crop_inds)
         win_dict = feature_extractor(X, _metadata=batch_metadata)
         if not win_ds.targets_from == "metadata":
             # Convert transposed crop_inds from DataLoader to list of tuples for MultiIndex
@@ -245,12 +253,7 @@ def fit_feature_extractors(
         total=len(concat_dataset.datasets),
         desc="Fitting feature extractors",
     ):
-        win_dl = DataLoader(
-            win_ds, batch_size=batch_size, shuffle=False, drop_last=False
-        )
-        batch_metadata = {"info": win_ds.raw.info, "description": win_ds.description}
-        for X, y, crop_inds in win_dl:
-            batch_metadata.update(batch_size=X.shape[0], crop_inds=crop_inds)
-            features.partial_fit(X.numpy(), y=np.array(y), _metadata=batch_metadata)
+        for X, y, _, batch_metadata in _batches(win_ds, batch_size):
+            features.partial_fit(X, y=np.array(y), _metadata=batch_metadata)
     features.fit()
     return features

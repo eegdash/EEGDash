@@ -12,7 +12,6 @@ The module provides the following functions:
 
 """
 
-import copy
 import inspect
 from collections.abc import Callable
 from typing import Any, Dict, List
@@ -128,12 +127,10 @@ def _extract_features_from_windowsdataset(
     """
     metadata = win_ds.metadata
     if not win_ds.targets_from == "metadata":
-        metadata = copy.deepcopy(metadata)
-        metadata["orig_index"] = metadata.index
-        metadata.set_index(
+        # a new frame: the targets written below must not reach win_ds.metadata
+        metadata = metadata.set_index(
             ["i_window_in_trial", "i_start_in_trial", "i_stop_in_trial"],
             drop=False,
-            inplace=True,
         )
     features_dict = dict()
     for X, y, crop_inds, batch_metadata in _batches(win_ds, batch_size):
@@ -148,8 +145,7 @@ def _extract_features_from_windowsdataset(
             features_dict.setdefault(k, []).extend(v)
     features_df = pd.DataFrame(features_dict)
     if not win_ds.targets_from == "metadata":
-        metadata.reset_index(drop=True, inplace=True)
-        metadata.drop("orig_index", axis=1, inplace=True, errors="ignore")
+        metadata = metadata.reset_index(drop=True)
 
     return FeaturesDataset(
         features_df,

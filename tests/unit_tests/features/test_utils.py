@@ -1,8 +1,10 @@
+import warnings
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
 import pytest
+import torch
 
 from eegdash.features.decorators import feature_predecessor
 from eegdash.features.extractors import (
@@ -265,3 +267,38 @@ def _after_flexible(x):
 def test_fit_feature_extractors_returns_validated_extractor(preprocessor, feature):
     fe = FeatureExtractor({"f": feature}, preprocessor=preprocessor)
     assert fit_feature_extractors(MagicMock(), fe) is fe
+
+
+def _window_mean(x):
+    return x.mean(axis=(1, 2))
+
+
+def test_extract_features_targets_from_channels():
+    # targets read from channels are written back into the window metadata;
+    # pandas 3.1 deprecates the inplace= that path used (PDEP-8).
+    metadata = pd.DataFrame(
+        {
+            "i_window_in_trial": [0, 1],
+            "i_start_in_trial": [0, 100],
+            "i_stop_in_trial": [100, 200],
+            "target": [-1, -1],
+        }
+    )
+    win_ds = MagicMock(
+        targets_from="channels", metadata=metadata.copy(), description={}
+    )
+    batch = (
+        torch.zeros(2, 1, 100),
+        torch.tensor([3, 4]),
+        [torch.tensor([0, 1]), torch.tensor([0, 100]), torch.tensor([100, 200])],
+    )
+    with (
+        patch("eegdash.features.utils.DataLoader", return_value=[batch]),
+        warnings.catch_warnings(),
+    ):
+        warnings.simplefilter("error")
+        out = extract_features(
+            MagicMock(datasets=[win_ds]), {"mean": _window_mean}
+        ).datasets[0]
+    pd.testing.assert_frame_equal(out.metadata, metadata.assign(target=[3, 4]))
+    pd.testing.assert_frame_equal(win_ds.metadata, metadata)

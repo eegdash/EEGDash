@@ -33,8 +33,6 @@ thread are affected; nothing in the dataset folder is renamed, so other runs
 read in parallel keep their own events.
 """
 
-import codecs
-import gzip
 import logging
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
@@ -44,6 +42,7 @@ from unittest import mock
 
 from mne_bids import get_entities_from_fname
 from mne_bids import read as _read
+from mne_bids.tsv_handler import _detect_file_encoding
 
 logger = logging.getLogger("eegdash")
 _orig_make_annotation_kwargs = _read._make_annotation_kwargs
@@ -124,24 +123,9 @@ def without_events():
 def tsv_encoding(fname):
     """Return the encoding to read the TSV ``fname`` with (UTF-8, else cp1252, else latin-1).
 
-    EEGDash's own TSV reads use it; MNE-BIDS 0.21 detects the same encodings.
+    EEGDash's own TSV reads use it: MNE-BIDS's detection, run on the whole file.
     """
-    fname = Path(fname)
-    opener = gzip.open if fname.suffix == ".gz" else open
-    with opener(fname, "rb") as f:
-        # ponytail: whole file in memory, fine for sidecars; chunked if a GB TSV shows up
-        content = f.read()
-    if content.startswith(codecs.BOM_UTF8):
-        return "utf-8-sig"
-    if content.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        return "utf-16"
-    for encoding in ("utf-8", "cp1252"):
-        try:
-            content.decode(encoding)
-            return encoding
-        except UnicodeDecodeError:
-            continue
-    return "latin-1"  # decodes any byte
+    return _detect_file_encoding(fname, chunk_size=None)
 
 
 @contextmanager

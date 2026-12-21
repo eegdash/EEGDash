@@ -157,3 +157,20 @@ def test_eegdashraw_loads_epoched_recording(tmp_path):
     assert raw.n_times == int(10 * SFREQ)
     assert raw.get_channel_types() == CH_TYPES
     assert "trial" in raw.annotations.description
+
+
+@pytest.mark.parametrize(
+    ("data", "encoding"),
+    [
+        (b"\xef\xbb\xbfname\n", "utf-8-sig"),
+        ("name\nµV\n".encode(), "utf-8"),
+        (_cp1252_events(8000), "cp1252"),  # the dash past the first 64 KiB
+        (b"name\n\x81\x8d\n", "latin-1"),
+    ],
+)
+def test_tsv_encoding_checks_the_whole_file(tmp_path, data, encoding):
+    from eegdash.io.bids import tsv_encoding
+
+    path = tmp_path / "channels.tsv"
+    path.write_bytes(data)
+    assert tsv_encoding(path) == encoding

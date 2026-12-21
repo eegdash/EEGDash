@@ -48,7 +48,7 @@ import pandas as pd
 
 from . import downloader
 from .const import CORPUS_EEG_EXTENSIONS, LOCAL_DATASET_ID
-from .corpus_merge import MergeReport, merge_parts
+from .corpus_merge import MergeReport, merge_parts, write_csv
 from .corpus_store import (
     LicenceTermsNotAccepted,
     ZarrCorpusMetadata,
@@ -236,10 +236,7 @@ def write_file_list(root: str | Path, out: str | Path, *, n_jobs: int = 8) -> in
         if f is not None
     ]
     out.parent.mkdir(parents=True, exist_ok=True)
-    with out.open("w", newline="") as file:
-        writer = csv.DictWriter(file, ["path", "size", "sha256"])
-        writer.writeheader()
-        writer.writerows(rows)
+    write_csv(out, rows, ["path", "size", "sha256"])
     return len(rows)
 
 

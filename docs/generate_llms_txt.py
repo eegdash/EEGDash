@@ -72,6 +72,7 @@ Automated clients: prefer the structured resources listed under
 ## Tutorials and examples
 
 - [All tutorials index]({site}/generated/auto_examples/index.html)
+- [Minimal tutorial]({site}/generated/auto_examples/tutorials/10_core_workflow/plot_12_train_a_baseline.html): load a dataset and train a tiny model end-to-end.
 - [Dataset to DataLoader]({site}/generated/auto_examples/tutorials/00_start_here/plot_02_dataset_to_dataloader.html): turn a dataset into training batches.
 - [Eyes-open / eyes-closed tutorial]({site}/generated/auto_examples/tutorials/30_resting_state/plot_30_eyes_open_closed.html): classic EEG classification.
 - [P300 transfer learning]({site}/generated/auto_examples/applied/project_p300_transfer.html): cross-subject transfer on the P300 paradigm.

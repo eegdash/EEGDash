@@ -84,33 +84,15 @@ def set_spectral_default_kwargs(kwargs, metadata):
         A dictionary of keyword arguments.
 
     """
-    f_min = (
-        kwargs.pop("f_min")
-        if "f_min" in kwargs
-        else metadata["info"]["highpass"]
-        if "highpass" in metadata["info"]
-        else None
-    )
-    f_max = (
-        kwargs.pop("f_max")
-        if "f_max" in kwargs
-        else metadata["info"]["lowpass"]
-        if "lowpass" in metadata["info"]
-        else None
-    )
-    if "fs" not in kwargs or kwargs["fs"] is None:
+    f_min = kwargs.pop("f_min", metadata["info"].get("highpass"))
+    f_max = kwargs.pop("f_max", metadata["info"].get("lowpass"))
+    if kwargs.get("fs") is None:
         kwargs["fs"] = metadata["info"]["sfreq"]
-    if "nperseg" not in kwargs or kwargs["nperseg"] is None:
-        window_size_in_sec = (
-            kwargs.pop("window_size_in_sec") if "window_size_in_sec" in kwargs else 4
-        )
+    if kwargs.get("nperseg") is None:
+        window_size_in_sec = kwargs.pop("window_size_in_sec", 4)
         kwargs["nperseg"] = int(window_size_in_sec * kwargs["fs"])
-        if "noverlap" not in kwargs or kwargs["noverlap"] is None:
-            overlap_in_sec = (
-                kwargs.pop("overlap_in_sec")
-                if "overlap_in_sec" in kwargs
-                else window_size_in_sec / 2
-            )
+        if kwargs.get("noverlap") is None:
+            overlap_in_sec = kwargs.pop("overlap_in_sec", window_size_in_sec / 2)
             kwargs["noverlap"] = int(overlap_in_sec * kwargs["fs"])
     kwargs["axis"] = -1
     return f_min, f_max, kwargs
@@ -293,15 +275,10 @@ def slice_freq_band(f, *x, f_min=None, f_max=None):
     """
     if f_min is None and f_max is None:
         return f, *x
-    else:
-        f_min_idx = f >= f_min if f_min is not None else True
-        f_max_idx = f <= f_max if f_max is not None else True
-        idx = np.logical_and(f_min_idx, f_max_idx)
-        f = f[idx]
-        xl = [*x]
-        for i, xi in enumerate(xl):
-            xl[i] = xi[..., idx]
-        return f, *xl
+    f_min_idx = f >= f_min if f_min is not None else True
+    f_max_idx = f <= f_max if f_max is not None else True
+    idx = np.logical_and(f_min_idx, f_max_idx)
+    return f[idx], *(xi[..., idx] for xi in x)
 
 
 def reduce_freq_bands(f, x, bands, reduce_func=np.sum):

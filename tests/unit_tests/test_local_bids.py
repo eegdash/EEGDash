@@ -108,21 +108,18 @@ def test_discover_builds_matching_args(monkeypatch, tmp_path):
     assert captured["subjects"] == ["01", "02"]
     assert captured["sessions"] == ["01"]
     assert "runs" not in captured
+    assert captured["extensions"] == [".bdf", ".edf", ".set", ".vhdr"]
 
 
-def test_discover_filters_missing_derivative_and_invalid_extensions(
-    monkeypatch, tmp_path
-):
+def test_discover_filters_derivatives(monkeypatch, tmp_path):
     root = tmp_path / "ds1"
     valid = root / "sub-01" / "eeg" / "sub-01_task-rest_eeg.vhdr"
     derivative = root / "derivatives" / "sub-01" / "eeg" / "sub-01_task-rest_eeg.vhdr"
-    invalid = root / "sub-01" / "eeg" / "sub-01_task-rest_eeg.json"
 
     valid.parent.mkdir(parents=True)
     derivative.parent.mkdir(parents=True)
     valid.touch()
     derivative.touch()
-    invalid.touch()
 
     outside = tmp_path / "outside_task-rest_eeg.vhdr"
     outside.touch()
@@ -140,16 +137,6 @@ def test_discover_filters_missing_derivative_and_invalid_extensions(
         ),
         SimpleNamespace(
             fpath=str(derivative),
-            datatype="eeg",
-            suffix="eeg",
-            subject="01",
-            session=None,
-            task="rest",
-            run=None,
-            acquisition=None,
-        ),
-        SimpleNamespace(
-            fpath=str(invalid),
             datatype="eeg",
             suffix="eeg",
             subject="01",

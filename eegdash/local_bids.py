@@ -105,22 +105,21 @@ def discover_local_bids_records(
         else:
             matching_args[finder_key] = [str(entity_val)]
 
+    raw_extensions = {
+        ext
+        for m in modalities
+        for ext in ALLOWED_DATATYPE_EXTENSIONS.get(MODALITY_ALIASES.get(m, m), [])
+    }
     matched_paths = find_matching_paths(
         root=str(dataset_root),
         datatypes=modalities,
         suffixes=modalities,
-        ignore_json=True,
+        extensions=sorted(raw_extensions),
         **matching_args,
     )
 
     dataset_root_path = Path(dataset_root)
     records_out: list[dict[str, Any]] = []
-
-    valid_raw_extensions = {
-        ext
-        for m in modalities
-        for ext in ALLOWED_DATATYPE_EXTENSIONS.get(MODALITY_ALIASES.get(m, m), [])
-    }
 
     # create a dataset object to extract more metadata if possible
     try:
@@ -141,15 +140,6 @@ def discover_local_bids_records(
         # reconstruct canonical paths in the raw data hierarchy that don't
         # actually exist on disk.
         if not file_path.exists() or "derivatives" in file_path.parts:
-            continue
-
-        # Filter out sidecars based on extension
-        # find_matching_paths with suffix='eeg' returns .json too.
-        # We only want strictly the raw data file.
-        # Note: BIDSPath.extension might be None for some directories (like .ds), check fpath
-        final_ext = file_path.suffix.lower()
-
-        if final_ext not in valid_raw_extensions:
             continue
 
         # Files without a task entity may be auxiliary (calibration,

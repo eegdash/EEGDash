@@ -26,7 +26,7 @@ from . import feature_bank, kinds, output_types
 from .base_utils import get_underlying_func
 from .extractors import FeatureExtractor
 from .kinds import MultivariateFeature
-from .output_types import BasePreprocessorOutputType
+from .output_types import BasePreprocessorOutputType, SignalOutputType
 
 __all__ = [
     "get_all_feature_preprocessors",
@@ -90,7 +90,10 @@ def get_feature_predecessors(feature_or_extractor: Callable | None) -> list:
     Notes
     -----
     The traversal stops when it reaches a predecessor of ``None``, which
-    typically represents the raw signal.
+    typically represents the raw signal. A
+    :class:`~eegdash.features.extractors.FeatureExtractor` has the lineage of
+    its preprocessor; without one, it reads the raw signal and gives
+    ``[SignalOutputType, None]``, the tail of its raw-signal features' lineage.
 
     Examples
     --------
@@ -104,7 +107,9 @@ def get_feature_predecessors(feature_or_extractor: Callable | None) -> list:
     """
     current = feature_or_extractor
     if isinstance(current, FeatureExtractor):
-        current = current.preprocessor
+        # an extractor's lineage is its preprocessor's, else the raw signal's
+        preprocessor = current.preprocessor
+        current = SignalOutputType if preprocessor is None else preprocessor
     if current is None:
         return [None]
     current = get_underlying_func(current)

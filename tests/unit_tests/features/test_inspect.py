@@ -144,8 +144,11 @@ def test_get_feature_predecessors_of_extractor_is_its_preprocessor_lineage():
     assert get_feature_predecessors(fe) == get_feature_predecessors(
         fb.spectral_normalized_preprocessor
     )
-    # no preprocessor: the extractor reads the raw signal
-    assert get_feature_predecessors(FeatureExtractor({"m": fb.signal_mean})) == [None]
+    # no preprocessor: the extractor reads the raw signal, as its features do
+    assert (
+        get_feature_predecessors(FeatureExtractor({"m": fb.signal_mean}))
+        == (get_feature_predecessors(fb.signal_mean)[1:])
+    )
 
 
 def test_get_feature_predecessors_with_extractor():

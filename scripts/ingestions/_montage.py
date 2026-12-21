@@ -729,7 +729,7 @@ _MNE_CH_KIND_LABEL = {
     1: "MEG",  # FIFFV_MEG_CH
     2: "EEG",  # FIFFV_EEG_CH
     3: "MCG",  # FIFFV_MCG_CH
-    101: "REF_MEG",  # FIFFV_REF_MEG_CH
+    301: "REF_MEG",  # FIFFV_REF_MEG_CH
     202: "EOG",
     302: "EMG",
     402: "ECG",
@@ -1017,9 +1017,9 @@ def extract_meg_layout(
 
     Supports FIF (``.fif``), CTF (``.ds`` directory), and KIT
     (``.sqd`` / ``.con``). Only the header is read, so this is cheap
-    even for multi-GB recordings. MEG/EEG reference channels and
-    stimulus/misc channels are filtered out — only channels with a
-    valid sensor location are kept.
+    even for multi-GB recordings. MEG sensors and MEG reference sensors
+    (CTF/KIT reference coils, typed ``REF_MEG``) with a valid location are
+    kept; EEG, stimulus and misc channels are filtered out.
 
     When the FIF file is a broken git-annex symlink (shallow clone),
     attempts a directory-aware S3 Range-fetch via
@@ -1130,7 +1130,7 @@ def extract_meg_layout(
         # Only MEG channels (and MEG references) carry meaningful sensor
         # positions. Skip EEG channels on MEG datasets — those are
         # handled by the EEG extractor via _electrodes.tsv.
-        if kind not in (1, 101):  # MEG, REF_MEG
+        if kind not in (1, 301):  # FIFFV_MEG_CH, FIFFV_REF_MEG_CH
             continue
         loc = np.asarray(ch.get("loc", []), dtype=float)
         if loc.size < 3:

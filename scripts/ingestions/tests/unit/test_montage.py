@@ -790,3 +790,34 @@ def test_meg_layout_of_kit_annex_pointer_is_none(tmp_path: Path) -> None:
     con.parent.mkdir(parents=True)
     con.write_text("/annex/objects/SHA256E-s198211820--" + "0" * 64 + ".con")
     assert extract_meg_layout(con, tmp_path) is None
+
+
+def test_meg_layout_keeps_reference_sensors(tmp_path: Path) -> None:
+    """CTF/KIT reference coils have kind FIFFV_REF_MEG_CH (301); they belong to the
+    layout as REF_MEG, next to the MEG sensors (kind 1)."""
+    import numpy as np  # noqa: PLC0415
+
+    import mne  # noqa: PLC0415
+    from _montage import extract_meg_layout  # noqa: PLC0415
+
+    info = mne.create_info(
+        ["MEG1", "MEG2", "MEG3", "MEG4", "REF1", "REF2", "EEG1"],
+        1000.0,
+        ["mag"] * 4 + ["ref_meg"] * 2 + ["eeg"],
+    )
+    for i, ch in enumerate(info["chs"]):
+        ch["loc"][:3] = [0.01 * (i + 1), 0.02, 0.03]
+    fif = tmp_path / "sub-01_task-x_meg.fif"
+    mne.io.RawArray(np.zeros((7, 10)), info, verbose="error").save(fif, verbose="error")
+
+    _, layout = extract_meg_layout(fif, tmp_path)
+
+    assert layout["n_sensors"] == 6
+    assert [(s["name"], s["type"]) for s in layout["sensors"]] == [
+        ("MEG1", "MEG"),
+        ("MEG2", "MEG"),
+        ("MEG3", "MEG"),
+        ("MEG4", "MEG"),
+        ("REF1", "REF_MEG"),
+        ("REF2", "REF_MEG"),
+    ]

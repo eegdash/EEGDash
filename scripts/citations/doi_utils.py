@@ -7,12 +7,11 @@ author lists. Inspired by MOABB's ``test_doi_validation.py``.
 
 from __future__ import annotations
 
+import csv
 import json
 import logging
 import re
-import socket
 import time
-import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -22,6 +21,7 @@ from typing import Any
 # ---------------------------------------------------------------------------
 
 DOI_REGEX = re.compile(r"^10\.\d{4,}/\S+$")
+_DOI_PREFIX = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|doi:)", re.IGNORECASE)
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 _DEFAULT_CACHE_PATH = _REPO_ROOT / "tests" / "doi_cache.json"
@@ -46,20 +46,8 @@ def normalize_doi(raw: str | None) -> str | None:
     """
     if not raw:
         return None
-    doi = str(raw).strip()
-    # Remove common prefixes
-    for prefix in (
-        "https://doi.org/",
-        "http://doi.org/",
-        "https://dx.doi.org/",
-        "http://dx.doi.org/",
-        "doi:",
-    ):
-        if doi.lower().startswith(prefix):
-            doi = doi[len(prefix) :]
-            break
-    doi = doi.strip()
-    return doi if doi else None
+    doi = _DOI_PREFIX.sub("", str(raw).strip()).strip()
+    return doi or None
 
 
 def is_valid_doi(doi: str | None) -> bool:
@@ -106,14 +94,9 @@ def resolve_doi(
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
-    except (
-        urllib.error.HTTPError,
-        urllib.error.URLError,
-        TimeoutError,
-        socket.timeout,
-        json.JSONDecodeError,
-        UnicodeDecodeError,
-    ) as exc:
+    # OSError covers URLError/HTTPError and timeouts; ValueError covers
+    # JSONDecodeError and UnicodeDecodeError.
+    except (OSError, ValueError) as exc:
         logger.warning(
             "Failed to resolve DOI %s (%s): %s", clean, type(exc).__name__, exc
         )
@@ -204,12 +187,7 @@ def save_cache(
 
 def extract_surnames(authors: list[dict[str, str]]) -> list[str]:
     """Return lowercased family names from a CSL-JSON author list."""
-    out: list[str] = []
-    for a in authors:
-        family = a.get("family", "").strip()
-        if family:
-            out.append(family.lower())
-    return out
+    return [f.lower() for a in authors if (f := a.get("family", "").strip())]
 
 
 def surnames_overlap(
@@ -230,8 +208,6 @@ def load_dataset_dois(csv_path: Path | str | None = None) -> list[tuple[str, str
 
     Returns only rows where the DOI column is non-empty.
     """
-    import csv
-
     if csv_path is None:
         csv_path = _REPO_ROOT / "eegdash" / "dataset" / "dataset_summary.csv"
     csv_path = Path(csv_path)

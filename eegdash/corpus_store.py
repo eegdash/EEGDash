@@ -234,9 +234,7 @@ class ZarrFileList:
             )
         for k, wanted in keep.items():
             if unknown := wanted - {getattr(f, k) for f in self.files}:
-                raise ValueError(
-                    f"{self.corpus_id}: no file has the {k} {sorted(unknown)}"
-                )
+                raise ValueError(f"{self.corpus_id}: {k} {sorted(unknown)} not found")
         files = tuple(
             f
             for f in self.files
@@ -480,37 +478,29 @@ class ZarrCorpusMetadata:
         kind = tuple(self._attrs.get(k) for k in ("format", "version", "window"))
         if kind != ("reve-samples", 1, RECIPE["window"]):
             raise ValueError(f"{self.path}: (format, version, window) {kind}")
-        datasets, licences = (
-            None if v is None else set([v] if isinstance(v, str) else v)
-            for v in (datasets, licences)
-        )
         every = self.buckets()
-        held = {k: {b[k] for b in every} for k in ("dataset", "licence")}
-        if licence_tier is not None:
-            if licences is not None:
-                raise ValueError("pass licence_tier or licences, not both")
-            licences = tier_licences(licence_tier, held["licence"], str(self.path))
-        for k, wanted in {"dataset": datasets, "licence": licences}.items():
-            if unknown := (wanted or set()) - held[k]:
-                raise ValueError(
-                    f"{self.path}: no bucket has the {k} {sorted(unknown)}"
+        entries = ZarrFileList(  # the buckets, selected as a file list is
+            str(self.path),
+            tuple(
+                ZarrFileEntry(
+                    str(b["bucket"]),
+                    0,
+                    "",
+                    str(b["bucket"]),
+                    str(b["dataset"]),
+                    b["licence"],
                 )
-        rows = self.buckets(licences=licences, datasets=datasets)
-        if buckets is not None:
-            buckets = {
-                str(b).strip()
-                for b in ([buckets] if isinstance(buckets, str) else buckets)
-            }
-            if unknown := buckets - {str(b["bucket"]) for b in every}:
-                raise ValueError(
-                    f"{self.path}: the store has no bucket {sorted(unknown)}"
-                )
-            rows = [b for b in rows if str(b["bucket"]) in buckets]
-        if not rows:
-            given = "" if buckets is None else f", buckets={sorted(buckets)}"
-            raise ValueError(
-                f"{self.path}: no bucket matches {licences=}, {datasets=}{given}"
-            )
+                for b in every
+            ),
+        ).filter(
+            licences=licences,
+            datasets=datasets,
+            buckets=buckets,
+            licence_tier=licence_tier,
+        )
+        kept = {f.bucket for f in entries.files}
+        if not (rows := [b for b in every if str(b["bucket"]) in kept]):
+            raise ValueError(f"{self.path}: no bucket matches every filter given")
         if missing := [
             b["bucket"]
             for b in rows

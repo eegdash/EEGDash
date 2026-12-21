@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import h5py
 import numpy as np
 import pytest
@@ -109,26 +111,50 @@ def test_timeseries_microvolts_at_rate(tmp_path):
 
 
 def test_timeseries_jittered_timestamps_nominal_rate(tmp_path):
-    """nm000371: "µV", 1024 Hz LSL timestamps that jitter (even backwards)."""
+    """nm000371: "µV", 1024 Hz LSL timestamps that jitter (even backwards).
+
+    The deposit's iEEG timestamps stray up to 17 samples from a 1024 Hz clock.
+    The start is the median offset, not the jittered first timestamp.
+    """
     n = 2048
     ts = 100.0 + np.arange(n) / 1024.0
-    ts[[10, 500]] += [0.013, -0.012]  # out of order, as in the deposit
+    ts[[0, 10, 500]] += [-0.0005, 0.013, -0.012]  # out of order, as in the deposit
     data = np.ones((n, 3))
-    raw = read_raw_nwb(
-        _write_timeseries(
-            tmp_path / "b.nwb", data, unit="µV", timestamps=ts, extra=("Audio",)
-        )
+    path = _write_timeseries(
+        tmp_path / "b.nwb", data, unit="µV", timestamps=ts, extra=("Audio",)
     )
+    with h5py.File(path, "a") as f:
+        f["timestamps_reference_time"] = "2020-01-01T12:00:00+00:00"
+    raw = read_raw_nwb(path)
     assert raw.info["sfreq"] == 1024.0
+    assert raw.info["meas_date"] == datetime(2020, 1, 1, 12, 1, 40, tzinfo=timezone.utc)
     np.testing.assert_allclose(raw.get_data(start=n - 5), 1e-6)
 
 
-def test_timeseries_irregular_timestamps_refused(tmp_path):
-    ts = np.cumsum(np.r_[np.full(50, 0.001), np.full(50, 0.004)])
-    with pytest.raises(ValueError, match="Irregular timestamps"):
+@pytest.mark.parametrize(
+    "ts, match",
+    [
+        # the rate changes halfway
+        (np.cumsum(np.r_[np.full(50, 0.001), np.full(50, 0.004)]), "Irregular"),
+        # 100 s at 1 kHz with a 50 ms gap: the rates agree to 5e-4, the clock does not
+        (
+            np.r_[np.arange(25_000), np.arange(25_000, 100_000) + 50] / 1000.0,
+            "Irregular",
+        ),
+        # chunked clock (four samples per stamp): the median step is 0
+        (np.repeat(np.arange(25) * 0.004, 4), "nonuniform timestamps"),
+        # decreasing clock, jittered
+        (
+            np.r_[0.0003, np.zeros(99)] - np.arange(100) / 1000.0,
+            "nonuniform timestamps",
+        ),
+    ],
+)
+def test_timeseries_irregular_timestamps_refused(tmp_path, ts, match):
+    with pytest.raises(ValueError, match=match):
         read_raw_nwb(
             _write_timeseries(
-                tmp_path / "c.nwb", np.ones((100, 2)), unit="V", timestamps=ts
+                tmp_path / "c.nwb", np.ones((len(ts), 1)), unit="V", timestamps=ts
             )
         )
 

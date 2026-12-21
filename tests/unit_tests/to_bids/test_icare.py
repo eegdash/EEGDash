@@ -658,7 +658,7 @@ def test_bids_then_files_verify_shards_convert(src, tmp_path, capsys):
     pytest.importorskip("wfdb")
     zarr = pytest.importorskip("zarr")
     cache = tmp_path / "cache"
-    pos = mne.channels.make_standard_montage("standard_1020").get_positions()["ch_pos"]
+    pos = mne.channels.make_standard_montage("colin27_1020").get_positions()["ch_pos"]
     bank = tmp_path / "bank.json"
     bank.write_text(json.dumps({k: list(map(float, v)) for k, v in pos.items()}))
     base = [DSID, "--cache-dir", str(cache)]

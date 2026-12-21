@@ -96,7 +96,7 @@ def cache(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def bank():
-    xyz = mne.channels.make_standard_montage("standard_1005").get_positions()["ch_pos"]
+    xyz = mne.channels.make_standard_montage("colin27_1005").get_positions()["ch_pos"]
     names = [n for n in CH if n in xyz] + ["CZ"]
     pos = np.array([xyz[n] for n in CH] + [xyz["Cz"]], dtype=np.float32)
     return Bank(names, pos)
@@ -249,7 +249,7 @@ def test_shards_convert_merge(tmp_path, capsys):
     bad = "sub-01_task-rest_run-01_eeg.eeg"
     write_manifest(cache / A)
     write_manifest(cache / B, bad={bad})
-    xyz = mne.channels.make_standard_montage("standard_1005").get_positions()["ch_pos"]
+    xyz = mne.channels.make_standard_montage("colin27_1005").get_positions()["ch_pos"]
     positions = cache / "positions.json"
     positions.write_text(json.dumps({n: xyz[n].tolist() for n in CH}))
     table = tmp_path / "table.csv"  # B first: the merge follows the corpus order

@@ -297,14 +297,14 @@ def test_montage_lookup(lookup_key, expect_present):
     snapshot = DatasetSnapshot(
         rows=pd.DataFrame([{"dataset": "ds_montage"}]),
         aggregations={},
-        montages={"ds_montage": {"name": "standard_1020", "n_channels": 64}},
+        montages={"ds_montage": {"name": "colin27_1020", "n_channels": 64}},
         source="live",
         fetched_at=datetime.now(timezone.utc),
     )
     montage = snapshot.montage(lookup_key)
     if expect_present:
         assert montage is not None
-        assert montage["name"] == "standard_1020"
+        assert montage["name"] == "colin27_1020"
         # Returned value is a copy — mutations don't leak back to the cache.
         montage["mutated"] = True
         assert "mutated" not in snapshot.montage(lookup_key)

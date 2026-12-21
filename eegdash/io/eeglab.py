@@ -1,7 +1,7 @@
 """MNE's EEGLAB reader, tolerant of two struct layouts real deposits have.
 
-Each fix wraps one helper of ``mne/io/eeglab/eeglab.py`` (MNE 1.13, unchanged on
-main as of 2026-10-15) and is the diff proposed upstream (``upstream/eeglab.md``):
+Each fix wraps one helper of ``mne/io/eeglab/eeglab.py`` (MNE 1.14, unchanged on
+main as of 2026-12-21) and is the diff proposed upstream (``upstream/eeglab.md``):
 
 - A ``chanlocs`` field empty on every channel comes back from pymatreader as one
   empty array, not one per channel (on004166: ``chanlocs.type`` and ``.ref``).

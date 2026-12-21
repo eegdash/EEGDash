@@ -1,7 +1,7 @@
 """MNE's EDF/BDF reader, tolerant of an invalid start time, explicit about a bad header.
 
-The fixes wrap ``_read_edf_header`` of ``mne/io/edf/edf.py`` (MNE 1.13, unchanged
-on main as of 2026-10-18); the upstream PR is still to be written:
+The fixes wrap ``_read_edf_header`` of ``mne/io/edf/edf.py`` (MNE 1.14, unchanged
+on main as of 2026-12-21); the upstream PR is still to be written:
 
 - A start time with 60 seconds (``10.47.60``: on003555, on003775, on004381,
   on004752) makes ``datetime.replace`` raise ``ValueError: second must be in
@@ -45,7 +45,7 @@ logger = logging.getLogger("eegdash")
 _orig_read_edf_header = _edf._read_edf_header
 # What datetime.replace raises for an hour, minute or second out of range.
 _BAD_TIME = re.compile(r"^(hour|minute|second) must be in")
-# Voltage units MNE 1.13 reads at 1 (it scales only µV and mV).
+# Voltage units MNE 1.14 reads at 1 (it scales only µV and mV).
 _VOLT_PREFIX = {"nV": 1e-9, "pV": 1e-12}
 # Largest plausible |value| per quantity, in V or rad.
 _MAX_ABS = {"V": 1.0, "rad": 100.0}

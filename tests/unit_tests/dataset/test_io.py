@@ -206,7 +206,7 @@ def test_generate_vhdr_from_metadata_success(tmp_path):
     assert "NumberOfChannels=4" in content
     assert "SamplingInterval=2000" in content  # 1_000_000 / 500
     assert "Ch1=Fp1,,0.1,µV" in content
-    # no stub .vmrk: MNE 1.13 reads a missing marker file as no annotations
+    # no stub .vmrk: MNE 1.14 reads a missing marker file as no annotations
     assert not (tmp_path / "sub-01_task-rest_eeg.vmrk").exists()
 
 

@@ -18,8 +18,6 @@ import zipfile
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlparse
 
-import httpx
-
 from _http import request_response
 
 logger = logging.getLogger(__name__)
@@ -87,15 +85,9 @@ def _fetch_scidb_path(
 
         return files
 
-    except (
-        httpx.RequestError,
-        httpx.HTTPStatusError,
-        KeyError,
-        ValueError,
-        json.JSONDecodeError,
-    ):
-        # External-service listing failure: network blip, HTTP error,
-        # or malformed JSON response. Treat the source as empty.
+    except (KeyError, ValueError):
+        # Malformed JSON (request_response already turns network errors
+        # into None). Treat the source as empty.
         return []
 
 
@@ -148,15 +140,8 @@ def _propfind_datarn(url: str, result: list, visited: set, depth: int = 0):
                     }
                 )
 
-    except (
-        httpx.RequestError,
-        httpx.HTTPStatusError,
-        KeyError,
-        ValueError,
-        json.JSONDecodeError,
-    ):
-        # Recoverable external-service failure; we already have partial
-        # `result`/`webdav_url` accumulated. Continue with what we have.
+    except (KeyError, ValueError):
+        # Malformed response; keep what was accumulated so far.
         pass
 
 
@@ -322,15 +307,9 @@ def list_figshare_files(article_id: int | str, api_key: str = "") -> list[dict]:
 
         return result
 
-    except (
-        httpx.RequestError,
-        httpx.HTTPStatusError,
-        KeyError,
-        ValueError,
-        json.JSONDecodeError,
-    ):
-        # External-service listing failure: network blip, HTTP error,
-        # or malformed JSON response. Treat the source as empty.
+    except (KeyError, ValueError):
+        # Malformed JSON (request_response already turns network errors
+        # into None). Treat the source as empty.
         return []
 
 
@@ -393,15 +372,9 @@ def list_zenodo_files(record_id: int | str, api_key: str = "") -> list[dict]:
 
         return result
 
-    except (
-        httpx.RequestError,
-        httpx.HTTPStatusError,
-        KeyError,
-        ValueError,
-        json.JSONDecodeError,
-    ):
-        # External-service listing failure: network blip, HTTP error,
-        # or malformed JSON response. Treat the source as empty.
+    except (KeyError, ValueError):
+        # Malformed JSON (request_response already turns network errors
+        # into None). Treat the source as empty.
         return []
 
 
@@ -456,15 +429,8 @@ def list_osf_files(node_id: str, path: str = "/") -> list[dict]:
 
                 result.append(file_info)
 
-    except (
-        httpx.RequestError,
-        httpx.HTTPStatusError,
-        KeyError,
-        ValueError,
-        json.JSONDecodeError,
-    ):
-        # Recoverable external-service failure; we already have partial
-        # `result`/`webdav_url` accumulated. Continue with what we have.
+    except (KeyError, ValueError):
+        # Malformed response; keep what was accumulated so far.
         pass
 
     return result
@@ -529,15 +495,8 @@ def list_datarn_files(source_url: str) -> list[dict]:
                 dist = ld_data.get("distribution", {})
                 if isinstance(dist, dict):
                     webdav_url = dist.get("contentUrl")
-    except (
-        httpx.RequestError,
-        httpx.HTTPStatusError,
-        KeyError,
-        ValueError,
-        json.JSONDecodeError,
-    ):
-        # Recoverable external-service failure; we already have partial
-        # `result`/`webdav_url` accumulated. Continue with what we have.
+    except (KeyError, ValueError):
+        # Malformed response; keep what was accumulated so far.
         pass
 
     if not webdav_url:

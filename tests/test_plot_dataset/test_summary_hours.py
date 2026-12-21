@@ -39,12 +39,12 @@ def _hours(tmp_path, monkeypatch, find):
 
 
 def test_nemar_hours_only_where_every_recording_is_measured(tmp_path, monkeypatch):
-    hours = _hours(tmp_path, monkeypatch, lambda self, limit: ROWS)
+    hours = _hours(tmp_path, monkeypatch, lambda self, limit=None: ROWS)
     assert hours == 2 + 6672 + 300 + 120
 
 
 def test_nemar_unavailable_falls_back_to_eegdash(tmp_path, monkeypatch):
-    def boom(self, limit):
+    def boom(self, limit=None):
         raise OSError("offline")
 
     assert _hours(tmp_path, monkeypatch, boom) == pytest.approx(10 + 6672 + 300 + 120)

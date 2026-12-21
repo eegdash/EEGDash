@@ -134,13 +134,13 @@ class DatasetSnapshot:
 
         Order: live ``chart-data`` → disk cache → package CSV (each failure
         recorded on :attr:`api_errors`). ``limit`` defaults to
-        ``EEGDASH_DOC_LIMIT`` or 1000; ``force_refresh`` skips both caches.
+        ``EEGDASH_DOC_LIMIT``, else none: the server sends its whole catalog.
+        ``force_refresh`` skips both caches.
         """
-        resolved_limit = (
-            limit
-            if limit is not None
-            else int(os.environ.get("EEGDASH_DOC_LIMIT", 1000))
-        )
+        env_limit = os.environ.get("EEGDASH_DOC_LIMIT")
+        if limit is None and env_limit:
+            limit = int(env_limit)
+        resolved_limit = limit
         cache_key = (api_base.rstrip("/"), database, resolved_limit)
 
         if not force_refresh:
@@ -182,7 +182,7 @@ class DatasetSnapshot:
 
 
 def _build_uncached(
-    *, api_base: str, database: str, limit: int, force_refresh: bool
+    *, api_base: str, database: str, limit: int | None, force_refresh: bool
 ) -> "DatasetSnapshot":
     """The fetch/fallback chain: live chart-data → disk cache → package CSV."""
     errors: list[str] = []
@@ -194,7 +194,7 @@ def _build_uncached(
     # metadata. Each is lifted off the response verbatim (no client mapping).
     url = (
         f"{api_base}/{database}/datasets/chart-data"
-        f"?limit={limit}&include=montages,metadata,rows"
+        f"?{f'limit={limit}&' if limit else ''}include=montages,metadata,rows"
     )
     datasets: list[dict[str, Any]] | None = None
     aggregations: dict[str, Any] = {}

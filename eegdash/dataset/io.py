@@ -6,6 +6,7 @@ file system operations.
 """
 
 import configparser
+import csv
 import json
 import os
 import re
@@ -22,7 +23,7 @@ from dateutil.parser import parse as _dateutil_parse
 from dateutil.parser import parserinfo
 from mne.io.eeglab import _eeglab as mne_eeglab
 from mne_bids import get_entities_from_fname
-from mne_bids.tsv_handler import _detect_file_encoding, _from_tsv
+from mne_bids.tsv_handler import _detect_file_encoding
 from scipy.io import loadmat
 
 from ..io import READERS, get_reader, tolerant
@@ -864,13 +865,21 @@ def _read_bids_channels_tsv(
         "REF": "eeg",
     }
 
-    columns = _from_tsv(tsv_path)  # cells stripped, file in its own encoding
-    names = columns.get("name", [])
-    types = columns.get("type", ["EEG"] * len(names))
-    channels = [
-        (n, bids_to_mne.get(t.upper(), "eeg")) for n, t in zip(names, types) if n
-    ]
-    return tuple(map(list, zip(*channels))) if channels else None
+    ch_names = []
+    ch_types = []
+    encoding = _detect_file_encoding(tsv_path, chunk_size=None)
+    # csv, not _from_tsv: a row with fewer or more cells than the header is
+    # read (np.loadtxt refuses it).
+    with open(tsv_path, newline="", encoding=encoding) as f:
+        reader = csv.DictReader(f, delimiter="\t")
+        for row in reader:
+            name = row.get("name", "").strip()
+            if name:
+                ch_names.append(name)
+                bids_type = row.get("type", "EEG").strip().upper()
+                ch_types.append(bids_to_mne.get(bids_type, "eeg"))
+
+    return (ch_names, ch_types) if ch_names else None
 
 
 def _load_raw_from_eeglab_epochs(set_path: Path):

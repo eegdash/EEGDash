@@ -126,8 +126,14 @@ def test_io_error_handling(tmp_path):
         ("Fz\tEEG\tuV\nEOG1\tEOG\tuV\n", (["Fz", "EOG1"], ["eeg", "eog"])),
         ("A1\tXYZ\tuV\nA2\t\t\n", (["A1", "A2"], ["eeg", "eeg"])),
         (" \tEEG\tuV\n", None),
+        ("Fz\tEEG\nEOG1\tEOG\tuV\tx\n", (["Fz", "EOG1"], ["eeg", "eog"])),
     ],
-    ids=["known_types", "unknown_or_empty_type_fallback", "blank_names_dropped"],
+    ids=[
+        "known_types",
+        "unknown_or_empty_type_fallback",
+        "blank_names_dropped",
+        "ragged_rows_read",
+    ],
 )
 def test_read_bids_channels_tsv_parametrized(tmp_path, rows, expected):
     """BIDS channel parsing maps types and drops empty-name rows."""

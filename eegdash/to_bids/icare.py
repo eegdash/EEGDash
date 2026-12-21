@@ -74,7 +74,6 @@ conversion, though it writes nothing under the cache.
 
 from __future__ import annotations
 
-import functools
 import json
 import math
 import os
@@ -86,9 +85,8 @@ from typing import Any, Iterator, Sequence
 
 import numpy as np
 
-from .adapter import TABLES, Adapter, Channel, ChannelTable, Header, Recording
+from .adapter import Adapter, Channel, ChannelTable, Header, Recording
 
-TABLE_ID = "icare-2.0"
 SUBJECT_RE = re.compile(r"[A-Za-z0-9]+")
 MISSING = -32768  # WFDB format 16: an invalid sample
 INT16 = (-32768, 32767)
@@ -102,18 +100,6 @@ RECORD_SECONDS_MAX = 10  # the longest EDF data record tried when 1 s does not d
 WRITE_RECORDS = 64  # EDF data records written per block
 MAX_README_WARNINGS = 100
 NA_VALUES = ("", "nan", "NaN", "NAN", "n/a", "None")
-
-
-@functools.lru_cache(maxsize=1)
-def _meta() -> dict[str, Any]:
-    """The dataset's metadata table, ``tables/icare-2.0.json``."""
-    return json.loads((TABLES / f"{TABLE_ID}.json").read_text("utf-8"))
-
-
-@functools.lru_cache(maxsize=1)
-def _channel_table() -> ChannelTable:
-    """The channel rules, ``tables/icare-2.0.channels.csv``, read once."""
-    return ChannelTable(TABLES / f"{TABLE_ID}.channels.csv")
 
 
 def _wfdb():
@@ -406,8 +392,8 @@ class ICARE(Adapter):
 
     def __init__(self, src: Path, version: str) -> None:
         super().__init__(src, version)
-        self.meta = _meta()
-        self.channel_table = _channel_table()
+        self.meta = json.loads(self.table(".json").read_text("utf-8"))
+        self.channel_table = ChannelTable(self.table(".channels.csv"))
         self.splits: dict[
             str, str
         ] = {}  # patient -> its split folder, from recordings()

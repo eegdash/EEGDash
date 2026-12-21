@@ -169,7 +169,7 @@ def test_the_adapter_is_registered():
 
 
 def test_parse_path():
-    montages = tueg._meta()["montages"]
+    montages = TUEG(Path(), "2.0.1").meta["montages"]
     rel = Path("000/aaaaaaaa/s012_2014/04_tcp_le_a/aaaaaaaa_s012_t003.edf")
     assert tueg.parse_path(rel, montages) == {
         "subject": "aaaaaaaa",
@@ -261,7 +261,7 @@ def test_the_sidecar_and_the_dataset_files(src, held, tmp_path):
 
 
 def test_the_channel_table():
-    table = tueg._channel_table()
+    table = TUEG(Path(), "2.0.1").channel_table
     for label, (name, kind) in zip([*AR, *LE], [*AR_CHANNELS, *LE_CHANNELS]):
         assert table.lookup(label) == (name, kind, label != "EEG XYZ-REF"), label
     assert table.lookup("EEG EKG-REF") == ("EKG", "ECG", True)

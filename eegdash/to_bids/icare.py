@@ -85,7 +85,7 @@ from typing import Any, Iterator, Sequence
 
 import numpy as np
 
-from .adapter import Adapter, Channel, ChannelTable, Header, Recording
+from .adapter import Adapter, Channel, ChannelTable, Header, Recording, readme_warnings
 
 SUBJECT_RE = re.compile(r"[A-Za-z0-9]+")
 MISSING = -32768  # WFDB format 16: an invalid sample
@@ -98,7 +98,6 @@ EDF_FIELD = 8  # characters of an EDF number field
 EDF_LABEL = 16
 RECORD_SECONDS_MAX = 10  # the longest EDF data record tried when 1 s does not divide
 WRITE_RECORDS = 64  # EDF data records written per block
-MAX_README_WARNINGS = 100
 NA_VALUES = ("", "nan", "NaN", "NAN", "n/a", "None")
 
 
@@ -704,13 +703,4 @@ class ICARE(Adapter):
             + ". `PowerLineFrequency` is the record's utility frequency; "
             "`EEGReference` is `n/a`, as the release does not state it.",
         ]
-        warnings = summary["warnings"]
-        lines += ["", "## Warnings", ""]
-        if warnings:
-            lines += [f"- {w}" for w in warnings[:MAX_README_WARNINGS]]
-            more = len(warnings) - MAX_README_WARNINGS
-            if more > 0:
-                lines.append(f"- ... and {more} more (the converter's report)")
-        else:
-            lines.append("None.")
-        return "\n".join(lines) + "\n"
+        return "\n".join([*lines, *readme_warnings(summary["warnings"])]) + "\n"

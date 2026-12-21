@@ -37,12 +37,11 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Iterator
 
-from .adapter import Adapter, Channel, ChannelTable, Header, Recording
+from .adapter import Adapter, Channel, ChannelTable, Header, Recording, readme_warnings
 
 SESSION_RE = re.compile(r"s(\d+)_(\d{4})")
 SUBJECT_RE = re.compile(r"[A-Za-z0-9]+")
 GROUP_RE = re.compile(r"\d+")
-MAX_README_WARNINGS = 100  # the README lists these; the report holds them all
 
 
 def parse_path(rel: Path, montages: dict[str, str]) -> dict[str, str] | str:
@@ -227,13 +226,4 @@ class TUEG(Adapter):
                 "None in this run: the held-out table was not applied, or none of its "
                 "recordings is in the source."
             )
-        warnings = summary["warnings"]
-        lines += ["", "## Warnings", ""]
-        if warnings:
-            lines += [f"- {w}" for w in warnings[:MAX_README_WARNINGS]]
-            more = len(warnings) - MAX_README_WARNINGS
-            if more > 0:
-                lines.append(f"- ... and {more} more (the converter's report)")
-        else:
-            lines.append("None.")
-        return "\n".join(lines) + "\n"
+        return "\n".join([*lines, *readme_warnings(summary["warnings"])]) + "\n"

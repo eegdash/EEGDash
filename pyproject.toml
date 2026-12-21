@@ -67,8 +67,9 @@ dependencies = [
   # downloads. eegdash delegates the data.nemar.org safety net to it
   # instead of duplicating those primitives. >=0.2.0 keeps datalad and
   # git-annex as opt-in extras (``nemar-py[datalad]``) so the runtime
-  # install stays lean.
-  "nemar-py>=0.2.0",
+  # install stays lean; >=0.3.4 reads manifests of versions with more than
+  # 38,000 files (nm000281), which header_check lists.
+  "nemar-py>=0.3.4",
   "pandas",
   "platformdirs",
   "pydantic",

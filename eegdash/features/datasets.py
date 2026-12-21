@@ -211,25 +211,26 @@ def _pooled_var(
 
 
 def _features_inplace(method: str) -> Callable:
-    """Make a method calling ``pandas.DataFrame.<method>`` in place on every
-    dataset's features; ``inplace=False`` raises ``ValueError``.
+    """Make a method replacing every dataset's features by the result of
+    ``pandas.DataFrame.<method>``; ``inplace=False`` raises ``ValueError``.
+
+    pandas 3.1 deprecates ``inplace=`` (PDEP-8), so it is never passed on.
     """
 
     def apply(self, *args, **kwargs) -> None:
-        if kwargs.get("inplace", True) is False:
+        if kwargs.pop("inplace", True) is False:
             raise ValueError(
                 f"{method}() operates in-place and does not support inplace=False. "
                 f"Remove the inplace argument or set it to True."
             )
-        kwargs["inplace"] = True
         for ds in self.datasets:
-            getattr(ds.features, method)(*args, **kwargs)
+            ds.features = getattr(ds.features, method)(*args, **kwargs)
 
     apply.__name__ = method
     apply.__qualname__ = f"FeaturesConcatDataset.{method}"
     apply.__doc__ = (
-        f"Apply :meth:`pandas.DataFrame.{method}` in place to the features of "
-        f"every dataset (``inplace`` is always True)."
+        f"Apply :meth:`pandas.DataFrame.{method}` to the features of every "
+        f"dataset, in place (``inplace=False`` is not supported)."
     )
     return apply
 

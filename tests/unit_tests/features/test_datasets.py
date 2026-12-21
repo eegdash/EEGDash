@@ -260,6 +260,30 @@ def test_features_concat_ops(concat_dataset):
     concat_dataset.drop(columns=["feat1"])
 
 
+@pytest.mark.parametrize(
+    "method, args, kwargs",
+    [
+        ("fillna", (0,), {}),
+        ("replace", (5.0, 0.0), {}),
+        ("interpolate", (), {}),
+        ("dropna", (), {}),
+        ("drop", (), {"columns": ["feat1"]}),
+    ],
+)
+def test_features_concat_inplace_methods(concat_dataset, method, args, kwargs):
+    # pandas 3.1 deprecates ``inplace=`` (PDEP-8); the wrappers must still
+    # update every dataset in place, return None and emit no warning.
+    concat_dataset.datasets[0].features.iloc[1, 0] = np.nan
+    expected = [
+        getattr(ds.features, method)(*args, **kwargs) for ds in concat_dataset.datasets
+    ]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert getattr(concat_dataset, method)(*args, **kwargs) is None
+    for ds, exp in zip(concat_dataset.datasets, expected):
+        pd.testing.assert_frame_equal(ds.features, exp)
+
+
 def test_features_concat_join(features_dataset):
     ds1 = FeaturesConcatDataset([features_dataset])
     ds2 = FeaturesConcatDataset(

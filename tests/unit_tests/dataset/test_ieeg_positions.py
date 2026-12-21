@@ -325,3 +325,25 @@ def test_labels_in_a_different_column_channels_tsv(tmp_path):
     labels = electrode_labels(root / relpath)
     assert labels.loc["A1", "anatomy"] == "superior temporal gyrus"
     assert "A2" not in labels.index  # all-n/a row dropped
+
+
+def test_same_label_column_in_electrodes_and_channels_tsv(tmp_path):
+    """channels.tsv copy of a column gets ``_channels``; no pandas warning."""
+    from eegdash.dataset.base import electrode_labels
+
+    root = tmp_path / "fakeds"
+    relpath = _write_ieeg(root)
+    ieeg = root / "sub-01" / "ieeg"
+    (ieeg / "sub-01_task-sleep_electrodes.tsv").write_text(
+        "name\tx\ty\tz\tregion\nA1\tn/a\tn/a\tn/a\thippocampus\n"
+    )
+    (ieeg / "sub-01_task-sleep_channels.tsv").write_text(
+        "name\ttype\tregion\nA1\tSEEG\tCA1\nA2\tSEEG\tamygdala\n"
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        labels = electrode_labels(root / relpath)
+    assert labels.to_dict("index") == {
+        "A1": {"region": "hippocampus", "region_channels": "CA1"},
+        "A2": {"region": np.nan, "region_channels": "amygdala"},
+    }

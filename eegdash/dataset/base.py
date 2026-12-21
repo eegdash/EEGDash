@@ -739,7 +739,14 @@ def electrode_labels(path: Path) -> pd.DataFrame:
         return pd.DataFrame()
     out = frames[0]
     for extra in frames[1:]:
-        out = out.join(extra, how="outer", lsuffix="", rsuffix="_channels")
+        # what join(lsuffix=, rsuffix=) runs; those keywords warn in pandas 3.1
+        out = out.merge(
+            extra,
+            how="outer",
+            left_index=True,
+            right_index=True,
+            suffixes=("", "_channels"),
+        )
     out.index.name = "name"
     out = out.replace({"n/a": np.nan, "": np.nan})  # BIDS n/a / empty -> NaN
     return out.dropna(how="all")

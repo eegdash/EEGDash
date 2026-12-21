@@ -230,3 +230,17 @@ def test_spectral_entropy_matches_plogp_reference():
     p[2] = np.nan
     ref = -np.array([np.sum(r[r > 0] * np.log(r[r > 0])) for r in p])
     np.testing.assert_allclose(spectral_entropy(f, p), ref, rtol=1e-10)
+
+
+def test_spectral_edge_matches_searchsorted_reference():
+    """SEF is the first bin whose cumulative power reaches ``edge``."""
+    from eegdash.features.feature_bank.spectral import spectral_edge
+
+    f = np.linspace(0, 125, 251)
+    p = np.random.default_rng(0).random((4, 3, 251))
+    p = p / p.sum(axis=-1, keepdims=True)
+    for edge in (0.1, 0.5, 0.9, 0.95):
+        ref = np.array(
+            [f[np.searchsorted(np.cumsum(r), edge)] for r in p.reshape(-1, 251)]
+        ).reshape(4, 3)
+        np.testing.assert_allclose(spectral_edge(f, p, edge=edge), ref, rtol=1e-10)

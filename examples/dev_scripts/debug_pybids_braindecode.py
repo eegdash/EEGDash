@@ -55,18 +55,11 @@ bids = BIDSDataset(root=str(root), preload=False)
 
 # %%
 def get_recordings(layout: BIDSLayout):
-    extensions = {
-        ".set": [".set", ".fdt"],  # eeglab
-        ".edf": [".edf"],  # european
-        ".vhdr": [".eeg", ".vhdr", ".vmrk", ".dat", ".raw"],  # brainvision
-        ".bdf": [".bdf"],  # biosemi
-    }
-    files = []
-    for ext, exts in extensions.items():
-        files = layout.get(extension=ext, return_type="filename")
-        if files:
-            break
-    return files
+    # EEGLAB, EDF, BrainVision, BioSemi: the first extension with files wins.
+    for ext in (".set", ".edf", ".vhdr", ".bdf"):
+        if files := layout.get(extension=ext, return_type="filename"):
+            return files
+    return []
 
 
 print(get_recordings(BIDSLayout(str(root))))

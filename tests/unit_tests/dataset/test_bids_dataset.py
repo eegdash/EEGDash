@@ -193,6 +193,31 @@ def test_subject_participant_tsv_empty_file(tmp_path):
     assert result == {}
 
 
+def test_is_valid_eeg_file():
+    """Test _is_valid_eeg_file logic."""
+    from pathlib import Path
+    from unittest.mock import patch
+
+    from eegdash.dataset.bids_dataset import _is_valid_eeg_file
+
+    with patch("pathlib.Path.exists", return_value=True):
+        assert _is_valid_eeg_file(Path("exists.set")) is True
+
+    with patch("pathlib.Path.exists", return_value=False):
+        with patch("pathlib.Path.is_symlink", return_value=True):
+            assert (
+                _is_valid_eeg_file(Path("broken_symlink.set"), allow_symlinks=True)
+                is True
+            )
+            assert (
+                _is_valid_eeg_file(Path("broken_symlink.set"), allow_symlinks=False)
+                is False
+            )
+
+        with patch("pathlib.Path.is_symlink", return_value=False):
+            assert _is_valid_eeg_file(Path("missing.set"), allow_symlinks=True) is False
+
+
 def test_bids_dataset_channel_labels_prefix(tmp_path):
     """Test finding channel labels with prefix."""
     from eegdash.dataset.bids_dataset import EEGBIDSDataset
@@ -1202,11 +1227,7 @@ def test_glob_dir_lists_a_directory_once_until_it_changes(tmp_path, monkeypatch)
 
 @pytest.mark.parametrize("allow_symlinks", [False, True])
 def test_recordings_found_in_find_matching_paths_order(tmp_path, allow_symlinks):
-    """Recordings are those of find_matching_paths(recordings_only=True), in its order.
-
-    Broken (git-annex) symlinks are kept when allow_symlinks; sidecars, split-02
-    parts and derivatives are not recordings.
-    """
+    """One glob per modality folder, sorted as mne_bids.find_matching_paths sorts."""
     from mne_bids import find_matching_paths  # noqa: PLC0415
 
     root = tmp_path / "ds_order"
@@ -1216,20 +1237,34 @@ def test_recordings_found_in_find_matching_paths_order(tmp_path, allow_symlinks)
             path = root / rel / "eeg" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
-    expected = find_matching_paths(root, datatypes="eeg", extensions=".set")
-    expected = [str(p.fpath) for p in expected]
-    eeg = root / "sub-3" / "eeg"
-    eeg.mkdir(parents=True)
-    (eeg / "sub-3_task-a_split-02_eeg.set").touch()
-    (eeg / "sub-3_task-a_eeg.json").touch()
-    (root / "derivatives" / "sub-3" / "eeg").mkdir(parents=True)
-    (root / "derivatives" / "sub-3" / "eeg" / "sub-3_task-a_eeg.set").touch()
-    (eeg / "sub-3_task-a_eeg.set").symlink_to(root / "missing")  # an annexed file
-    if allow_symlinks:
-        expected.append(str(eeg / "sub-3_task-a_eeg.set"))
-
     found = EEGBIDSDataset(str(root), "ds_order", allow_symlinks=allow_symlinks).files
-    assert found == expected
+    expected = find_matching_paths(root, datatypes="eeg", extensions=".set")
+    assert found == [str(p.fpath) for p in expected]
+
+
+def test_recordings_the_catalogue_lists(tmp_path):
+    """Files find_matching_paths(recordings_only=True) drops stay recordings.
+
+    ds004212 has CTF folders without the _meg suffix, ds004802 lists
+    sourcedata/ recordings; split parts and broken (annexed) symlinks are
+    listed too. Derivatives are not.
+    """
+    root = tmp_path / "ds_cat"
+    names = [
+        "sub-emptyroom/ses-20190501/meg/sub-emptyroom_ses-20190501_run-01.ds",
+        "sourcedata/sub-1/eeg/sub-1_task-a_eeg.bdf",
+        "sub-1/eeg/sub-1_task-a_split-02_eeg.bdf",
+    ]
+    for name in names:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+    (root / names[0]).mkdir()
+    (root / names[1]).touch()
+    (root / names[2]).symlink_to(root / "missing")
+    (root / "derivatives/sub-1/eeg").mkdir(parents=True)
+    (root / "derivatives/sub-1/eeg/sub-1_task-a_eeg.bdf").touch()
+
+    found = EEGBIDSDataset(str(root), "ds_cat", allow_symlinks=True).files
+    assert sorted(found) == sorted(str(root / n) for n in names)
 
 
 def test_sidecars_follow_mne_bids_inheritance(tmp_path):

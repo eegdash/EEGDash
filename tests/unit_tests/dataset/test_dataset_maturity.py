@@ -155,7 +155,7 @@ def test_bids_path_outside_root(tmp_path):
     ds_dir.mkdir()
     # Satisfy init checks (needs at least one file)
     (ds_dir / "sub-01" / "eeg").mkdir(parents=True)
-    (ds_dir / "sub-01/eeg/sub-01_task-x_eeg.set").touch()
+    (ds_dir / "sub-01/eeg/f.set").touch()
 
     ds = EEGBIDSDataset(data_dir=ds_dir, dataset="dsRoot")
 

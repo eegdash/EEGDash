@@ -21,11 +21,15 @@ from typing import Any
 import pandas as pd
 from mne_bids import (
     BIDSPath,
-    find_matching_paths,
     get_entities_from_fname,
     read_participants,
 )
-from mne_bids.config import ALLOWED_PATH_ENTITIES_SHORT, EPHY_ALLOWED_DATATYPES, reader
+from mne_bids.config import (
+    ALLOWED_DATATYPE_EXTENSIONS,
+    ALLOWED_PATH_ENTITIES_SHORT,
+    EPHY_ALLOWED_DATATYPES,
+    reader,
+)
 from mne_bids.path import _find_best_candidates
 from mne_bids.read import _read_json_object
 from mne_bids.tsv_handler import _from_tsv
@@ -36,6 +40,14 @@ _COMPANION_FILES = {
     ".set": [".fdt"],  # EEGLAB: data file
     ".vhdr": [".eeg", ".vmrk"],  # BrainVision: data + marker files
 }
+
+# Modality directory aliases - different sources use different naming conventions
+# BIDS spec uses 'nirs' but some sources (NEMAR, older datasets) use 'fnirs'
+_MODALITY_DIR_ALIASES = {
+    "nirs": ["nirs", "fnirs"],
+    "fnirs": ["nirs", "fnirs"],
+}
+
 
 _ENTITIES = frozenset(ALLOWED_PATH_ENTITIES_SHORT.values())
 
@@ -115,9 +127,12 @@ class EEGBIDSDataset:
     retrieve BIDS-related information. Supports multiple modalities including
     EEG, MEG, iEEG, and NIRS.
 
-    Recordings are found with :func:`mne_bids.find_matching_paths`, sidecars
-    by BIDS inheritance with :meth:`mne_bids.BIDSPath.find_matching_sidecar`
-    and ``participants.tsv`` is read with :func:`mne_bids.read_participants`.
+    Sidecars are found by BIDS inheritance with
+    :meth:`mne_bids.BIDSPath.find_matching_sidecar` and ``participants.tsv`` is
+    read with :func:`mne_bids.read_participants`. Recordings are found by a
+    glob per datatype folder, not ``find_matching_paths(recordings_only=True)``,
+    which drops recordings the catalogue lists (CTF ``.ds`` without ``_meg``,
+    ds004212 ``sub-emptyroom``; ``sourcedata/``, ds004802; non-BIDS names).
 
     Parameters
     ----------
@@ -228,22 +243,30 @@ class EEGBIDSDataset:
         return self.detected_modality == "eeg"
 
     def _init_bids_paths(self) -> None:
-        """Find the recordings of ``self.modalities`` with MNE-BIDS.
+        """Find the recordings of ``self.modalities`` under the dataset root.
 
-        ``find_matching_paths(recordings_only=True)`` filters the listing of
-        :func:`_listing`, which keeps broken (git-annex) symlinks, found when
-        ``allow_symlinks``, and repairs the names MNE-BIDS would skip.
+        When allow_symlinks=True, includes broken symlinks (e.g., git-annex)
+        for metadata extraction without requiring actual data files.
+
+        Searches across multiple modalities (eeg, meg, ieeg) based on self.modalities.
         """
         self._bids_entity_cache = {}
-        listing = _listing(self.bidsdir)
-        found = find_matching_paths(
-            self.bidsdir,
-            datatypes=self.modalities,
-            recordings_only=True,
-            fnames=listing,
-        )
-        paths = (listing.get(bp.fpath, bp.fpath) for bp in found)
-        self.files = [str(p) for p in paths if self.allow_symlinks or p.exists()]
+
+        # Find all recordings across specified modalities
+        # Use MNE-BIDS constants to get valid extensions per modality
+        self.files = []
+        for modality in self.modalities:
+            for ext in ALLOWED_DATATYPE_EXTENSIONS.get(modality, []):
+                found_files = _find_bids_files(
+                    self.bidsdir,
+                    ext,
+                    modalities=[modality],
+                    allow_symlinks=self.allow_symlinks,
+                )
+                if found_files:
+                    self.files.extend(found_files)
+                    # Continue searching for other extensions and modalities to ensure
+                    # we capture all data (e.g., mixed EEG/MEG datasets).
 
     def _get_bids_entities_from_file(self, data_filepath: str) -> dict[str, Any]:
         """Parse BIDS filename entities for a data file with caching."""
@@ -535,44 +558,6 @@ class EEGBIDSDataset:
         return self._sidecar_json(data_filepath, "eeg")
 
 
-def _listing(root: Path) -> dict[Path, Path]:
-    """List the files of the ``sub-*`` folders, keyed as MNE-BIDS should see them.
-
-    Recordings in ``fnirs/`` folders (NEMAR and older deposits name the
-    ``nirs`` folder so) are keyed as in ``nirs/``, and a file name missing an
-    ``_`` (``task-ECONrun-1``) as ``get_entities_from_fname(on_error="autofix")``
-    repairs it (upstream gap: ``find_matching_paths`` skips such names).
-    Hidden folders, derivatives and other non-subject folders are not listed.
-    """
-    listing = {}
-    for dirpath, dirnames, filenames in os.walk(root):
-        folder = Path(dirpath)
-        dirnames[:] = [
-            d
-            for d in dirnames
-            if not d.startswith(".") and (folder != root or d.startswith("sub-"))
-        ]
-        as_nirs = folder.with_name("nirs") if folder.name == "fnirs" else folder
-        for name in filenames:
-            key = name
-            if any(segment.count("-") > 1 for segment in name.split("_")):
-                key = _autofixed(name)
-            listing[as_nirs / key] = folder / name
-    return listing
-
-
-def _autofixed(name: str) -> str:
-    """Return a file name with the entities ``get_entities_from_fname`` repairs."""
-    stem, dot, ext = name.partition(".")
-    entities = get_entities_from_fname(name, on_error="autofix")
-    parts = [
-        f"{short}-{entities[long]}"
-        for short, long in ALLOWED_PATH_ENTITIES_SHORT.items()
-        if entities.get(long)
-    ]
-    return "_".join([*parts, stem.rsplit("_", 1)[-1]]) + dot + ext
-
-
 def _lower_entities(fname: str) -> dict[str, str]:
     """The entities of a file name, lower-cased."""
     entities = get_entities_from_fname(fname, on_error="ignore")
@@ -639,6 +624,81 @@ def _match_subject_fallback(subject: str, subj_val: str, index: pd.Index) -> str
                 return lower_map[candidate.lower()]
 
     return None
+
+
+def _is_valid_eeg_file(filepath: Path, allow_symlinks: bool = False) -> bool:
+    """Check if a file path is valid for EEG processing.
+
+    Parameters
+    ----------
+    filepath : Path
+        The file path to check.
+    allow_symlinks : bool, default False
+        If True, accept broken symlinks (e.g., git-annex pointers).
+        If False, only accept files that actually exist and can be read.
+
+    Returns
+    -------
+    bool
+        True if the file is valid for the current mode.
+
+    """
+    if filepath.exists():
+        return True
+    if allow_symlinks and filepath.is_symlink():
+        return True
+    return False
+
+
+def _find_bids_files(
+    bidsdir: Path,
+    extension: str,
+    modalities: list[str] = None,
+    allow_symlinks: bool = False,
+) -> list[str]:
+    """Find BIDS files in a BIDS directory across multiple modalities.
+
+    Parameters
+    ----------
+    bidsdir : Path
+        The BIDS dataset root directory.
+    extension : str
+        File extension to search for (e.g., '.set', '.bdf', '.fif').
+    modalities : list of str, optional
+        List of modalities to search (e.g., ["eeg", "meg", "ieeg"]).
+        If None, defaults to EPHY_ALLOWED_DATATYPES from mne_bids.config.
+    allow_symlinks : bool, default False
+        If True, include broken symlinks in results (for metadata extraction).
+        If False, only return files that can be read (for data loading).
+
+    Returns
+    -------
+    list of str
+        List of file paths found.
+
+    """
+    if modalities is None:
+        modalities = EPHY_ALLOWED_DATATYPES
+
+    all_files = []
+
+    for modality in modalities:
+        # Glob, not find_matching_paths: it also finds broken (git-annex)
+        # symlinks and the fnirs/ alias folders, and everything the latter
+        # finds. Sorted as find_matching_paths sorts, folder name by folder name.
+        found = [
+            f
+            for d in _MODALITY_DIR_ALIASES.get(modality, [modality])
+            for f in sorted(bidsdir.glob(f"**/{d}/*{extension}"), key=str)
+        ]
+        all_files.extend(
+            str(f)
+            for f in found
+            if _is_valid_eeg_file(f, allow_symlinks=allow_symlinks)
+            and "derivatives" not in f.parts
+        )
+
+    return list(dict.fromkeys(all_files))  # nirs and fnirs share folders
 
 
 __all__ = ["EEGBIDSDataset"]

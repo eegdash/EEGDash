@@ -1,4 +1,4 @@
-"""Tests for _file_utils.py: BIDS classification, git-annex pointer resolution, inline-sidecar gating."""
+"""Tests for _file_utils.py: BIDS root-file classification and git-annex pointer resolution."""
 
 from __future__ import annotations
 
@@ -9,38 +9,9 @@ import pytest
 from _file_utils import (
     get_annex_file_key,
     get_annex_file_size,
-    is_bids_file,
     is_bids_root_file,
     parse_annex_size,
-    read_inline_sidecar,
 )
-
-# ─── is_bids_file / is_bids_root_file ────────────────────────────────────
-
-
-def test_is_bids_file_recognises_subject_prefix():
-    assert is_bids_file("sub-01_eeg.edf") is True
-    assert is_bids_file("data/sub-01/eeg/sub-01_eeg.vhdr") is True
-
-
-def test_is_bids_file_recognises_canonical_extensions():
-    # FIF and SNIRF are NOT in BIDS_DATA_EXTENSIONS; pinned so future expansion is visible.
-    for ext in (".edf", ".bdf", ".vhdr", ".set", ".cnt", ".nwb"):
-        assert is_bids_file(f"random_name{ext}") is True, (
-            f"BIDS data extension {ext} should match"
-        )
-
-
-def test_is_bids_file_recognises_root_files():
-    assert is_bids_file("dataset_description.json") is True
-    assert is_bids_file("README") is True
-    assert is_bids_file("participants.tsv") is True
-
-
-def test_is_bids_file_rejects_random_csv():
-    assert is_bids_file("results.csv") is False
-    assert is_bids_file("analysis.py") is False
-
 
 # ─── is_bids_root_file ───────────────────────────────────────────────────
 
@@ -183,55 +154,3 @@ def test_get_annex_file_size(tmp_path: Path, fixture: str, expected: int):
         path = tmp_path / "missing.txt"
 
     assert get_annex_file_size(path) == expected
-
-
-# ─── read_inline_sidecar ──────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize(
-    ("fixture", "expected_check"),
-    [
-        pytest.param("utf8_tsv", "sub-01", id="reads_utf8_tsv"),
-        pytest.param("oversized", None, id="rejects_oversized"),
-        pytest.param(
-            "non_allowlisted_ext", None, id="rejects_non_allowlisted_extension"
-        ),
-        pytest.param("symlink", None, id="rejects_symlinks"),
-        pytest.param("missing", None, id="missing_returns_none"),
-        pytest.param("empty_tsv", "", id="empty_file_returns_empty_string"),
-    ],
-)
-def test_read_inline_sidecar(tmp_path: Path, fixture: str, expected_check: str | None):
-    # Empty allowlisted file yields "" (not None) — empty content is valid.
-    if fixture == "utf8_tsv":
-        f = tmp_path / "participants.tsv"
-        f.write_text("participant_id\tage\nsub-01\t30\n")
-        out = read_inline_sidecar(f)
-        assert out is not None
-        assert expected_check in out
-        return
-    elif fixture == "oversized":
-        f = tmp_path / "huge.tsv"
-        f.write_bytes(b"x" * (6 * 1024 * 1024))  # 6 MB
-    elif fixture == "non_allowlisted_ext":
-        f = tmp_path / "data.edf"
-        f.write_bytes(b"some binary")
-    elif fixture == "symlink":
-        target = tmp_path / "real.tsv"
-        target.write_text("data")
-        f = tmp_path / "link.tsv"
-        f.symlink_to(target)
-    elif fixture == "missing":
-        f = tmp_path / "missing.tsv"
-    elif fixture == "empty_tsv":
-        f = tmp_path / "empty.tsv"
-        f.write_text("")
-
-    assert read_inline_sidecar(f) == expected_check
-
-
-def test_read_inline_sidecar_accepts_known_basenames(tmp_path: Path):
-    for name in ("README", "CHANGES", "LICENSE"):
-        f = tmp_path / name
-        f.write_text("content for " + name)
-        assert read_inline_sidecar(f) is not None

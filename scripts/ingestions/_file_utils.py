@@ -3,7 +3,6 @@
 This module provides unified functions for:
 - Listing files from various sources (HTTP, ZIP, WebDAV, Git)
 - Peeking into ZIP files without downloading
-- Rate-limited HTTP requests
 
 Uses fsspec for unified filesystem access where possible.
 """
@@ -13,23 +12,13 @@ import logging
 import os
 import re
 import struct
-import time
 import xml.etree.ElementTree as ET
-from functools import wraps
 from pathlib import Path
-from typing import Any
 from urllib.parse import unquote, urljoin, urlparse
 
 import httpx
-from tenacity import (
-    RetryError,
-    Retrying,
-    retry_if_exception,
-    stop_after_attempt,
-    wait_exponential,
-)
 
-from _http import HTTPStatusError, RequestError, request_response
+from _http import request_response
 
 logger = logging.getLogger(__name__)
 
@@ -180,129 +169,10 @@ BIDS_ROOT_FILES = {
     "changes",
 }
 
-BIDS_DATA_EXTENSIONS = {
-    ".edf",
-    ".bdf",
-    ".vhdr",
-    ".vmrk",
-    ".eeg",
-    ".set",
-    ".fdt",
-    ".cnt",
-    ".mff",
-    ".nwb",
-    ".nii",
-    ".nii.gz",
-    ".json",
-    ".tsv",
-}
-
-
-def is_bids_file(filename: str) -> bool:
-    """Check if a filename looks like a BIDS file."""
-    name_lower = filename.lower()
-    base = Path(filename).name.lower()
-
-    # Root BIDS files
-    if base in BIDS_ROOT_FILES:
-        return True
-
-    # Subject/session patterns
-    if "sub-" in name_lower:
-        return True
-
-    # BIDS data extensions
-    for ext in BIDS_DATA_EXTENSIONS:
-        if name_lower.endswith(ext):
-            return True
-
-    return False
-
 
 def is_bids_root_file(filename: str) -> bool:
     """Check if file is a BIDS root indicator file."""
     return Path(filename).name.lower() in BIDS_ROOT_FILES
-
-
-# =============================================================================
-# Rate Limiting Decorator
-# =============================================================================
-
-
-def _is_rate_limited_retryable(exc: BaseException) -> bool:
-    """Retry-predicate for ``rate_limited``: 429 + network errors only.
-
-    Used as a tenacity ``retry_if_exception`` callback; defined at
-    module level (rather than nested in ``rate_limited``) to satisfy
-    the no-nested-functions lint rule. Programmer errors
-    (AttributeError, TypeError, etc.) return False and propagate.
-    """
-    if isinstance(exc, HTTPStatusError):
-        return exc.response is not None and exc.response.status_code == 429
-    return isinstance(exc, RequestError)
-
-
-def rate_limited(min_interval: float = 0.5, max_retries: int = 3):
-    """Decorator for rate-limited HTTP requests with retry on 429/network errors.
-
-    Wraps ``func`` so that:
-    - Calls are spaced at least ``min_interval`` seconds apart.
-    - HTTP 429 (Too Many Requests) and httpx network errors are retried
-      with exponential backoff (factor of 2 between attempts), up to
-      ``max_retries`` total attempts.
-    - Non-429 HTTPStatusError surfaces immediately on the first attempt
-      (404/5xx surface; tenacity-backed callers handle retry themselves
-      via the ``_http`` helper).
-
-    Parameters
-    ----------
-    min_interval : float
-        Minimum seconds between consecutive calls (rate limit). Also
-        used as the base for the exponential backoff between retries.
-    max_retries : int
-        Maximum total attempts (not delta — so ``max_retries=3`` makes
-        up to 3 attempts).
-
-    Notes
-    -----
-    Consolidates a hand-rolled try/except retry loop. Uses ``tenacity``
-    via ``stop_after_attempt`` / ``wait_exponential`` so it shares
-    semantics with ``_http.request_json``. The behaviour change is
-    documented in the test suite.
-    """
-    last_call = [0.0]
-
-    def decorator(func):
-        @wraps(func)
-        def wrapper(*args, **kwargs):
-            # Enforce minimum interval between calls.
-            elapsed = time.time() - last_call[0]
-            if elapsed < min_interval:
-                time.sleep(min_interval - elapsed)
-
-            retrying = Retrying(
-                stop=stop_after_attempt(max_retries),
-                wait=wait_exponential(
-                    multiplier=min_interval, min=min_interval, max=60
-                ),
-                retry=retry_if_exception(_is_rate_limited_retryable),
-            )
-            result: Any = None
-            try:
-                for attempt in retrying:
-                    with attempt:
-                        result = func(*args, **kwargs)
-            except RetryError:
-                # Exhausted retries on a retryable exception path.
-                # Preserve the legacy contract: return None rather than
-                # propagating tenacity's RetryError wrapper.
-                return None
-            last_call[0] = time.time()
-            return result
-
-        return wrapper
-
-    return decorator
 
 
 # =============================================================================
@@ -768,77 +638,6 @@ def get_annex_file_key(path: Path) -> str | None:
         return None
     candidate = text.strip().rsplit("/", 1)[-1]
     return candidate if _ANNEX_KEY_BASENAME_RE.match(candidate) else None
-
-
-# Cap chosen to keep inlined sidecars well under MongoDB's 16 MB BSON
-# document limit while still covering the long tail of legitimate
-# events.tsv / participants.tsv files (typical: 1–10 KB; outlier: 1–2 MB).
-_INLINE_SIDECAR_MAX_BYTES = 5 * 1024 * 1024  # 5 MB
-_INLINE_SIDECAR_SUFFIXES = (".tsv", ".json", ".md", ".txt")
-_INLINE_SIDECAR_BASENAMES = frozenset({"README", "CHANGES", "LICENSE", ".bidsignore"})
-
-
-def read_inline_sidecar(path: Path) -> str | None:
-    """Return UTF-8 contents of *path* if it's eligible for digest-time inlining.
-
-    Intended **only** for the NEMAR digest pipeline's
-    ``storage.sidecar_inline`` enrichment — not as a general text
-    reader. Returns ``None`` for symlinks (annex pointers in this
-    tree), oversized files, NUL-byte content, or anything outside the
-    allowlist of small text sidecars. Empty files return ``""``.
-
-    Files that don't decode as UTF-8 are intentionally normalized: we
-    try ``latin-1`` then ``windows-1252`` and log a warning. BIDS spec
-    mandates UTF-8 for sidecars, so non-UTF-8 inputs are pre-existing
-    data quality issues that we silently fix on the way into Mongo.
-
-    Note: callers in the digest pipeline are expected to filter out
-    annex-managed files (via ``get_annex_file_key``) before invoking
-    this; we don't re-check here. The basename allowlist below mirrors
-    the apex-file enumeration ``NEMAR_ROOT_METADATA_FILES`` in
-    ``eegdash/schemas.py`` — keep them aligned when adding entries.
-    See also ``BIDS_ROOT_FILES``/``BIDS_REQUIRED_FILES`` in this module
-    and ``_bids.py`` for the case-folded matching used at fetch time.
-    """
-    if not path.is_file() or path.is_symlink():
-        return None
-    try:
-        size = path.stat().st_size
-    except OSError:
-        return None
-    if size > _INLINE_SIDECAR_MAX_BYTES:
-        return None
-
-    if (
-        path.suffix.lower() not in _INLINE_SIDECAR_SUFFIXES
-        and path.name not in _INLINE_SIDECAR_BASENAMES
-    ):
-        return None
-
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return None
-    if b"\x00" in data:
-        return None
-    if not data:
-        return ""
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        for enc in ("latin-1", "windows-1252"):
-            try:
-                decoded = data.decode(enc)
-            except UnicodeDecodeError:
-                continue
-            logger.warning(
-                "Inlining %s via %s fallback (file is not valid UTF-8); "
-                "BIDS spec mandates UTF-8 — consider fixing upstream.",
-                path,
-                enc,
-            )
-            return decoded
-        return None
 
 
 def get_annex_file_size(path: Path) -> int:

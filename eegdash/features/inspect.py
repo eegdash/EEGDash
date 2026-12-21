@@ -103,11 +103,11 @@ def get_feature_predecessors(feature_or_extractor: Callable | None) -> list:
 
     """
     current = feature_or_extractor
-    if current is None:
-        return [None]
     if isinstance(current, FeatureExtractor):
         current = current.preprocessor
-    current = get_underlying_func(feature_or_extractor)
+    if current is None:
+        return [None]
+    current = get_underlying_func(current)
     predecessor = getattr(current, "parent_extractor_type", [None])
     if len(predecessor) == 1:
         return [current, *get_feature_predecessors(predecessor[0])]

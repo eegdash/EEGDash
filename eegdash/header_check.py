@@ -19,10 +19,7 @@ from __future__ import annotations
 import argparse
 import csv
 import io
-import json
-import os
 import re
-import urllib.request
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -47,7 +44,6 @@ UNITS = {
 # Largest plausible absolute physical value, in SI units.
 MAX_ABS = {"V": 1.0, "rad": 100.0}
 EXTENSIONS = (".bdf", ".edf")
-_TREE_URL = "https://api.github.com/repos/NEMARDatasets/{}/git/trees/{}"
 
 
 @dataclass(frozen=True)
@@ -196,34 +192,14 @@ def read_local(root: Path, max_per_subject: int | None = None):
     return recordings
 
 
-def _tree(dataset_id: str, sha: str, recursive: bool) -> dict:
-    url = _TREE_URL.format(dataset_id, sha) + ("?recursive=1" if recursive else "")
-    headers = {"Accept": "application/vnd.github+json"}
-    if token := os.environ.get("GITHUB_TOKEN"):
-        headers["Authorization"] = f"Bearer {token}"
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers)) as r:
-        return json.load(r)
-
-
 def nemar_files(dataset_id: str) -> list[str]:
-    """Every file path of a NEMAR dataset, one subtree at a time when GitHub
-    truncates the recursive listing (large datasets).
-    """
-    tree = _tree(dataset_id, "HEAD", recursive=True)
-    if not tree.get("truncated"):
-        return [e["path"] for e in tree["tree"] if e["type"] == "blob"]
-    paths = []
-    for entry in _tree(dataset_id, "HEAD", recursive=False)["tree"]:
-        if entry["type"] == "blob":
-            paths.append(entry["path"])
-        elif entry["type"] == "tree":
-            sub = _tree(dataset_id, entry["sha"], recursive=True)
-            paths += [
-                f"{entry['path']}/{e['path']}"
-                for e in sub["tree"]
-                if e["type"] == "blob"
-            ]
-    return paths
+    """Every file path of a NEMAR dataset's latest published version."""
+    from eegdash.dataset.base import _fetch_nemar_manifest  # noqa: PLC0415
+
+    manifest = _fetch_nemar_manifest(dataset_id)
+    if manifest is None:
+        raise RuntimeError(f"No NEMAR manifest for {dataset_id}")
+    return [f.path for f in manifest.files]
 
 
 def _fetch(s3, dataset_id: str, key: str, start: int, stop: int) -> bytes:

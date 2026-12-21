@@ -92,3 +92,23 @@ def test_prefix_only_mismatch_is_minor():
 
 def test_sidecar_units_ignores_a_bom():
     assert sidecar_units("\ufeffname\ttype\tunits\nCz\tEEG\tuV\n") == {"Cz": "uV"}
+
+
+def test_nemar_files_lists_the_published_manifest(monkeypatch):
+    """The paths come from nemar-py's manifest of the latest published version."""
+    from types import SimpleNamespace
+
+    import pytest
+
+    import eegdash.dataset.base as base
+    from eegdash.header_check import nemar_files
+
+    files = [SimpleNamespace(path=p) for p in ("sub-01/eeg/a.bdf", "README")]
+    monkeypatch.setattr(
+        base, "_fetch_nemar_manifest", lambda d: SimpleNamespace(files=files)
+    )
+    assert nemar_files("nm000281") == ["sub-01/eeg/a.bdf", "README"]
+
+    monkeypatch.setattr(base, "_fetch_nemar_manifest", lambda d: None)
+    with pytest.raises(RuntimeError, match="nm000281"):
+        nemar_files("nm000281")

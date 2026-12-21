@@ -217,3 +217,16 @@ def test_spectral_bands_power():
     result = spectral_bands_power(f, p, bands={"alpha": (8, 12)})
     assert isinstance(result, dict)
     assert "alpha" in result
+
+
+def test_spectral_entropy_matches_plogp_reference():
+    """Zero bins add nothing; an all-NaN row (flat PSD normalised) gives 0."""
+    from eegdash.features.feature_bank.spectral import spectral_entropy
+
+    f = np.linspace(1, 50, 50)
+    p = np.random.default_rng(0).random((3, 50))
+    p[0, :5] = 0
+    p = p / p.sum(axis=-1, keepdims=True)
+    p[2] = np.nan
+    ref = -np.array([np.sum(r[r > 0] * np.log(r[r > 0])) for r in p])
+    np.testing.assert_allclose(spectral_entropy(f, p), ref, rtol=1e-10)

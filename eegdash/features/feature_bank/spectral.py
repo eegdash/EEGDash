@@ -17,6 +17,7 @@ features corresponding to the leading dimensions (e.g., subjects, channels).
 import numba as nb
 import numpy as np
 from scipy.signal import welch
+from scipy.special import entr
 
 from ..decorators import feature_predecessor, univariate_feature
 from . import utils
@@ -285,10 +286,7 @@ def spectral_entropy(f, p, /):
         The entropy values. Shape is ``p.shape[:-1]``.
 
     """
-    idx = p > 0
-    plogp = np.zeros_like(p)
-    plogp[idx] = p[idx] * np.log(p[idx])
-    return -np.sum(plogp, axis=-1)
+    return np.nansum(entr(p), axis=-1)
 
 
 @feature_predecessor(

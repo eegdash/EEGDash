@@ -19,7 +19,7 @@ Automated clients: prefer the structured resources listed under
 - [Project homepage](https://eegdash.org/index.html): what EEGDash is and why.
 - [Install with pip](https://eegdash.org/install/install_pip.html): `pip install eegdash`.
 - [Install from source](https://eegdash.org/install/install_source.html): developer setup.
-- [User guide](https://eegdash.org/user_guide.html): narrative walkthrough of the core workflow.
+- [Quickstart](https://eegdash.org/quickstart.html): walkthrough of the core workflow.
 
 ## Catalog
 
@@ -36,13 +36,13 @@ Automated clients: prefer the structured resources listed under
 ## Tutorials and examples
 
 - [All tutorials index](https://eegdash.org/generated/auto_examples/index.html)
-- [Minimal tutorial](https://eegdash.org/generated/auto_examples/core/tutorial_minimal.html): load a dataset and train a tiny model end-to-end.
-- [Eyes-open / eyes-closed tutorial](https://eegdash.org/generated/auto_examples/core/tutorial_eoec.html): classic EEG classification.
-- [P300 transfer learning](https://eegdash.org/generated/auto_examples/core/p300_transfer_learning.html): cross-subject transfer on the P300 paradigm.
-- [Feature extraction on EOEC](https://eegdash.org/generated/auto_examples/core/tutorial_feature_extractor_open_close_eye.html): using the feature API on resting-state data.
-- [Age prediction tutorial](https://eegdash.org/generated/auto_examples/tutorials/noplot_tutorial_age_prediction.html): regression from raw EEG.
-- [p-factor regression](https://eegdash.org/generated/auto_examples/tutorials/noplot_tutorial_pfactor_regression.html): clinical outcome regression.
-- [Auditory oddball](https://eegdash.org/generated/auto_examples/tutorials/noplot_tutorial_audi_oddball.html): event-related paradigm.
+- [Minimal tutorial](https://eegdash.org/generated/auto_examples/tutorials/10_core_workflow/plot_12_train_a_baseline.html): load a dataset and train a tiny model end-to-end.
+- [Eyes-open / eyes-closed tutorial](https://eegdash.org/generated/auto_examples/tutorials/30_resting_state/plot_30_eyes_open_closed.html): classic EEG classification.
+- [P300 transfer learning](https://eegdash.org/generated/auto_examples/applied/project_p300_transfer.html): cross-subject transfer on the P300 paradigm.
+- [First feature extraction](https://eegdash.org/generated/auto_examples/tutorials/40_features/plot_40_first_features.html): using the feature API.
+- [Age prediction tutorial](https://eegdash.org/generated/auto_examples/applied/project_age_regression.html): regression from raw EEG.
+- [p-factor regression](https://eegdash.org/generated/auto_examples/applied/project_pfactor_deep.html): clinical outcome regression.
+- [Auditory oddball](https://eegdash.org/generated/auto_examples/tutorials/20_event_related/plot_21_auditory_oddball.html): event-related paradigm.
 
 ## Project info
 

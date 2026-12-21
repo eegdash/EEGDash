@@ -1,11 +1,16 @@
+import warnings
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
+import pytest
+import torch
 
+from eegdash.features.decorators import feature_predecessor
 from eegdash.features.extractors import (
     FeatureExtractor,
 )
+from eegdash.features.output_types import BasePreprocessorOutputType, SignalOutputType
 from eegdash.features.utils import (
     extract_features,
     fit_feature_extractors,
@@ -229,3 +234,119 @@ def test_extract_features_list_input():
     features_dict = dict(enumerate(features_list))
     assert 0 in features_dict
     assert features_dict[0] == mean_feature
+
+
+def _plain_preprocessor(x):
+    return x
+
+
+@feature_predecessor(_plain_preprocessor)
+def _after_plain(x):
+    return x
+
+
+@feature_predecessor(_plain_preprocessor, SignalOutputType)
+def _flexible_preprocessor(x):
+    return x
+
+
+@feature_predecessor(_flexible_preprocessor)
+def _after_flexible(x):
+    return x
+
+
+@pytest.mark.parametrize(
+    "preprocessor, feature",
+    [
+        # no declared parent types: the tree is validated against raw signals
+        (_plain_preprocessor, _after_plain),
+        # a function among the parent types must not reach issubclass
+        (_flexible_preprocessor, _after_flexible),
+    ],
+)
+def test_fit_feature_extractors_returns_validated_extractor(preprocessor, feature):
+    fe = FeatureExtractor({"f": feature}, preprocessor=preprocessor)
+    assert fit_feature_extractors(MagicMock(), fe) is fe
+
+
+def test_extract_features_rejects_extractor_needing_preprocessed_input():
+    from eegdash.features import feature_bank as fb
+
+    # spectral_normalized_preprocessor reads spectral_preprocessor's output
+    fe = FeatureExtractor(
+        {"e": fb.spectral_entropy}, preprocessor=fb.spectral_normalized_preprocessor
+    )
+    with pytest.raises(TypeError, match="spectral_preprocessor"):
+        extract_features(MagicMock(), fe)
+    nested = FeatureExtractor({"n": fe}, preprocessor=fb.spectral_preprocessor)
+    assert fit_feature_extractors(MagicMock(), nested) is nested
+
+
+class _ReferencedSignal(SignalOutputType):
+    """An output more specific than a raw signal."""
+
+
+def _raw_or_any_preprocessor(x):
+    return x
+
+
+def _after_raw_or_any(x):
+    return x
+
+
+@pytest.mark.parametrize(
+    "parents, accepted",
+    [
+        ([None], True),  # None stands for the raw signal
+        ([BasePreprocessorOutputType], True),  # any output, raw signal included
+        ([_ReferencedSignal], False),  # raw EEG is not that specific
+    ],
+)
+def test_extract_features_checks_preprocessor_parents_accept_raw_eeg(parents, accepted):
+    _raw_or_any_preprocessor.parent_extractor_type = parents
+    _after_raw_or_any.parent_extractor_type = [_raw_or_any_preprocessor]
+    fe = FeatureExtractor(
+        {"f": _after_raw_or_any}, preprocessor=_raw_or_any_preprocessor
+    )
+    if accepted:
+        assert fit_feature_extractors(MagicMock(), fe) is fe
+    else:
+        with pytest.raises(TypeError, match="_ReferencedSignal"):
+            fit_feature_extractors(MagicMock(), fe)
+
+
+def _window_mean(x):
+    return x.mean(axis=(1, 2))
+
+
+@pytest.mark.parametrize("targets", [[3, 4], [0.5, 1.5]])
+def test_extract_features_targets_from_channels(targets):
+    # targets read from channels are written back into the window metadata;
+    # pandas 3.1 deprecates the inplace= that path used (PDEP-8), and pandas 3
+    # refuses float targets in braindecode's int64 target column.
+    metadata = pd.DataFrame(
+        {
+            "i_window_in_trial": [0, 1],
+            "i_start_in_trial": [0, 100],
+            "i_stop_in_trial": [100, 200],
+            "target": [-1, -1],
+        }
+    )
+    win_ds = MagicMock(
+        targets_from="channels", metadata=metadata.copy(), description={}
+    )
+    batch = (
+        torch.zeros(2, 1, 100),
+        torch.tensor(targets),
+        [torch.tensor([0, 1]), torch.tensor([0, 100]), torch.tensor([100, 200])],
+    )
+    with (
+        patch("eegdash.features.utils.DataLoader", return_value=[batch]),
+        warnings.catch_warnings(),
+    ):
+        warnings.simplefilter("error")
+        out = extract_features(
+            MagicMock(datasets=[win_ds]), {"mean": _window_mean}
+        ).datasets[0]
+    pd.testing.assert_frame_equal(out.metadata, metadata.assign(target=targets))
+    pd.testing.assert_frame_equal(win_ds.metadata, metadata)

@@ -12,7 +12,7 @@ The module provides the following functions:
 
 """
 
-import copy
+import inspect
 from collections.abc import Callable
 from typing import Any, Dict, List
 
@@ -30,7 +30,7 @@ from braindecode.datasets.base import (
 
 from .datasets import FeaturesConcatDataset, FeaturesDataset
 from .extractors import FeatureExtractor
-from .output_types import SignalOutputType
+from .output_types import AsInputOutputType, SignalOutputType
 
 __all__ = [
     "extract_features",
@@ -64,19 +64,37 @@ def _get_feature_extractor_from_parameter(
         features = dict(enumerate(features))
     if not isinstance(features, FeatureExtractor):
         features = FeatureExtractor(features)
-    if hasattr(features, "parent_extractor_type"):
-        for pt in features.parent_extractor_type:
-            if issubclass(pt, SignalOutputType):
-                return features
-    try:
-        features._validate_execution_tree(parent_type=SignalOutputType)
-    except TypeError as e:
-        raise TypeError(
-            f"extract_features requires a FeatureExtractor whose top-level input is "
-            f"raw EEG (SignalOutputType). The validation failed because: {e}. "
-            f"Wrap your extractor in another FeatureExtractor without a preprocessor, "
-            f"or verify @feature_predecessor annotations."
-        ) from e
+    parent_types = getattr(features, "parent_extractor_type", None)
+    if parent_types is None:
+        # the preprocessor declares no input: check the children accept raw EEG
+        try:
+            features._validate_execution_tree(parent_type=SignalOutputType)
+        except TypeError as e:
+            raise TypeError(
+                f"extract_features requires a FeatureExtractor whose top-level input "
+                f"is raw EEG (SignalOutputType). The validation failed because: {e}. "
+                f"Wrap your extractor in another FeatureExtractor without a "
+                f"preprocessor, or verify @feature_predecessor annotations."
+            ) from e
+        return features
+    # raw EEG is a SignalOutputType, so a parent type it subclasses accepts it
+    # (None is the raw signal); an as-input preprocessor outputs its raw input
+    if any(
+        pt is None
+        or (
+            inspect.isclass(pt)
+            and (issubclass(SignalOutputType, pt) or issubclass(pt, AsInputOutputType))
+        )
+        for pt in parent_types
+    ):
+        return features
+    expected = [getattr(pt, "__name__", repr(pt)) for pt in parent_types]
+    raise TypeError(
+        f"extract_features requires a FeatureExtractor whose top-level input is raw "
+        f"EEG (SignalOutputType), but its preprocessor expects the output of one of "
+        f"{expected}. Nest it in a FeatureExtractor whose preprocessor produces that "
+        f"input."
+    )
 
 
 def _batches(win_ds: EEGWindowsDataset | WindowsDataset, batch_size: int):
@@ -126,13 +144,13 @@ def _extract_features_from_windowsdataset(
     """
     metadata = win_ds.metadata
     if not win_ds.targets_from == "metadata":
-        metadata = copy.deepcopy(metadata)
-        metadata["orig_index"] = metadata.index
-        metadata.set_index(
+        # a new frame: the targets written below must not reach win_ds.metadata
+        metadata = metadata.set_index(
             ["i_window_in_trial", "i_start_in_trial", "i_stop_in_trial"],
             drop=False,
-            inplace=True,
         )
+        # braindecode's target column is int64; pandas 3 refuses float y in it
+        metadata["target"] = metadata["target"].astype(object)
     features_dict = dict()
     for X, y, crop_inds, batch_metadata in _batches(win_ds, batch_size):
         if hasattr(y, "tolist"):
@@ -146,8 +164,8 @@ def _extract_features_from_windowsdataset(
             features_dict.setdefault(k, []).extend(v)
     features_df = pd.DataFrame(features_dict)
     if not win_ds.targets_from == "metadata":
-        metadata.reset_index(drop=True, inplace=True)
-        metadata.drop("orig_index", axis=1, inplace=True, errors="ignore")
+        metadata = metadata.reset_index(drop=True)
+        metadata["target"] = metadata["target"].infer_objects()
 
     return FeaturesDataset(
         features_df,

@@ -216,6 +216,15 @@ def test_dfa_correctness(signals):
     assert 1.3 < a_brown < 1.7
 
 
+def test_dfa_float32(signals):
+    # braindecode windows are float32; float64 results must not change.
+    x = np.concatenate([signals["white"], signals["brown"]])
+    dfa = complexity_detrended_fluctuation_analysis
+    np.testing.assert_allclose(dfa(x), [0.5283269766554846, 1.533227807512942])
+    x32 = x.astype(np.float32)
+    np.testing.assert_allclose(dfa(x32), dfa(x32.astype(np.float64)))
+
+
 def test_complexity_other_functions_gap():
     from eegdash.features.feature_bank.complexity import (
         complexity_approx_entropy,

@@ -424,7 +424,9 @@ def complexity_detrended_fluctuation_analysis(x, /):
     Fn = np.empty(ns.shape[0])
     alpha = np.empty(x.shape[:-1])
     for i in np.ndindex(x.shape[:-1]):
-        X = np.cumsum(x[i] - np.mean(x[i]))
+        # lstsq needs one dtype; float32 windows would not match ``a``
+        xi = x[i].astype(np.float64)
+        X = np.cumsum(xi - np.mean(xi))
         for j, n in enumerate(ns):
             n = int(n)
             # Correct reshape to get windows as columns

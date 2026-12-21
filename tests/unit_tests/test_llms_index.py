@@ -76,8 +76,22 @@ def test_missing_generated_directory_is_explicit(tmp_path):
     assert "No generated dataset pages" in output.read_text()
 
 
-def test_curated_html_links_have_current_sources():
-    links = re.findall(r"\{site\}/([^)>]+\.html)", llms.CURATED_HEADER)
+STATIC_INDEX = (ROOT / "docs/source/_extra/llms.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "links",
+    [
+        re.findall(r"\{site\}/([^)>]+\.html)", llms.CURATED_HEADER),
+        # the committed copy served as-is outside the Sphinx extension
+        re.findall(
+            r"\(https://eegdash\.org/([^)>]+\.html)\)",
+            STATIC_INDEX.split("## API reference pages", 1)[0],
+        ),
+    ],
+    ids=["generated", "static"],
+)
+def test_curated_html_links_have_current_sources(links):
     missing = []
     for link in links:
         relative = Path(link).with_suffix(".rst")
@@ -93,6 +107,14 @@ def test_curated_html_links_have_current_sources():
         if not exists:
             missing.append(link)
     assert missing == []
+
+
+def test_static_curated_entries_match_the_generator():
+    # each link's label and description in the committed copy are the generator's
+    generated = llms.CURATED_HEADER.format(site="https://eegdash.org").splitlines()
+    curated = STATIC_INDEX.split("## API reference pages", 1)[0].splitlines()
+    entries = [line for line in curated if line.startswith("- [")]
+    assert [line for line in entries if line not in generated] == []
 
 
 def test_sphinx_build_generates_index_after_shells_and_checks_links(tmp_path):

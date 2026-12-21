@@ -86,24 +86,15 @@ def discover_local_bids_records(
     dataset_id = filters["dataset"]
     modalities = _normalize_modalities(filters.get("modality"))
 
-    arg_map = {
-        "subjects": "subject",
-        "sessions": "session",
-        "tasks": "task",
-        "runs": "run",
-    }
     matching_args: dict[str, list[str]] = {}
-    for finder_key, entity_key in arg_map.items():
-        entity_val = filters.get(entity_key)
-        if entity_val is None:
-            continue
-        if isinstance(entity_val, (list, tuple, set)):
-            entity_vals = [str(v) for v in entity_val if v is not None]
-            if not entity_vals:
-                continue
-            matching_args[finder_key] = entity_vals
-        else:
-            matching_args[finder_key] = [str(entity_val)]
+    for entity in ("subject", "session", "task", "run"):
+        values = filters.get(entity)
+        if isinstance(values, (list, tuple, set)):
+            values = [str(v) for v in values if v is not None]
+        elif values is not None:
+            values = [str(values)]
+        if values:
+            matching_args[f"{entity}s"] = values
 
     raw_extensions = {
         ext
@@ -115,6 +106,7 @@ def discover_local_bids_records(
         datatypes=modalities,
         suffixes=modalities,
         extensions=sorted(raw_extensions),
+        ignore_nosub=True,  # derivatives/, sourcedata/
         **matching_args,
     )
 
@@ -134,18 +126,6 @@ def discover_local_bids_records(
 
     for bids_path in matched_paths:
         file_path = Path(bids_path.fpath)
-
-        # Skip derivative files and phantom paths from find_matching_paths.
-        # mne-bids can discover files in derivatives/ subdirectories and
-        # reconstruct canonical paths in the raw data hierarchy that don't
-        # actually exist on disk.
-        if not file_path.exists() or "derivatives" in file_path.parts:
-            continue
-
-        # Files without a task entity may be auxiliary (calibration,
-        # crosstalk, empty-room) or legitimate recordings in datasets
-        # that omit the optional task entity.  We allow them through
-        # so the loader can attempt to read them.
 
         try:
             # IMPORTANT: keep the BIDS symlink path, do NOT resolve to annex

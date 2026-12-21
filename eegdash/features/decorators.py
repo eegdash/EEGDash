@@ -25,7 +25,6 @@ The module provides the following decorators:
 
 import functools
 import inspect
-import os
 import re
 from collections.abc import Callable
 from functools import partial
@@ -63,7 +62,6 @@ _WRAPPER_ASSIGNMENTS = [
     "output_type",
     "parent_extractor_type",
 ]
-SPHINX_BUILD = bool(os.environ.get("SPHINX_BUILD", ""))
 
 
 def _str_replacer(match: re.Match[str], *, new_entries: str = "") -> str:
@@ -469,7 +467,7 @@ def _channel_pairer_wrap(func: Callable, *, directed: bool = False) -> Callable:
         f = get_underlying_func(func)
         if "_metadata" in inspect.signature(f).parameters:
             kwargs["_metadata"] = _metadata
-        if hasattr(f, "metadata_preprocessor") and f.metadata_preprocessor:
+        if getattr(f, "metadata_preprocessor", False):
             return func(*args, **kwargs)
         else:
             r = func(*args, **kwargs)

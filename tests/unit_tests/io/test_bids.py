@@ -169,8 +169,9 @@ def test_eegdashraw_loads_epoched_recording(tmp_path):
     ],
 )
 def test_tsv_encoding_checks_the_whole_file(tmp_path, data, encoding):
-    from eegdash.io.bids import tsv_encoding
+    """EEGDash reads TSVs with MNE-BIDS's detection over the whole file (chunk_size=None)."""
+    from mne_bids.tsv_handler import _detect_file_encoding
 
     path = tmp_path / "channels.tsv"
     path.write_bytes(data)
-    assert tsv_encoding(path) == encoding
+    assert _detect_file_encoding(path, chunk_size=None) == encoding

@@ -42,7 +42,6 @@ from unittest import mock
 
 from mne_bids import get_entities_from_fname
 from mne_bids import read as _read
-from mne_bids.tsv_handler import _detect_file_encoding
 
 logger = logging.getLogger("eegdash")
 _orig_make_annotation_kwargs = _read._make_annotation_kwargs
@@ -118,14 +117,6 @@ def without_events():
         yield
     finally:
         _skip_events.reset(token)
-
-
-def tsv_encoding(fname):
-    """Return the encoding to read the TSV ``fname`` with (UTF-8, else cp1252, else latin-1).
-
-    EEGDash's own TSV reads use it: MNE-BIDS's detection, run on the whole file.
-    """
-    return _detect_file_encoding(fname, chunk_size=None)
 
 
 @contextmanager

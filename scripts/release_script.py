@@ -14,17 +14,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import re
-import sys
 from pathlib import Path
 
-try:
-    from packaging.version import Version
-except Exception:
-    print(
-        "ERROR: 'packaging' is required. Install with: pip install packaging",
-        file=sys.stderr,
-    )
-    sys.exit(2)
+from packaging.version import Version
 
 
 def numeric_from_suffix(s: str) -> int:
@@ -46,84 +38,40 @@ def numeric_from_suffix(s: str) -> int:
     return int(hashlib.sha1(s.encode("utf-8")).hexdigest()[:8], 16)
 
 
-def read_current_version(init_path: Path) -> str:
-    text = init_path.read_text(encoding="utf-8")
-    m = re.search(r"__version__\s*=\s*['\"]([^'\"]+)['\"]", text)
-    if not m:
-        raise RuntimeError(f"__version__ not found in {init_path}")
-    return m.group(1), text, m.start(1), m.end(1)
-
-
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
         "--init-file",
-        default="eegdash/__init__.py",
+        type=Path,
+        default=Path("eegdash/__init__.py"),
         help="Path to __init__.py holding __version__",
     )
-    # Make --pr a *string*, not int, so we can gracefully handle accidental non-numeric values.
     ap.add_argument(
-        "--pr",
-        required=False,
-        help="PR number (or accidental string; non-numeric will be interpreted as suffix)",
+        "--pr", help="PR number (non-numeric values are interpreted as a suffix)"
     )
     ap.add_argument(
         "--suffix",
-        required=False,
-        help="Arbitrary suffix used to derive a numeric .devN when no numeric --pr is given",
+        help="Arbitrary suffix used to derive a numeric .devN when no --pr is given",
     )
     ap.add_argument(
         "--dry-run", action="store_true", help="Print new version without writing file"
     )
     args = ap.parse_args()
+    seed = args.pr or args.suffix
+    if not seed:
+        ap.error("Either --pr or --suffix must be provided")
 
-    init_path = Path(args.init_file)
-    if not init_path.exists():
-        print(f"ERROR: Cannot find {init_path}", file=sys.stderr)
-        return 1
+    text = args.init_file.read_text(encoding="utf-8")
+    m = re.search(r"__version__\s*=\s*['\"]([^'\"]+)['\"]", text)
+    if not m:
+        raise SystemExit(f"ERROR: __version__ not found in {args.init_file}")
+    base_release = ".".join(map(str, Version(m.group(1)).release))
+    new_version = f"{base_release}.dev{numeric_from_suffix(seed)}"
 
-    try:
-        current, text, vstart, vend = read_current_version(init_path)
-    except Exception as e:
-        print(f"ERROR: {e}", file=sys.stderr)
-        return 1
-
-    try:
-        base_release = ".".join(map(str, Version(current).release))
-    except Exception as e:
-        print(
-            f"ERROR: Could not parse current version '{current}': {e}", file=sys.stderr
+    if not args.dry_run:
+        args.init_file.write_text(
+            text[: m.start(1)] + new_version + text[m.end(1) :], encoding="utf-8"
         )
-        return 1
-
-    # Determine N
-    N = None
-    if args.pr:
-        if args.pr.isdigit():
-            N = int(args.pr)
-        else:
-            # Be forgiving: treat as suffix
-            N = numeric_from_suffix(args.pr)
-            print(
-                f"WARN: --pr value '{args.pr}' is not numeric; treating it as suffix → dev{N}",
-                file=sys.stderr,
-            )
-    elif args.suffix:
-        N = numeric_from_suffix(args.suffix)
-
-    if N is None:
-        print("ERROR: Either --pr or --suffix must be provided", file=sys.stderr)
-        return 2
-
-    new_version = f"{base_release}.dev{N}"
-
-    new_text = text[:vstart] + new_version + text[vend:]
-
-    if args.dry_run:
-        print(new_version)
-        return 0
-
-    init_path.write_text(new_text, encoding="utf-8")
     print(new_version)
     return 0
 

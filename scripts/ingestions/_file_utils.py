@@ -3,33 +3,22 @@
 This module provides unified functions for:
 - Listing files from various sources (HTTP, ZIP, WebDAV, Git)
 - Peeking into ZIP files without downloading
-- Rate-limited HTTP requests
 
 Uses fsspec for unified filesystem access where possible.
 """
 
+import io
 import json
 import logging
 import os
 import re
 import struct
-import time
 import xml.etree.ElementTree as ET
-from functools import wraps
+import zipfile
 from pathlib import Path
-from typing import Any
 from urllib.parse import unquote, urljoin, urlparse
 
-import httpx
-from tenacity import (
-    RetryError,
-    Retrying,
-    retry_if_exception,
-    stop_after_attempt,
-    wait_exponential,
-)
-
-from _http import HTTPStatusError, RequestError, request_response
+from _http import request_response
 
 logger = logging.getLogger(__name__)
 
@@ -96,15 +85,9 @@ def _fetch_scidb_path(
 
         return files
 
-    except (
-        httpx.RequestError,
-        httpx.HTTPStatusError,
-        KeyError,
-        ValueError,
-        json.JSONDecodeError,
-    ):
-        # External-service listing failure: network blip, HTTP error,
-        # or malformed JSON response. Treat the source as empty.
+    except (KeyError, ValueError):
+        # Malformed JSON (request_response already turns network errors
+        # into None). Treat the source as empty.
         return []
 
 
@@ -157,15 +140,8 @@ def _propfind_datarn(url: str, result: list, visited: set, depth: int = 0):
                     }
                 )
 
-    except (
-        httpx.RequestError,
-        httpx.HTTPStatusError,
-        KeyError,
-        ValueError,
-        json.JSONDecodeError,
-    ):
-        # Recoverable external-service failure; we already have partial
-        # `result`/`webdav_url` accumulated. Continue with what we have.
+    except (KeyError, ValueError):
+        # Malformed response; keep what was accumulated so far.
         pass
 
 
@@ -180,129 +156,10 @@ BIDS_ROOT_FILES = {
     "changes",
 }
 
-BIDS_DATA_EXTENSIONS = {
-    ".edf",
-    ".bdf",
-    ".vhdr",
-    ".vmrk",
-    ".eeg",
-    ".set",
-    ".fdt",
-    ".cnt",
-    ".mff",
-    ".nwb",
-    ".nii",
-    ".nii.gz",
-    ".json",
-    ".tsv",
-}
-
-
-def is_bids_file(filename: str) -> bool:
-    """Check if a filename looks like a BIDS file."""
-    name_lower = filename.lower()
-    base = Path(filename).name.lower()
-
-    # Root BIDS files
-    if base in BIDS_ROOT_FILES:
-        return True
-
-    # Subject/session patterns
-    if "sub-" in name_lower:
-        return True
-
-    # BIDS data extensions
-    for ext in BIDS_DATA_EXTENSIONS:
-        if name_lower.endswith(ext):
-            return True
-
-    return False
-
 
 def is_bids_root_file(filename: str) -> bool:
     """Check if file is a BIDS root indicator file."""
     return Path(filename).name.lower() in BIDS_ROOT_FILES
-
-
-# =============================================================================
-# Rate Limiting Decorator
-# =============================================================================
-
-
-def _is_rate_limited_retryable(exc: BaseException) -> bool:
-    """Retry-predicate for ``rate_limited``: 429 + network errors only.
-
-    Used as a tenacity ``retry_if_exception`` callback; defined at
-    module level (rather than nested in ``rate_limited``) to satisfy
-    the no-nested-functions lint rule. Programmer errors
-    (AttributeError, TypeError, etc.) return False and propagate.
-    """
-    if isinstance(exc, HTTPStatusError):
-        return exc.response is not None and exc.response.status_code == 429
-    return isinstance(exc, RequestError)
-
-
-def rate_limited(min_interval: float = 0.5, max_retries: int = 3):
-    """Decorator for rate-limited HTTP requests with retry on 429/network errors.
-
-    Wraps ``func`` so that:
-    - Calls are spaced at least ``min_interval`` seconds apart.
-    - HTTP 429 (Too Many Requests) and httpx network errors are retried
-      with exponential backoff (factor of 2 between attempts), up to
-      ``max_retries`` total attempts.
-    - Non-429 HTTPStatusError surfaces immediately on the first attempt
-      (404/5xx surface; tenacity-backed callers handle retry themselves
-      via the ``_http`` helper).
-
-    Parameters
-    ----------
-    min_interval : float
-        Minimum seconds between consecutive calls (rate limit). Also
-        used as the base for the exponential backoff between retries.
-    max_retries : int
-        Maximum total attempts (not delta — so ``max_retries=3`` makes
-        up to 3 attempts).
-
-    Notes
-    -----
-    Consolidates a hand-rolled try/except retry loop. Uses ``tenacity``
-    via ``stop_after_attempt`` / ``wait_exponential`` so it shares
-    semantics with ``_http.request_json``. The behaviour change is
-    documented in the test suite.
-    """
-    last_call = [0.0]
-
-    def decorator(func):
-        @wraps(func)
-        def wrapper(*args, **kwargs):
-            # Enforce minimum interval between calls.
-            elapsed = time.time() - last_call[0]
-            if elapsed < min_interval:
-                time.sleep(min_interval - elapsed)
-
-            retrying = Retrying(
-                stop=stop_after_attempt(max_retries),
-                wait=wait_exponential(
-                    multiplier=min_interval, min=min_interval, max=60
-                ),
-                retry=retry_if_exception(_is_rate_limited_retryable),
-            )
-            result: Any = None
-            try:
-                for attempt in retrying:
-                    with attempt:
-                        result = func(*args, **kwargs)
-            except RetryError:
-                # Exhausted retries on a retryable exception path.
-                # Preserve the legacy contract: return None rather than
-                # propagating tenacity's RetryError wrapper.
-                return None
-            last_call[0] = time.time()
-            return result
-
-        return wrapper
-
-    return decorator
 
 
 # =============================================================================
@@ -365,13 +222,10 @@ def peek_zip_contents(url: str, timeout: int = 30) -> list[dict] | None:
         if eocd_pos == -1:
             return None
 
-        # Parse EOCD
         eocd = data[eocd_pos : eocd_pos + 22]
         if len(eocd) < 22:
             return None
-
-        cd_size = struct.unpack("<I", eocd[12:16])[0]
-        cd_offset = struct.unpack("<I", eocd[16:20])[0]
+        cd_size, cd_offset = struct.unpack("<II", eocd[12:20])
 
         # Read Central Directory
         resp = request_response(
@@ -383,47 +237,26 @@ def peek_zip_contents(url: str, timeout: int = 30) -> list[dict] | None:
         if not resp or resp.status_code not in (200, 206):
             return None
 
-        cd_data = resp.content
-        files = []
-        pos = 0
-        cd_sig = b"\x50\x4b\x01\x02"
-
-        while pos < len(cd_data) - 46:
-            if cd_data[pos : pos + 4] != cd_sig:
-                break
-
-            compressed_size = struct.unpack("<I", cd_data[pos + 20 : pos + 24])[0]
-            uncompressed_size = struct.unpack("<I", cd_data[pos + 24 : pos + 28])[0]
-            name_len = struct.unpack("<H", cd_data[pos + 28 : pos + 30])[0]
-            extra_len = struct.unpack("<H", cd_data[pos + 30 : pos + 32])[0]
-            comment_len = struct.unpack("<H", cd_data[pos + 32 : pos + 34])[0]
-
-            name_start = pos + 46
-            name_end = name_start + name_len
-            if name_end > len(cd_data):
-                break
-
-            filename = cd_data[name_start:name_end].decode("utf-8", errors="replace")
-
-            # Skip directories
-            if not filename.endswith("/"):
-                files.append(
-                    {
-                        "name": filename,
-                        "size": uncompressed_size,
-                        "compressed_size": compressed_size,
-                    }
-                )
-
-            pos = name_end + extra_len + comment_len
-
+        # The central directory followed by the EOCD is a ZIP that zipfile reads
+        # (it rebases the offsets); names without the UTF-8 flag decode as UTF-8.
+        with zipfile.ZipFile(
+            io.BytesIO(resp.content + data[eocd_pos:]), metadata_encoding="utf-8"
+        ) as zf:
+            files = [
+                {
+                    "name": info.filename,
+                    "size": info.file_size,
+                    "compressed_size": info.compress_size,
+                }
+                for info in zf.infolist()
+                if not info.is_dir()
+            ]
         return files if files else None
 
-    except (struct.error, UnicodeDecodeError, ValueError, IndexError) as e:
-        # ZIP central-directory parser. struct.error fires on truncated /
-        # garbage bytes; UnicodeDecodeError on filenames in unexpected
-        # encodings; IndexError on offsets past EOF. All recoverable —
-        # caller treats "no peek possible" as "skip the optimisation".
+    except (struct.error, UnicodeDecodeError, ValueError, zipfile.BadZipFile) as e:
+        # struct.error fires on a truncated EOCD; BadZipFile on a garbage
+        # central directory; UnicodeDecodeError on non-UTF-8 names. All
+        # recoverable — caller treats "no peek possible" as "skip the optimisation".
         logger.debug("peek_zip_contents failed: %s", e)
         return None
 
@@ -474,15 +307,9 @@ def list_figshare_files(article_id: int | str, api_key: str = "") -> list[dict]:
 
         return result
 
-    except (
-        httpx.RequestError,
-        httpx.HTTPStatusError,
-        KeyError,
-        ValueError,
-        json.JSONDecodeError,
-    ):
-        # External-service listing failure: network blip, HTTP error,
-        # or malformed JSON response. Treat the source as empty.
+    except (KeyError, ValueError):
+        # Malformed JSON (request_response already turns network errors
+        # into None). Treat the source as empty.
         return []
 
 
@@ -545,15 +372,9 @@ def list_zenodo_files(record_id: int | str, api_key: str = "") -> list[dict]:
 
         return result
 
-    except (
-        httpx.RequestError,
-        httpx.HTTPStatusError,
-        KeyError,
-        ValueError,
-        json.JSONDecodeError,
-    ):
-        # External-service listing failure: network blip, HTTP error,
-        # or malformed JSON response. Treat the source as empty.
+    except (KeyError, ValueError):
+        # Malformed JSON (request_response already turns network errors
+        # into None). Treat the source as empty.
         return []
 
 
@@ -562,9 +383,9 @@ def list_osf_files(node_id: str, path: str = "/") -> list[dict]:
 
     .. warning::
         **Secondary Source.** Same caveats as
-        :func:`list_figshare_files`. Pagination is currently stubbed
-        (line ~593): the helper recurses but does not chase ``next``
-        page links, so OSF nodes with > 100 files may return a
+        :func:`list_figshare_files`. The helper recurses into folders
+        but does not follow ``next`` page links, so OSF nodes with
+        > 100 files may return a
         partial listing. See
         ADRs/0001-secondary-source-deferral.md``.
     """
@@ -608,23 +429,8 @@ def list_osf_files(node_id: str, path: str = "/") -> list[dict]:
 
                 result.append(file_info)
 
-        # Handle pagination
-        next_url = data.get("links", {}).get("next")
-        if next_url:
-            next_resp = request_response("get", next_url, headers=headers, timeout=30)
-            if next_resp and next_resp.status_code == 200:
-                # Extract path from next URL and recurse
-                pass  # Simplified - OSF pagination rarely needed for single datasets
-
-    except (
-        httpx.RequestError,
-        httpx.HTTPStatusError,
-        KeyError,
-        ValueError,
-        json.JSONDecodeError,
-    ):
-        # Recoverable external-service failure; we already have partial
-        # `result`/`webdav_url` accumulated. Continue with what we have.
+    except (KeyError, ValueError):
+        # Malformed response; keep what was accumulated so far.
         pass
 
     return result
@@ -689,15 +495,8 @@ def list_datarn_files(source_url: str) -> list[dict]:
                 dist = ld_data.get("distribution", {})
                 if isinstance(dist, dict):
                     webdav_url = dist.get("contentUrl")
-    except (
-        httpx.RequestError,
-        httpx.HTTPStatusError,
-        KeyError,
-        ValueError,
-        json.JSONDecodeError,
-    ):
-        # Recoverable external-service failure; we already have partial
-        # `result`/`webdav_url` accumulated. Continue with what we have.
+    except (KeyError, ValueError):
+        # Malformed response; keep what was accumulated so far.
         pass
 
     if not webdav_url:
@@ -768,77 +567,6 @@ def get_annex_file_key(path: Path) -> str | None:
         return None
     candidate = text.strip().rsplit("/", 1)[-1]
     return candidate if _ANNEX_KEY_BASENAME_RE.match(candidate) else None
-
-
-# Cap chosen to keep inlined sidecars well under MongoDB's 16 MB BSON
-# document limit while still covering the long tail of legitimate
-# events.tsv / participants.tsv files (typical: 1–10 KB; outlier: 1–2 MB).
-_INLINE_SIDECAR_MAX_BYTES = 5 * 1024 * 1024  # 5 MB
-_INLINE_SIDECAR_SUFFIXES = (".tsv", ".json", ".md", ".txt")
-_INLINE_SIDECAR_BASENAMES = frozenset({"README", "CHANGES", "LICENSE", ".bidsignore"})
-
-
-def read_inline_sidecar(path: Path) -> str | None:
-    """Return UTF-8 contents of *path* if it's eligible for digest-time inlining.
-
-    Intended **only** for the NEMAR digest pipeline's
-    ``storage.sidecar_inline`` enrichment — not as a general text
-    reader. Returns ``None`` for symlinks (annex pointers in this
-    tree), oversized files, NUL-byte content, or anything outside the
-    allowlist of small text sidecars. Empty files return ``""``.
-
-    Files that don't decode as UTF-8 are intentionally normalized: we
-    try ``latin-1`` then ``windows-1252`` and log a warning. BIDS spec
-    mandates UTF-8 for sidecars, so non-UTF-8 inputs are pre-existing
-    data quality issues that we silently fix on the way into Mongo.
-
-    Note: callers in the digest pipeline are expected to filter out
-    annex-managed files (via ``get_annex_file_key``) before invoking
-    this; we don't re-check here. The basename allowlist below mirrors
-    the apex-file enumeration ``NEMAR_ROOT_METADATA_FILES`` in
-    ``eegdash/schemas.py`` — keep them aligned when adding entries.
-    See also ``BIDS_ROOT_FILES``/``BIDS_REQUIRED_FILES`` in this module
-    and ``_bids.py`` for the case-folded matching used at fetch time.
-    """
-    if not path.is_file() or path.is_symlink():
-        return None
-    try:
-        size = path.stat().st_size
-    except OSError:
-        return None
-    if size > _INLINE_SIDECAR_MAX_BYTES:
-        return None
-
-    if (
-        path.suffix.lower() not in _INLINE_SIDECAR_SUFFIXES
-        and path.name not in _INLINE_SIDECAR_BASENAMES
-    ):
-        return None
-
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return None
-    if b"\x00" in data:
-        return None
-    if not data:
-        return ""
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        for enc in ("latin-1", "windows-1252"):
-            try:
-                decoded = data.decode(enc)
-            except UnicodeDecodeError:
-                continue
-            logger.warning(
-                "Inlining %s via %s fallback (file is not valid UTF-8); "
-                "BIDS spec mandates UTF-8 — consider fixing upstream.",
-                path,
-                enc,
-            )
-            return decoded
-        return None
 
 
 def get_annex_file_size(path: Path) -> int:

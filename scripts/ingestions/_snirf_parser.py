@@ -12,17 +12,9 @@ import logging
 from pathlib import Path
 from typing import Any
 
-try:
-    import h5py
-except ImportError:  # pragma: no cover - optional dependency
-    h5py = None  # type: ignore[assignment]
+import h5py
 
-try:
-    from mne.io import read_raw_snirf
-except ImportError:  # pragma: no cover - optional dependency
-    read_raw_snirf = None  # type: ignore[assignment]
-
-from _parser_utils import validate_file_path
+from mne.io import read_raw_snirf
 
 logger = logging.getLogger(__name__)
 
@@ -58,12 +50,9 @@ def parse_snirf_metadata(snirf_path: Path | str) -> dict[str, Any] | None:
     """
     snirf_path = Path(snirf_path)
 
-    # Validate file path (handles broken symlinks from git-annex)
-    if not validate_file_path(snirf_path):
+    # exists() follows the symlink: False for a broken git-annex link.
+    if not snirf_path.exists():
         return None
-
-    if read_raw_snirf is None:
-        return _parse_snirf_with_h5py(snirf_path)
 
     try:
         # Read SNIRF file with MNE (preload=False to avoid loading data)
@@ -136,9 +125,6 @@ def snirf_n_times_from_fileobj(fileobj: Any) -> int | None:
         The time-axis length, or ``None`` on any failure (never raises).
 
     """
-    if h5py is None:
-        return None
-
     h5 = None
     try:
         h5 = h5py.File(fileobj, "r")
@@ -206,7 +192,7 @@ def snirf_rate_and_n_times_from_fileobj(
     vector is unusable; never raises.
     """
     n_times = snirf_n_times_from_fileobj(fileobj)
-    if h5py is None or not n_times:
+    if not n_times:
         return None, n_times
     try:
         with h5py.File(fileobj, "r") as h5:
@@ -238,9 +224,6 @@ def _parse_snirf_with_h5py(snirf_path: Path) -> dict[str, Any] | None:
         Parsed metadata or None.
 
     """
-    if h5py is None:
-        return None
-
     result: dict[str, Any] = {}
 
     try:

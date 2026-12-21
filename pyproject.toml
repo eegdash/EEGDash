@@ -193,7 +193,6 @@ digestion = [
   "hishel",
   "pydantic>=2",
   "pydantic-settings>=2",
-  "PyGithub>=2",
 ]
 
 all = [
@@ -219,6 +218,7 @@ namespaces = false
 [tool.setuptools.package-data]
 "eegdash" = ["dataset_summary.csv", "corpora/*.csv", "corpora/*.json"]
 "eegdash.dataset" = ["dataset_summary.csv"]
+"eegdash.hbn" = ["mini_release_subjects.json"]
 "eegdash.to_bids" = ["tables/*"]
 
 [tool.ruff]

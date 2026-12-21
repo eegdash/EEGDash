@@ -14,7 +14,7 @@ every axes.
 
 from __future__ import annotations
 
-from itertools import cycle
+from itertools import cycle, islice
 
 EEGDASH_BLUE = "#006CA3"
 EEGDASH_BLUE_DARK = "#004A76"
@@ -70,9 +70,7 @@ _RC = {
 
 def get_eegdash_palette(n: int) -> list[str]:
     """Return ``n`` colors from the EEGDash data-viz palette."""
-    if n <= len(EEGDASH_PALETTE):
-        return EEGDASH_PALETTE[:n]
-    return [color for _, color in zip(range(n), cycle(EEGDASH_PALETTE))]
+    return list(islice(cycle(EEGDASH_PALETTE), n))
 
 
 def use_eegdash_style() -> None:
@@ -128,16 +126,10 @@ def _style_axes(ax, *, grid_axis: str = "y") -> None:
     ax.spines["bottom"].set_color(EEGDASH_GRID)
     ax.spines["bottom"].set_linewidth(0.8)
 
-    if grid_axis == "none":
-        ax.grid(False)
-    elif grid_axis == "both":
-        ax.grid(True, axis="both", color=EEGDASH_GRID, alpha=0.28, linewidth=0.6)
-    elif grid_axis == "x":
-        ax.grid(True, axis="x", color=EEGDASH_GRID, alpha=0.28, linewidth=0.6)
-        ax.grid(False, axis="y")
-    else:
-        ax.grid(True, axis="y", color=EEGDASH_GRID, alpha=0.28, linewidth=0.6)
-        ax.grid(False, axis="x")
+    ax.grid(False)
+    if grid_axis != "none":
+        axis = grid_axis if grid_axis in ("x", "both") else "y"
+        ax.grid(True, axis=axis, color=EEGDASH_GRID, alpha=0.28, linewidth=0.6)
 
     ax.tick_params(axis="both", which="both", length=0, colors=EEGDASH_INK)
     ax.set_title("")

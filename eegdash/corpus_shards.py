@@ -24,7 +24,6 @@ Subjects are packed greedily in sorted order until a shard would exceed --max-gb
 
 from __future__ import annotations
 
-import csv
 import json
 import re
 from collections import Counter, defaultdict
@@ -33,7 +32,7 @@ from pathlib import Path
 
 from eegdash.const import CORPUS_EEG_EXTENSIONS as PRIMARY_EXT
 from eegdash.const import LOCAL_DATASET_ID
-from eegdash.corpus_merge import HELD_OUT, dataset_family
+from eegdash.corpus_merge import HELD_OUT, dataset_family, write_csv
 
 DEFAULT_HOURS = (
     0.25  # per record when neither the sidecar nor the header gives a duration
@@ -43,16 +42,8 @@ DEFAULT_SHARD_BYTES = 20 * 1024**3
 ENTITY = re.compile(r"(?:^|_)(sub|ses|run|task|acq)-([^_.]+)")
 
 
-def read_ids(path: str | Path) -> list[str]:
-    return [
-        l.strip()
-        for l in Path(path).read_text().splitlines()
-        if l.strip() and not l.startswith("#")
-    ]
-
-
 def entities(name: str) -> dict:
-    return {k: v for k, v in ENTITY.findall(name)}
+    return dict(ENTITY.findall(name))
 
 
 def header_duration(path: Path) -> tuple[float | None, float | None, int | None]:
@@ -291,12 +282,9 @@ def plan_shards(
     else:
         scanned = [_scan_job(j) for j in jobs]
     for dsid, recs in scanned:
-        with open(out / f"records_{dsid}.csv", "w", newline="") as f:
-            w = csv.DictWriter(
-                f, fieldnames=list(recs[0].keys()) if recs else ["dataset"]
-            )
-            w.writeheader()
-            w.writerows(recs)
+        write_csv(
+            out / f"records_{dsid}.csv", recs, list(recs[0]) if recs else ["dataset"]
+        )
         groups = pack_subjects(
             recs, max_hours, max_records, sizes=sizes[dsid], max_bytes=max_bytes
         )
@@ -314,20 +302,7 @@ def plan_shards(
         shards += shard_rows(dsid, "online", [], [["all"]])
         summary[dsid] = {"status": "online", "n_shards": 1}
     shards.sort(key=lambda r: (-r["est_hours"], r["shard_id"]))
-    with open(out / "shards.tsv", "w", newline="") as f:
-        w = csv.DictWriter(
-            f,
-            fieldnames=[
-                "shard_id",
-                "dataset",
-                "mode",
-                "subjects",
-                "n_records",
-                "est_hours",
-            ],
-            delimiter="\t",
-        )
-        w.writeheader()
-        w.writerows(shards)
+    fields = ["shard_id", "dataset", "mode", "subjects", "n_records", "est_hours"]
+    write_csv(out / "shards.tsv", shards, fields, delimiter="\t")
     (out / "plan_summary.json").write_text(json.dumps(summary, indent=1))
     return shards, summary

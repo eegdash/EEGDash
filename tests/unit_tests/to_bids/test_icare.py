@@ -255,7 +255,7 @@ def test_a_folder_that_is_not_the_release_is_refused(src, tmp_path):
 
 
 def test_the_channel_table():
-    table = icare._channel_table()
+    table = ICARE(Path(), "2.0").channel_table
     eeg = "Fp1 Fp2 F7 F8 F3 F4 T3 T4 C3 C4 T5 T6 P3 P4 O1 O2 Fz Cz Pz Fpz Oz F9"
     for name in eeg.split():
         assert table.lookup(f"EEG {name}") == (name, "EEG", True), name

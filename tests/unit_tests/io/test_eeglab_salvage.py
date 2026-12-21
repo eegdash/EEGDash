@@ -144,6 +144,16 @@ def test_do_not_silently_discard_reader_options(tmp_path, kwargs):
         get_reader(".set")(path, **kwargs)
 
 
+def test_salvage_reads_a_ragged_channels_tsv(tmp_path):
+    """A row with an extra cell (a trailing tab) is read, as csv read it."""
+    path, expected = _cut(tmp_path)
+    channels = path.with_name("sub-01_task-x_channels.tsv")
+    channels.write_text(channels.read_text().replace("Fz\tEEG\tµV", "Fz\tEEG\tµV\t"))
+    with pytest.warns(RuntimeWarning, match="DataIntegrity"):
+        raw = read_raw_truncated_eeglab(path)
+    assert raw.ch_names == ["Fz", "EOG", "Trig"]
+
+
 def test_reject_units_conflicting_with_eeglab_calibration(tmp_path):
     path, _ = _cut(tmp_path)
     channels = path.with_name("sub-01_task-x_channels.tsv")

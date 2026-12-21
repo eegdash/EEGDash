@@ -269,7 +269,6 @@ print("Train windows:", len(train_indices), "Test windows:", len(test_indices))
 # Materializing arrays is practical here; a much larger cohort should use
 # indexed datasets/lazy loaders rather than duplicating every window in RAM.
 torch.manual_seed(random_state)
-np.random.seed(random_state)
 
 X_train = torch.FloatTensor(np.array([concat_ds[i][0] for i in train_indices]))
 X_test = torch.FloatTensor(np.array([concat_ds[i][0] for i in test_indices]))

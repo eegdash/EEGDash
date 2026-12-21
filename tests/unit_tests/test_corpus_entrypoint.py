@@ -185,9 +185,9 @@ def test_zarr_file_list_refuses_unsafe_paths_and_filters_without_buckets(
     assert file_list.total_bytes == 77
     assert file_list.buckets == ["0", "1"]
     assert file_list.licence_counts == {"CC-BY-NC-4.0": 1, "CC0-1.0": 1}
-    with pytest.raises(ValueError, match=r"no file has the dataset \['ds999'\]"):
+    with pytest.raises(ValueError, match=r"dataset \['ds999'\] not found"):
         corpus.zarr_file_list(datasets=["ds001", "ds999"])
-    with pytest.raises(ValueError, match=r"no file has the bucket \['7'\]"):
+    with pytest.raises(ValueError, match=r"bucket \['7'\] not found"):
         corpus.zarr_file_list(buckets=[7])
 
     corpus = _corpus(monkeypatch, f"path,size,sha256\n../escape.json,1,{H}\n")
@@ -428,7 +428,7 @@ def test_download_zarr_command_refuses_without_the_licences_then_downloads_a_sub
     assert s3.calls == [] and not any(tmp_path.iterdir())
     assert corpus_mod.main([*argv, "--datasets", "ds999", "--accept-licences"]) == 1
     assert capsys.readouterr().out.startswith(
-        "DOWNLOAD REFUSED: eegdash-corpus-v0: no file has the dataset ['ds999']"
+        "DOWNLOAD REFUSED: eegdash-corpus-v0: dataset ['ds999'] not found"
     )
 
     assert corpus_mod.main([*argv, "--datasets", "ds001", "--accept-licences"]) == 0
@@ -609,10 +609,10 @@ def test_zarr_dataset_filters_and_refusals(store):
     for kw, error in [
         ({"datasets": ["ds999901", "ds999999"]}, r"dataset \['ds999999'\]"),
         ({"licences": ["MIT"]}, r"licence \['MIT'\]"),
-        ({"buckets": [0, 9]}, r"no bucket \['9'\]"),
-        ({"buckets": "10"}, r"no bucket \['10'\]"),  # one id, not "1" and "0"
+        ({"buckets": [0, 9]}, r"bucket \['9'\] not found"),
+        ({"buckets": "10"}, r"bucket \['10'\] not found"),  # one id, not "1" and "0"
         ({"buckets": []}, "no bucket matches"),
-        ({"datasets": ["ds999901"], "licences": ["CC-BY-NC-4.0"]}, r"matches .*'\}$"),
+        ({"datasets": ["ds999901"], "licences": ["CC-BY-NC-4.0"]}, "no bucket matches"),
         ({"datasets": ["ds999901"], "buckets": [1]}, "no bucket matches"),
         ({"licence_tier": "commercial", "buckets": [1]}, "no bucket matches"),
     ]:

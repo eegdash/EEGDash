@@ -1,4 +1,3 @@
-import urllib.error
 from pathlib import Path
 
 import pytest
@@ -6,22 +5,6 @@ import pytest
 
 class DummyBase:
     pass
-
-
-def test_human_readable_size():
-    """Test _human_readable_size helper function."""
-    from eegdash.dataset.registry import _human_readable_size
-
-    assert _human_readable_size(None) == "Unknown"
-    assert _human_readable_size(0) == "Unknown"
-    assert _human_readable_size(500) == "500.0 B"
-    assert _human_readable_size(1024) == "1.0 KB"
-    assert _human_readable_size(1024 * 1024) == "1.0 MB"
-    assert _human_readable_size(1024 * 1024 * 1024) == "1.0 GB"
-    assert _human_readable_size(1024 * 1024 * 1024 * 1024) == "1.0 TB"
-    assert _human_readable_size(1024 * 1024 * 1024 * 1024 * 1024) == "1.0 PB"
-    # Test with actual size from API (87.6 GB)
-    assert "GB" in _human_readable_size(94108833435)
 
 
 def test_register_openneuro_datasets(tmp_path: Path):
@@ -70,16 +53,12 @@ def test_dynamic_class_init_with_query_update(tmp_path):
 
     # Register with CSV (no API)
     ns = {}
-    with patch(
-        "eegdash.dataset.registry.fetch_datasets_from_api",
-        return_value=None,
-    ):
-        register_openneuro_datasets(
-            summary_file=str(csv_path),
-            from_api=False,
-            namespace=ns,
-            base_class=DummyBase,
-        )
+    register_openneuro_datasets(
+        summary_file=str(csv_path),
+        from_api=False,
+        namespace=ns,
+        base_class=DummyBase,
+    )
 
     # Get the dynamically created class
     assert "DS_TEST" in ns
@@ -153,33 +132,6 @@ def test_empty_dataset_id_skipped(tmp_path):
     pass
 
 
-def test_api_returns_not_success():
-    """Test _fetch_datasets_from_api returns empty when success=False."""
-    import json
-    from unittest.mock import MagicMock, patch
-
-    from eegdash.dataset.registry import fetch_datasets_from_api
-
-    mock_response_data = json.dumps({"success": False}).encode()
-
-    with (
-        patch("urllib.request.urlopen") as mock_urlopen,
-        patch("eegdash.dataset.registry.get_default_cache_dir") as mock_cache_dir,
-    ):
-        # Ensure cache file does not exist
-        mock_cache_dir.return_value = MagicMock()
-        mock_cache_dir.return_value.__truediv__.return_value.exists.return_value = False
-
-        mock_response = MagicMock()
-        mock_response.read.return_value = mock_response_data
-        mock_response.__enter__ = MagicMock(return_value=mock_response)
-        mock_response.__exit__ = MagicMock(return_value=False)
-        mock_urlopen.return_value = mock_response
-
-        result = fetch_datasets_from_api("https://api.test.com", "testdb")
-        assert result.empty
-
-
 def test_registry_docstring_generation():
     """Test rich docstring generation with various missing fields."""
     import pandas as pd
@@ -232,7 +184,7 @@ def test_registry_registers_all_datasets_no_denylist():
 
     with (
         patch("urllib.request.urlopen") as mock_urlopen,
-        patch("eegdash.dataset.registry.get_default_cache_dir") as mock_cache_dir,
+        patch("eegdash.dataset.snapshot.get_default_cache_dir") as mock_cache_dir,
     ):
         mock_cache_dir.return_value = MagicMock()
         mock_cache_dir.return_value.__truediv__.return_value.exists.return_value = False
@@ -264,7 +216,7 @@ def test_registry_make_init_closure(tmp_path):
 
     with (
         patch("urllib.request.urlopen") as mock_urlopen,
-        patch("eegdash.dataset.registry.get_default_cache_dir") as mock_cache_dir,
+        patch("eegdash.dataset.snapshot.get_default_cache_dir") as mock_cache_dir,
     ):
         mock_cache_dir.return_value = MagicMock()
         mock_cache_dir.return_value.__truediv__.return_value.exists.return_value = False
@@ -287,112 +239,6 @@ def test_registry_make_init_closure(tmp_path):
         obj = DS_Class2(cache_dir="/tmp")
         assert obj.kwargs["query"] == {"dataset": "ds_dyn"}
         assert obj.kwargs["cache_dir"] == "/tmp"
-
-
-@pytest.mark.parametrize(
-    "side_effect",
-    [
-        urllib.error.HTTPError(url="u", code=500, msg="server", hdrs=None, fp=None),
-        RuntimeError("network down"),
-    ],
-    ids=["http-500", "generic-exception"],
-)
-def test_fetch_chart_data_errors_return_empty(side_effect):
-    from unittest.mock import patch
-
-    from eegdash.dataset.registry import fetch_chart_data_from_api
-
-    with patch("urllib.request.urlopen", side_effect=side_effect):
-        df, aggregations = fetch_chart_data_from_api("https://api.test.com", "db")
-    assert df.empty
-    assert aggregations == {}
-
-
-def test_fetch_chart_data_unsuccessful_payload_returns_empty():
-    import json
-    from unittest.mock import MagicMock, patch
-
-    from eegdash.dataset.registry import fetch_chart_data_from_api
-
-    with patch("urllib.request.urlopen") as mock_urlopen:
-        mock_response = MagicMock()
-        mock_response.read.return_value = json.dumps({"success": False}).encode("utf-8")
-        mock_response.__enter__ = MagicMock(return_value=mock_response)
-        mock_response.__exit__ = MagicMock(return_value=False)
-        mock_urlopen.return_value = mock_response
-
-        df, aggregations = fetch_chart_data_from_api("https://api.test.com", "db")
-
-    assert df.empty
-    assert aggregations == {}
-
-
-def test_fetch_chart_data_passes_through_server_rows():
-    """``fetch_chart_data_from_api`` plumbs the server-shaped rows through.
-
-    Field mapping now lives server-side (``chart-data?include=rows`` →
-    ``_build_docs_row``, covered by the server's test suite); this shim
-    just returns ``DatasetSnapshot.build().rows()`` + aggregations.
-    """
-    import json
-    from unittest.mock import MagicMock, patch
-
-    from eegdash.dataset.registry import fetch_chart_data_from_api
-
-    payload = {
-        "success": True,
-        "datasets": [
-            {
-                "dataset_id": "ds_chart_1",
-                "row": {
-                    "dataset": "ds_chart_1",
-                    "source": "openneuro",
-                    "n_subjects": 5,
-                },
-            },
-            {
-                "dataset_id": "ds_chart_2",
-                "row": {
-                    "dataset": "ds_chart_2",
-                    "source": "unknown",
-                    "dataset_title": "Computed title",
-                },
-            },
-        ],
-        "aggregations": {"n_datasets": 2},
-    }
-
-    with patch("urllib.request.urlopen") as mock_urlopen:
-        mock_response = MagicMock()
-        mock_response.read.return_value = json.dumps(payload).encode("utf-8")
-        mock_response.__enter__ = MagicMock(return_value=mock_response)
-        mock_response.__exit__ = MagicMock(return_value=False)
-        mock_urlopen.return_value = mock_response
-
-        df, aggregations = fetch_chart_data_from_api("https://api.test.com", "db")
-
-    assert len(df) == 2
-    assert aggregations == {"n_datasets": 2}
-    assert set(df["dataset"]) == {"ds_chart_1", "ds_chart_2"}
-    assert (
-        df[df["dataset"] == "ds_chart_2"].iloc[0]["dataset_title"] == "Computed title"
-    )
-
-
-def test_fetch_api_error():
-    """Test API fetch failure returns empty DataFrame."""
-    from unittest.mock import MagicMock, patch
-
-    from eegdash.dataset.registry import fetch_datasets_from_api
-
-    with (
-        patch("urllib.request.urlopen", side_effect=Exception("Network down")),
-        patch("eegdash.dataset.registry.get_default_cache_dir") as mock_cache_dir,
-    ):
-        mock_cache_dir.return_value = MagicMock()
-        mock_cache_dir.return_value.__truediv__.return_value.exists.return_value = False
-        df = fetch_datasets_from_api("url", "db", force_refresh=True)
-        assert df.empty
 
 
 def test_register_fallback_to_csv(tmp_path):
@@ -466,7 +312,6 @@ import logging
 import math
 
 import pandas as pd
-import pytest
 
 from eegdash.dataset.registry import (
     _parse_canonical_names,
@@ -758,8 +603,7 @@ def test_registered_classes_are_baseconcatdataset_compatible(tmp_path):
         csv_path, index=False
     )
     ns = {}
-    with patch("eegdash.dataset.registry.fetch_datasets_from_api", return_value=None):
-        register_openneuro_datasets(summary_file=csv_path, namespace=ns)
+    register_openneuro_datasets(summary_file=csv_path, namespace=ns)
 
     classes = [ns["DS_REAL1"], ns["DS_REAL2"]]
     assert classes, "expected datasets to be registered against the real base"

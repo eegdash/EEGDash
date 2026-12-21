@@ -48,7 +48,7 @@ import pandas as pd
 
 from . import downloader
 from .const import CORPUS_EEG_EXTENSIONS, LOCAL_DATASET_ID
-from .corpus_merge import MergeReport, merge_parts
+from .corpus_merge import MergeReport, merge_parts, write_csv
 from .corpus_store import (
     LicenceTermsNotAccepted,
     ZarrCorpusMetadata,
@@ -236,10 +236,7 @@ def write_file_list(root: str | Path, out: str | Path, *, n_jobs: int = 8) -> in
         if f is not None
     ]
     out.parent.mkdir(parents=True, exist_ok=True)
-    with out.open("w", newline="") as file:
-        writer = csv.DictWriter(file, ["path", "size", "sha256"])
-        writer.writeheader()
-        writer.writerows(rows)
+    write_csv(out, rows, ["path", "size", "sha256"])
     return len(rows)
 
 
@@ -661,10 +658,7 @@ class EEGDashCorpus:
         if LOCAL_DATASET_ID.fullmatch(dsid):
             return self._from_disk(dsid), None
         rep = DatasetReport(dsid, state="problem")
-        if self.client is None:
-            from .api import EEGDash  # noqa: PLC0415
-
-            self.client = EEGDash()
+        self._get_client()
         try:
             doc = self.client.get_dataset(dsid)
             query = {"subject": [str(s) for s in subjects]} if subjects else {}

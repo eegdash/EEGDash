@@ -25,10 +25,10 @@ import matplotlib.pyplot as plt
 import mne
 import numpy as np
 import torch
+from braindecode import EEGClassifier
 from braindecode.models import ShallowFBCSPNet
 from sklearn.metrics import balanced_accuracy_score, ConfusionMatrixDisplay
 from sklearn.model_selection import train_test_split
-from torch.utils.data import DataLoader, TensorDataset
 
 from eegdash import EEGDashDataset
 from eegdash.paths import get_default_cache_dir
@@ -119,23 +119,19 @@ print("Training / reserved windows:", train.sum(), test.sum())
 # -----------------------------------------------------------
 torch.manual_seed(42)
 torch.set_num_threads(2)
-loader = DataLoader(
-    TensorDataset(torch.from_numpy(X[train]), torch.from_numpy(y[train]).long()),
-    batch_size=10,
-    shuffle=True,
-)
 model = ShallowFBCSPNet(len(channels), 2, n_times=X.shape[-1], final_conv_length="auto")
-optimizer = torch.optim.AdamW(model.parameters(), lr=0.001, weight_decay=0.01)
-for epoch in range(30):
-    model.train()
-    for signals, targets in loader:
-        optimizer.zero_grad()
-        loss = torch.nn.functional.cross_entropy(model(signals), targets)
-        loss.backward()
-        optimizer.step()
-model.eval()
-with torch.inference_mode():
-    predicted = model(torch.from_numpy(X[test])).argmax(dim=1).numpy()
+clf = EEGClassifier(
+    model,
+    optimizer=torch.optim.AdamW,
+    lr=0.001,
+    optimizer__weight_decay=0.01,
+    batch_size=10,
+    max_epochs=30,
+    train_split=None,  # no validation split: reserved blocks stay unseen
+    iterator_train__drop_last=False,
+    verbose=0,
+)
+predicted = clf.fit(X[train], y[train]).predict(X[test])
 print(
     "Exploratory reserved-block balanced accuracy:",
     balanced_accuracy_score(y[test], predicted),

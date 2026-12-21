@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 
 def test_slice_freq_band_f_min_only():
@@ -86,3 +87,53 @@ def test_reduce_freq_bands():
     result = reduce_freq_bands(f, x, bands)
     assert "low" in result
     assert "high" in result
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "info", "expected"),
+    [
+        (
+            {},
+            {"sfreq": 100.0},
+            (None, None, {"fs": 100.0, "nperseg": 400, "noverlap": 200}),
+        ),
+        (
+            {"fs": None, "window_size_in_sec": 3},
+            {"sfreq": 100.0, "highpass": 1.0, "lowpass": 40.0},
+            (1.0, 40.0, {"fs": 100.0, "nperseg": 300, "noverlap": 150}),
+        ),
+        (
+            {"f_min": 2.0, "f_max": None, "fs": 50.0, "overlap_in_sec": 1},
+            {"sfreq": 100.0, "highpass": 1.0},
+            (2.0, None, {"fs": 50.0, "nperseg": 200, "noverlap": 50}),
+        ),
+        (  # an explicit nperseg leaves the *_in_sec keys untouched
+            {"nperseg": 64, "window_size_in_sec": 3},
+            {"sfreq": 100.0},
+            (None, None, {"nperseg": 64, "window_size_in_sec": 3, "fs": 100.0}),
+        ),
+        (
+            {"noverlap": 10},
+            {"sfreq": 100.0},
+            (None, None, {"noverlap": 10, "fs": 100.0, "nperseg": 400}),
+        ),
+    ],
+)
+def test_set_spectral_default_kwargs(kwargs, info, expected):
+    from eegdash.features.feature_bank.utils import set_spectral_default_kwargs
+
+    f_min, f_max, out = set_spectral_default_kwargs(dict(kwargs), {"info": info})
+    assert (f_min, f_max) == expected[:2]
+    assert out == {**expected[2], "axis": -1}
+
+
+def test_slice_freq_band_both_limits_multidim():
+    from eegdash.features.feature_bank.utils import slice_freq_band
+
+    f = np.linspace(0, 50, 101)
+    x = np.arange(2 * 3 * 101, dtype=float).reshape(2, 3, 101)
+    f_out, x1, x2 = slice_freq_band(f, x, -x, f_min=2, f_max=30)
+    keep = (f >= 2) & (f <= 30)
+    np.testing.assert_array_equal(f_out, f[keep])
+    np.testing.assert_array_equal(x1, x[..., keep])
+    np.testing.assert_array_equal(x2, -x[..., keep])

@@ -379,13 +379,20 @@ def test_no_retry_when_the_id_still_resolves(client_and_session):
     assert session.get.call_count == 1
 
 
-def test_get_dataset_falls_back_to_twin_on_404(client_and_session):
-    """get_dataset takes the id as a URL path segment, not a query filter."""
+@pytest.mark.parametrize(
+    "first", [_resp(None, status_code=404), _resp({"data": None})], ids=["404", "null"]
+)
+def test_get_dataset_falls_back_to_twin_on_404_or_null(client_and_session, first):
+    """The id is a URL path segment; a 404 or a {"data": null} answer is a miss."""
     client, session = client_and_session
-    session.get.side_effect = [
-        _resp(None, status_code=404),
-        _resp({"data": {"dataset_id": "on005506"}}),
-    ]
+    session.get.side_effect = [first, _resp({"data": {"dataset_id": "on005506"}})]
 
     assert client.get_dataset("ds005506") == {"dataset_id": "on005506"}
     assert session.get.call_count == 2
+
+
+def test_get_dataset_without_an_id_asks_nothing(client_and_session):
+    client, session = client_and_session
+
+    assert client.get_dataset("") is None
+    session.get.assert_not_called()

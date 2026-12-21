@@ -108,21 +108,14 @@ def test_discover_builds_matching_args(monkeypatch, tmp_path):
     assert captured["subjects"] == ["01", "02"]
     assert captured["sessions"] == ["01"]
     assert "runs" not in captured
+    assert captured["ignore_json"] is True
 
 
-def test_discover_filters_missing_derivative_and_invalid_extensions(
-    monkeypatch, tmp_path
-):
+def test_discover_relpath_falls_back_to_basename(monkeypatch, tmp_path):
     root = tmp_path / "ds1"
     valid = root / "sub-01" / "eeg" / "sub-01_task-rest_eeg.vhdr"
-    derivative = root / "derivatives" / "sub-01" / "eeg" / "sub-01_task-rest_eeg.vhdr"
-    invalid = root / "sub-01" / "eeg" / "sub-01_task-rest_eeg.json"
-
     valid.parent.mkdir(parents=True)
-    derivative.parent.mkdir(parents=True)
     valid.touch()
-    derivative.touch()
-    invalid.touch()
 
     outside = tmp_path / "outside_task-rest_eeg.vhdr"
     outside.touch()
@@ -130,26 +123,6 @@ def test_discover_filters_missing_derivative_and_invalid_extensions(
     paths = [
         SimpleNamespace(
             fpath=str(valid),
-            datatype="eeg",
-            suffix="eeg",
-            subject="01",
-            session=None,
-            task="rest",
-            run=None,
-            acquisition=None,
-        ),
-        SimpleNamespace(
-            fpath=str(derivative),
-            datatype="eeg",
-            suffix="eeg",
-            subject="01",
-            session=None,
-            task="rest",
-            run=None,
-            acquisition=None,
-        ),
-        SimpleNamespace(
-            fpath=str(invalid),
             datatype="eeg",
             suffix="eeg",
             subject="01",
@@ -184,25 +157,19 @@ def test_discover_filters_missing_derivative_and_invalid_extensions(
     assert outside_record["bids_relpath"] == "outside_task-rest_eeg.vhdr"
 
 
-def test_discover_fallback_glob_after_valueerror(monkeypatch, tmp_path):
+def test_discover_non_numeric_run(tmp_path):
+    """MNE-BIDS lists a non-numeric run (run-5H) instead of raising."""
     root = tmp_path / "ds1"
     eeg_dir = root / "sub-01" / "eeg"
     eeg_dir.mkdir(parents=True)
-    (eeg_dir / "sub-01_task-rest_run-01_eeg.vhdr").touch()
+    (eeg_dir / "sub-01_task-rest_run-5H_eeg.vhdr").touch()
     (eeg_dir / "sub-01_task-rest_eeg.json").touch()
-
-    def fail_find_matching_paths(**_kwargs):
-        raise ValueError("bad entity")
-
-    monkeypatch.setattr(
-        "eegdash.local_bids.find_matching_paths", fail_find_matching_paths
-    )
 
     records = discover_local_bids_records(root, {"dataset": "ds1", "modality": "eeg"})
 
     assert len(records) == 1
     assert records[0]["entities"]["subject"] == "01"
-    assert records[0]["entities"]["run"] == "01"
+    assert records[0]["entities"]["run"] == "5H"
     assert records[0]["storage"]["backend"] == "local"
 
 
@@ -241,3 +208,31 @@ def test_discover_directory_recordings(tmp_path, filters, expected):
         assert record["storage"]["backend"] == "local"
         assert record["storage"]["base"] == str(root)
         assert record["storage"]["raw_key"] == record["bids_relpath"]
+
+
+def test_discover_keeps_sourcedata_drops_derivatives(tmp_path):
+    """ds004802 lists sourcedata/ recordings; derivatives/ ones are skipped."""
+    root = tmp_path / "ds1"
+    kept = "sourcedata/sub-1/eeg/sub-1_task-a_eeg.bdf"
+    for rel in (kept, "derivatives/sub-1/eeg/sub-1_task-a_eeg.bdf"):
+        (root / rel).parent.mkdir(parents=True)
+        (root / rel).touch()
+
+    records = discover_local_bids_records(root, {"dataset": "ds1", "modality": "eeg"})
+    assert [r["bids_relpath"] for r in records] == [kept]
+
+
+def test_discover_matches_extensions_ignoring_case(tmp_path):
+    """*_eeg.EDF is a recording; the _eeg.json and channels.tsv sidecars are not."""
+    root = tmp_path / "ds1"
+    eeg = root / "sub-1" / "eeg"
+    eeg.mkdir(parents=True)
+    for name in (
+        "sub-1_task-a_eeg.EDF",
+        "sub-1_task-a_eeg.json",
+        "sub-1_task-a_channels.tsv",
+    ):
+        (eeg / name).touch()
+
+    records = discover_local_bids_records(root, {"dataset": "ds1", "modality": "eeg"})
+    assert [r["bids_relpath"] for r in records] == ["sub-1/eeg/sub-1_task-a_eeg.EDF"]

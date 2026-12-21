@@ -7,13 +7,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libsndfile1 \
     && rm -rf /var/lib/apt/lists/*
 
+# eegdash pulls braindecode, torch, MNE, MNE-BIDS, scikit-learn and matplotlib;
+# the HPC tutorial's EEGPrep preprocessors also need eegprep.
 RUN pip install --upgrade pip && \
-    pip install \
-      eegdash \
-      braindecode \
-      mne mne-bids \
-      scipy scikit-learn matplotlib pandas \
-      torch torchaudio wfdb
+    pip install eegdash 'eegprep[eeglabio]>=0.2.23,<0.3'
 
 WORKDIR /workspace
 CMD ["python", "--version"]

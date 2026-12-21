@@ -35,7 +35,7 @@ import numpy as np
 from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_absolute_error, root_mean_squared_error
-from sklearn.model_selection import LeaveOneOut
+from sklearn.model_selection import LeaveOneOut, cross_val_predict
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -151,11 +151,9 @@ print("Participant features:", X.shape, "observed targets:", y)
 # evidence on this subset only; a larger one is equally legitimate. The diagonal
 # in the scatter denotes exact prediction, not a fitted regression line.
 
-predicted, baseline = np.empty_like(y), np.empty_like(y)
-for train, test in LeaveOneOut().split(X):
-    model = make_pipeline(StandardScaler(), Ridge(alpha=10))
-    predicted[test] = model.fit(X[train], y[train]).predict(X[test])
-    baseline[test] = DummyRegressor().fit(X[train], y[train]).predict(X[test])
+model = make_pipeline(StandardScaler(), Ridge(alpha=10))
+predicted = cross_val_predict(model, X, y, cv=LeaveOneOut())
+baseline = cross_val_predict(DummyRegressor(), X, y, cv=LeaveOneOut())
 print("Participant MAE:", mean_absolute_error(y, predicted))
 print("Training-mean MAE:", mean_absolute_error(y, baseline))
 # %%

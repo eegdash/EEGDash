@@ -69,7 +69,6 @@ for recording in dataset.datasets:
         np.unique(raw.annotations.description),
     )
 sfreq = dataset.datasets[0].raw.info["sfreq"]
-channels = dataset.datasets[0].raw.ch_names
 
 # %%
 # 3. Create one three-second window per actual imagery trial

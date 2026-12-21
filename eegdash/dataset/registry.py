@@ -8,17 +8,9 @@ from typing import Any, Dict
 
 import pandas as pd
 
-from ..paths import get_default_cache_dir  # noqa: F401 — re-exported for legacy mocks
 from .snapshot import DatasetSnapshot
 
 logger = logging.getLogger(__name__)
-
-# Value tags for the ``name_source`` column — the name-suggester pipeline
-# fills these in; downstream code branches on them to render the
-# "Author (year)" vs "Canonical" rows.
-NAME_SOURCE_CANONICAL = "canonical"
-NAME_SOURCE_AUTHOR_YEAR = "author_year"
-NAME_SOURCE_NONE = "none"
 
 
 def _resolve_author_year(
@@ -32,11 +24,7 @@ def _resolve_author_year(
     explicit_str = str(explicit).strip() if explicit else ""
     if explicit_str:
         return explicit_str
-    if (
-        name_source
-        and name_source.strip().lower() == NAME_SOURCE_AUTHOR_YEAR
-        and raw_aliases
-    ):
+    if name_source and name_source.strip().lower() == "author_year" and raw_aliases:
         return str(raw_aliases[0]).strip() or None
     return None
 
@@ -48,14 +36,11 @@ def _is_valid_alias(name: str) -> bool:
     (hard or soft), because both forms would make ``from eegdash.dataset
     import <name>`` fail with ``SyntaxError``.
     """
-    if not name.isidentifier():
-        return False
-    if keyword.iskeyword(name):
-        return False
-    # `issoftkeyword` added in 3.9; guard for older minors just in case.
-    if getattr(keyword, "issoftkeyword", lambda _s: False)(name):
-        return False
-    return True
+    return (
+        name.isidentifier()
+        and not keyword.iskeyword(name)
+        and not keyword.issoftkeyword(name)
+    )
 
 
 def _parse_canonical_names(raw: Any) -> list[str]:
@@ -94,17 +79,6 @@ def _parse_canonical_names(raw: Any) -> list[str]:
     else:
         items = [p.strip() for p in text.split(",") if p.strip()]
     return list(dict.fromkeys(items))
-
-
-def _human_readable_size(num_bytes: int | float | None) -> str:
-    """Convert bytes to human-readable string."""
-    if num_bytes is None or num_bytes == 0:
-        return "Unknown"
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if abs(num_bytes) < 1024.0:
-            return f"{num_bytes:.1f} {unit}"
-        num_bytes /= 1024.0
-    return f"{num_bytes:.1f} PB"
 
 
 def _make_dataset_init(_dataset: str, base_class: type):
@@ -527,63 +501,3 @@ Examples
 """
 
     return docstring
-
-
-def fetch_datasets_from_api(
-    api_url: str = "https://data.eegdash.org/api",
-    database: str = "eegdash",
-    force_refresh: bool = False,
-) -> pd.DataFrame:
-    """Fetch dataset summaries from API and return as DataFrame.
-
-    .. deprecated:: Shim over :class:`DatasetSnapshot`; new code should use
-       ``DatasetSnapshot.build(...)``.
-
-    Returns
-    -------
-    pandas.DataFrame
-        Empty on full failure (pre-B1 silent-empty contract).
-
-    """
-    snapshot = DatasetSnapshot.build(
-        api_base=api_url, database=database, force_refresh=force_refresh
-    )
-    # Legacy contract: the original implementation did NOT consult the
-    # package CSV as a fallback. The snapshot module does (it is
-    # honest about its data source) — but the shim hides that
-    # tag-it-and-keep-going behaviour so callers that haven't migrated
-    # still see the old empty-on-failure shape. Once every consumer
-    # reads through ``DatasetSnapshot`` directly, this branch can be
-    # deleted along with the shim.
-    if snapshot.source == "package-csv":
-        return pd.DataFrame()
-    return snapshot.rows()
-
-
-def _normalize_tag_value(val):
-    """Normalize tag value, handling both string and list formats from API."""
-    if isinstance(val, list):
-        return ", ".join(val) if val else ""
-    return val or ""
-
-
-def fetch_chart_data_from_api(
-    api_url: str = "https://data.eegdash.org/api",
-    database: str = "eegdash",
-    limit: int = 1000,
-) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """Fetch pre-aggregated chart data from API.
-
-    .. deprecated:: Shim over :class:`DatasetSnapshot`; new code should use
-       ``DatasetSnapshot.build(...)``.
-
-    Returns
-    -------
-    tuple[pandas.DataFrame, dict]
-        Rows and aggregations; empty 2-tuple on full failure (pre-B1 contract).
-
-    """
-    snapshot = DatasetSnapshot.build(api_base=api_url, database=database, limit=limit)
-    if snapshot.source == "package-csv":
-        return pd.DataFrame(), {}
-    return snapshot.rows(), snapshot.aggregations()

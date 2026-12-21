@@ -143,12 +143,11 @@ def test_bids_filename_parsing(tmp_path):
     ds = EEGBIDSDataset(data_dir=ds_dir, dataset="dsParse")
 
     # Verify extraction
-    bp1 = ds._get_bids_path_from_file(str(f1))
-    assert bp1.task == "rest"
-    assert bp1.run == "1"
+    assert ds.get_bids_file_attribute("task", str(f1)) == "rest"
+    assert ds.get_bids_file_attribute("run", str(f1)) == "1"
 
-    bp2 = ds._get_bids_path_from_file(str(f2))
-    assert bp2.task == "ECON"  # Should extract 'ECON' despite missing run separator
+    # Should extract 'ECON' despite missing run separator
+    assert ds.get_bids_file_attribute("task", str(f2)) == "ECON"
 
 
 def test_bids_path_outside_root(tmp_path):

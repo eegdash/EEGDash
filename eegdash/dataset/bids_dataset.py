@@ -19,9 +19,10 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pandas as pd
-from mne_bids import BIDSPath, find_matching_paths, get_entities_from_fname
+from mne_bids import get_entities_from_fname
 from mne_bids.config import ALLOWED_DATATYPE_EXTENSIONS, EPHY_ALLOWED_DATATYPES, reader
 from mne_bids.path import _find_best_candidates
+from mne_bids.tsv_handler import _detect_file_encoding
 
 # Known companion/sidecar files for specific formats (BIDS spec requirement)
 # These files must be downloaded together with the primary file
@@ -36,8 +37,6 @@ _MODALITY_DIR_ALIASES = {
     "nirs": ["nirs", "fnirs"],
     "fnirs": ["nirs", "fnirs"],
 }
-
-_TSV_ENCODINGS = ("utf-8", "cp1252", "latin-1")
 
 
 def position_sidecars(bids_relpath: str, relpaths: Iterable[str]) -> list[str]:
@@ -74,15 +73,12 @@ def position_sidecars(bids_relpath: str, relpaths: Iterable[str]) -> list[str]:
 
 
 def _read_tsv_column(tsv_path: Path, column: str) -> list[str]:
-    """Read a column from a TSV file, trying multiple encodings."""
-    for encoding in _TSV_ENCODINGS:
-        try:
-            return pd.read_csv(tsv_path, sep="\t", encoding=encoding)[column].tolist()
-        except UnicodeDecodeError:
-            continue
-        except Exception:
-            return []
-    return []
+    """Read a column from a TSV file in its detected encoding, or ``[]``."""
+    try:
+        encoding = _detect_file_encoding(tsv_path, chunk_size=None)
+        return pd.read_csv(tsv_path, sep="\t", encoding=encoding)[column].tolist()
+    except Exception:
+        return []
 
 
 def _read_participants_tsv(tsv_path: Path) -> pd.DataFrame | None:
@@ -258,18 +254,13 @@ class EEGBIDSDataset:
         return self.detected_modality == "eeg"
 
     def _init_bids_paths(self) -> None:
-        """Initialize BIDS file paths using mne_bids for fast discovery.
-
-        Uses mne_bids.find_matching_paths() for efficient pattern-based file
-        discovery. Falls back to manual glob search if needed.
+        """Find the recordings of ``self.modalities`` under the dataset root.
 
         When allow_symlinks=True, includes broken symlinks (e.g., git-annex)
         for metadata extraction without requiring actual data files.
 
         Searches across multiple modalities (eeg, meg, ieeg) based on self.modalities.
         """
-        # Initialize cache for BIDSPath objects
-        self._bids_path_cache = {}
         self._bids_entity_cache = {}
 
         # Find all recordings across specified modalities
@@ -302,86 +293,13 @@ class EEGBIDSDataset:
                     modality = "nirs" if part == "fnirs" else part
                     break
 
-            # Use MNE-BIDS to parse all standard entities from the filename.
-            # on_error="warn" tolerates non-standard entity keys that appear
-            # in some real-world datasets.
-            entities = get_entities_from_fname(filepath.name, on_error="warn")
+            # "autofix" tolerates non-standard entity keys (with a warning) and
+            # splits a missing separator: "task-ECONrun-1" -> task ECON, run 1.
+            entities = get_entities_from_fname(filepath.name, on_error="autofix")
 
-            task_val = entities.get("task")
-            run_val = entities.get("run")
-
-            # Sanitize task if it incorrectly absorbed 'run' due to missing
-            # underscore separator in the original filename.
-            # get_entities_from_fname("task-ECONrun-1_eeg.set") -> task="ECONrun"
-            # We want task="ECON", run="1".
-            if task_val and re.search(r"run\d*$", task_val):
-                task_val = re.split(r"run\d*$", task_val)[0]
-                if run_val is None:
-                    run_match = re.search(r"run-([^_/.]*)", filepath.name)
-                    if run_match:
-                        run_val = run_match.group(1)
-
-            self._bids_entity_cache[data_filepath] = {
-                "subject": entities.get("subject"),
-                "session": entities.get("session"),
-                "task": task_val,
-                "acquisition": entities.get("acquisition"),
-                "run": run_val,
-                "processing": entities.get("processing"),
-                "recording": entities.get("recording"),
-                "space": entities.get("space"),
-                "split": entities.get("split"),
-                "description": entities.get("description"),
-                "modality": modality,
-            }
+            self._bids_entity_cache[data_filepath] = {**entities, "modality": modality}
 
         return self._bids_entity_cache[data_filepath]
-
-    def _get_bids_path_from_file(self, data_filepath: str):
-        """Get a BIDSPath object for a data file with caching.
-
-        Parameters
-        ----------
-        data_filepath : str
-            The path to the data file.
-
-        Returns
-        -------
-        BIDSPath
-            The BIDSPath object for the file.
-
-        """
-        if data_filepath not in self._bids_path_cache:
-            filepath = Path(data_filepath)
-            entities = self._get_bids_entities_from_file(data_filepath)
-            task_val = entities.get("task")
-            run_val = entities.get("run")
-
-            # BIDSPath requires run to be numeric or None; preserve the
-            # original non-numeric value in the entity cache for attribute lookups.
-            run_for_bidspath = run_val
-            if run_val is not None and not str(run_val).isdigit():
-                run_for_bidspath = None
-
-            bids_path = BIDSPath(
-                subject=entities.get("subject"),
-                session=entities.get("session"),
-                task=task_val,
-                acquisition=entities.get("acquisition"),
-                run=run_for_bidspath,
-                processing=entities.get("processing"),
-                recording=entities.get("recording"),
-                space=entities.get("space"),
-                split=entities.get("split"),
-                description=entities.get("description"),
-                datatype=entities.get("modality"),
-                extension=filepath.suffix,
-                root=self.bidsdir,
-                check=False,
-            )
-            self._bids_path_cache[data_filepath] = bids_path
-
-        return self._bids_path_cache[data_filepath]
 
     def _get_json_with_inheritance(
         self, data_filepath: str, json_filename: str
@@ -439,15 +357,6 @@ class EEGBIDSDataset:
 
             current_dir = current_dir.parent
 
-        return json_dict
-
-    def _merge_json_inheritance(self, json_files: list[str | Path]) -> dict:
-        """Merge a list of JSON files according to BIDS inheritance."""
-        json_files.reverse()
-        json_dict = {}
-        for f in json_files:
-            with open(f) as fp:
-                json_dict.update(json.load(fp))
         return json_dict
 
     def _get_bids_file_inheritance(
@@ -548,22 +457,6 @@ class EEGBIDSDataset:
             e.g., "ds004477/sub-001/eeg/sub-001_task-PES_eeg.json"
 
         """
-        return self._get_relative_bidspath(filepath)
-
-    def _get_relative_bidspath(self, filepath: str | Path) -> str:
-        """Internal method to get the dataset-relative path for a file.
-
-        Parameters
-        ----------
-        filepath : str or Path
-            The absolute or relative path to a file in the BIDS dataset.
-
-        Returns
-        -------
-        str
-            The path relative to the dataset root, prefixed with the dataset name.
-
-        """
         filepath = Path(filepath)
         try:
             rel_path = filepath.relative_to(self.bidsdir)
@@ -589,18 +482,15 @@ class EEGBIDSDataset:
 
         """
         entities = self._get_bids_entities_from_file(data_filepath)
-
-        direct_attrs = {
-            "subject": entities.get("subject"),
-            "session": entities.get("session"),
-            "task": entities.get("task"),
-            "run": entities.get("run"),
-            "acquisition": entities.get("acquisition"),
-            "modality": entities.get("modality"),
-        }
-
-        if attribute in direct_attrs:
-            return direct_attrs[attribute]
+        if attribute in (
+            "subject",
+            "session",
+            "task",
+            "run",
+            "acquisition",
+            "modality",
+        ):
+            return entities.get(attribute)
 
         # For JSON-based attributes, read the modality-specific JSON file
         # (eeg.json for EEG, meg.json for MEG, ieeg.json for iEEG, nirs.json for NIRS)
@@ -850,9 +740,7 @@ def _match_subject_fallback(subject: str, subj_val: str, index: pd.Index) -> str
     if subject.lower() in lower_map:
         return lower_map[subject.lower()]
 
-    # Extract the part after "sub-"
     bare = subj_val.removeprefix("sub-")
-
     numeric_match = re.search(r"(\d+)$", bare)
     if not numeric_match:
         return None
@@ -860,35 +748,16 @@ def _match_subject_fallback(subject: str, subj_val: str, index: pd.Index) -> str
     digits = numeric_match.group(1)
     prefix = bare[: numeric_match.start()]
     stripped = digits.lstrip("0") or "0"
-
-    # Tier 2: numeric suffix with prefix preserved (e.g., sub-S01 -> sub-S1, sub-S001)
-    if prefix:
-        candidates_prefix = [
-            f"sub-{prefix}{digits}",
-            f"sub-{prefix}{stripped}",
-            f"sub-{prefix}{stripped.zfill(2)}",
-            f"sub-{prefix}{stripped.zfill(3)}",
-            f"sub-{prefix}{stripped.zfill(4)}",
-        ]
-        for candidate in candidates_prefix:
+    numbers = [digits, stripped, *(stripped.zfill(n) for n in (2, 3, 4))]
+    # Tier 2 keeps the prefix (sub-S01 -> sub-S1), tier 3 strips it
+    # (sub-FFE001 -> sub-001); each candidate exactly, then ignoring case.
+    for kept in [prefix] * bool(prefix) + [""]:
+        for number in numbers:
+            candidate = f"sub-{kept}{number}"
             if candidate in index:
                 return candidate
             if candidate.lower() in lower_map:
                 return lower_map[candidate.lower()]
-
-    # Tier 3: numeric suffix with prefix stripped (e.g., sub-FFE001 -> sub-001)
-    candidates_stripped = [
-        f"sub-{digits}",
-        f"sub-{stripped}",
-        f"sub-{stripped.zfill(2)}",
-        f"sub-{stripped.zfill(3)}",
-        f"sub-{stripped.zfill(4)}",
-    ]
-    for candidate in candidates_stripped:
-        if candidate in index:
-            return candidate
-        if candidate.lower() in lower_map:
-            return lower_map[candidate.lower()]
 
     return None
 
@@ -950,50 +819,22 @@ def _find_bids_files(
     all_files = []
 
     for modality in modalities:
-        # First try mne_bids (fast, but skips broken symlinks)
-        if not allow_symlinks:
-            try:
-                paths = find_matching_paths(
-                    bidsdir, datatypes=modality, extensions=extension
-                )
-                if paths:
-                    all_files.extend(
-                        [
-                            str(p.fpath)
-                            for p in paths
-                            if Path(str(p.fpath)).exists()
-                            and "derivatives" not in Path(str(p.fpath)).parts
-                        ]
-                    )
-            except Exception:
-                pass  # Continue to fallback search
-
-        # Fallback: manual glob search (finds symlinks too)
-        # Search for both the modality name and its aliases (e.g., nirs and fnirs)
-        dir_names = _MODALITY_DIR_ALIASES.get(modality, [modality])
-        found = []
-        for dir_name in dir_names:
-            pattern = f"**/{dir_name}/*{extension}"
-            found.extend(bidsdir.glob(pattern))
-
-        # Filter based on validation mode and exclude derivatives
-        valid_files = [
+        # Glob, not find_matching_paths: it also finds broken (git-annex)
+        # symlinks and the fnirs/ alias folders, and everything the latter
+        # finds. Sorted as find_matching_paths sorts, folder name by folder name.
+        found = [
+            f
+            for d in _MODALITY_DIR_ALIASES.get(modality, [modality])
+            for f in sorted(bidsdir.glob(f"**/{d}/*{extension}"), key=str)
+        ]
+        all_files.extend(
             str(f)
             for f in found
             if _is_valid_eeg_file(f, allow_symlinks=allow_symlinks)
             and "derivatives" not in f.parts
-        ]
-        all_files.extend(valid_files)
+        )
 
-    # Remove duplicates while preserving order
-    seen = set()
-    unique_files = []
-    for f in all_files:
-        if f not in seen:
-            seen.add(f)
-            unique_files.append(f)
-
-    return unique_files
+    return list(dict.fromkeys(all_files))  # nirs and fnirs share folders
 
 
 __all__ = ["EEGBIDSDataset"]

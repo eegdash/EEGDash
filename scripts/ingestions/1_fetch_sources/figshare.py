@@ -87,7 +87,7 @@ def search_figshare(
         List of Figshare article dictionaries
 
     """
-    global _figshare_request_count, _figshare_last_request_time
+    global _figshare_last_request_time
 
     base_url = "https://api.figshare.com/v2/articles/search"
 
@@ -126,7 +126,6 @@ def search_figshare(
 
             try:
                 _figshare_last_request_time = time.time()
-                _figshare_request_count += 1
 
                 response = request_response(
                     "post",
@@ -193,7 +192,6 @@ def search_figshare(
 # Rate limiting for Figshare API
 # Figshare recommends max 1 request/second for all users
 # WAF-level rate limiting may kick in before API limits
-_figshare_request_count = 0
 _figshare_last_request_time = 0.0
 # Very conservative rate limit - Figshare has aggressive WAF-level blocking
 # Use longer delays to avoid being blocked
@@ -336,8 +334,6 @@ def peek_zip_contents(
                 return peek_zip_contents(download_url, timeout, max_bytes=262144)
             return None
 
-    except RequestError:
-        return None
     except Exception:
         return None
 
@@ -464,7 +460,7 @@ def get_article_files(article_id: int, max_retries: int = 3) -> list[dict[str, A
         List of file dictionaries with name, size, download_url
 
     """
-    global _figshare_request_count, _figshare_last_request_time
+    global _figshare_last_request_time
 
     url = f"https://api.figshare.com/v2/articles/{article_id}/files"
     headers = _get_headers()
@@ -475,30 +471,18 @@ def get_article_files(article_id: int, max_retries: int = 3) -> list[dict[str, A
         if elapsed < FIGSHARE_RATE_LIMIT_DELAY:
             time.sleep(FIGSHARE_RATE_LIMIT_DELAY - elapsed)
 
-        try:
-            _figshare_last_request_time = time.time()
-            _figshare_request_count += 1
-
-            data, response = request_json("get", url, headers=headers, timeout=30)
-
-            if response and response.status_code == 200 and data is not None:
-                return data
-            elif response and response.status_code in (403, 429):
-                wait_time = (2**attempt) * 3
-                print(
-                    f"\n  Rate limited for files {article_id}, waiting {wait_time}s...",
-                    file=sys.stderr,
-                )
-                time.sleep(wait_time)
-                continue
-            else:
-                return []
-
-        except RequestError:
-            if attempt < max_retries - 1:
-                time.sleep(2**attempt)
-                continue
+        _figshare_last_request_time = time.time()
+        data, response = request_json("get", url, headers=headers, timeout=30)
+        if response and response.status_code == 200 and data is not None:
+            return data
+        if not response or response.status_code not in (403, 429):
             return []
+        wait_time = (2**attempt) * 3
+        print(
+            f"\n  Rate limited for files {article_id}, waiting {wait_time}s...",
+            file=sys.stderr,
+        )
+        time.sleep(wait_time)
 
     return []
 
@@ -514,7 +498,7 @@ def get_article_details(article_id: int, max_retries: int = 3) -> dict[str, Any]
         Detailed article dictionary
 
     """
-    global _figshare_request_count, _figshare_last_request_time
+    global _figshare_last_request_time
 
     url = f"https://api.figshare.com/v2/articles/{article_id}"
     headers = _get_headers()
@@ -525,51 +509,25 @@ def get_article_details(article_id: int, max_retries: int = 3) -> dict[str, Any]
         if elapsed < FIGSHARE_RATE_LIMIT_DELAY:
             time.sleep(FIGSHARE_RATE_LIMIT_DELAY - elapsed)
 
-        try:
-            _figshare_last_request_time = time.time()
-            _figshare_request_count += 1
-
-            data, response = request_json("get", url, headers=headers, timeout=30)
-
-            if response and response.status_code == 200 and data is not None:
-                return data
-            elif response and response.status_code == 403:
-                # Rate limited - exponential backoff
-                wait_time = (2**attempt) * 5  # 5, 10, 20 seconds
-                print(
-                    f"\n  Rate limited (403) for article {article_id}, "
-                    f"waiting {wait_time}s (attempt {attempt + 1}/{max_retries})...",
-                    file=sys.stderr,
-                )
-                time.sleep(wait_time)
-                continue
-            elif response and response.status_code == 429:
-                # Too Many Requests - longer backoff
-                wait_time = (2**attempt) * 10  # 10, 20, 40 seconds
-                print(
-                    f"\n  Too many requests (429) for article {article_id}, "
-                    f"waiting {wait_time}s (attempt {attempt + 1}/{max_retries})...",
-                    file=sys.stderr,
-                )
-                time.sleep(wait_time)
-                continue
-            else:
-                status = response.status_code if response else "no response"
-                print(
-                    f"\n  Warning: Error {status} for article {article_id}",
-                    file=sys.stderr,
-                )
-                return {}
-
-        except RequestError as e:
+        _figshare_last_request_time = time.time()
+        data, response = request_json("get", url, headers=headers, timeout=30)
+        if response and response.status_code == 200 and data is not None:
+            return data
+        if not response or response.status_code not in (403, 429):
+            status = response.status_code if response else "no response"
             print(
-                f"\n  Warning: Request error for article {article_id}: {e}",
+                f"\n  Warning: Error {status} for article {article_id}",
                 file=sys.stderr,
             )
-            if attempt < max_retries - 1:
-                time.sleep(2**attempt)
-                continue
             return {}
+        # 403 is Figshare's rate limit: 5, 10, 20 s; 429: 10, 20, 40 s.
+        wait_time = (2**attempt) * (5 if response.status_code == 403 else 10)
+        print(
+            f"\n  Rate limited ({response.status_code}) for article {article_id}, "
+            f"waiting {wait_time}s (attempt {attempt + 1}/{max_retries})...",
+            file=sys.stderr,
+        )
+        time.sleep(wait_time)
 
     print(
         f"\n  Warning: Max retries exceeded for article {article_id}",

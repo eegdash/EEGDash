@@ -52,6 +52,18 @@ def _aliased(query: dict[str, Any] | None, key: str) -> dict[str, Any] | None:
     return None if swapped is None else {**query, key: swapped}
 
 
+def _with_twin(fetch, query, key: str):
+    """``fetch(query)``, retried once with the NEMAR twin id(s) when it finds nothing."""
+    found = fetch(query)
+    alias = None if found else _aliased(query, key)
+    return found if alias is None else fetch(alias)
+
+
+def _payload(data: Any) -> Any:
+    """The ``data`` list of an API response (some endpoints return a bare list)."""
+    return data.get("data", []) if isinstance(data, dict) else data
+
+
 def _make_session(auth_token: str | None = None) -> requests.Session:
     """Create session with retry strategy."""
     session = requests.Session()
@@ -80,6 +92,13 @@ class EEGDashAPIClient:
     auth_token : str, optional
         Auth token for admin write operations.
 
+    Notes
+    -----
+    A query by an OpenNeuro ``dataset``/``dataset_id`` that finds nothing is
+    retried once against its NEMAR twin, so code written against a ``ds`` id
+    keeps working after that id is retired in favour of the NEMAR re-host.
+    Ids that still resolve are never rewritten.
+
     """
 
     def __init__(
@@ -94,6 +113,23 @@ class EEGDashAPIClient:
         self.database = database
         self._session = _make_session(auth_token or os.getenv("EEGDASH_API_TOKEN"))
 
+    def _call(self, method, path, *, timeout=30, missing_ok=False, **kwargs):
+        """Send one request to ``{api_url}/{path}``; its JSON, or None on a 404."""
+        resp = getattr(self._session, method)(
+            f"{self.api_url}/{path}", timeout=timeout, **kwargs
+        )
+        if missing_ok and resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return resp.json()
+
+    def _get(self, path, query=None, *, timeout=30, **params):
+        """GET ``api/{database}/{path}``, filtered by *query* when given."""
+        if query:
+            params["filter"] = json.dumps(query)
+        url = f"api/{self.database}/{path}"
+        return self._call("get", url, timeout=timeout, params=params)
+
     def find(
         self,
         query: dict[str, Any] | None = None,
@@ -101,57 +137,25 @@ class EEGDashAPIClient:
         skip: int | None = None,
         **kwargs,
     ) -> list[dict[str, Any]]:
-        """Query records. Auto-paginates if no limit specified.
+        """Query records. Auto-paginates if no limit specified."""
+        return _with_twin(
+            lambda q: self._find_records(q, limit, skip), query, "dataset"
+        )
 
-        A ``dataset`` filter naming an OpenNeuro id that returns nothing is
-        retried once against its NEMAR twin, so code written against a
-        ``ds`` id keeps working after that id is retired in favour of the
-        NEMAR re-host. Ids that still resolve are never rewritten.
-        """
-        results = self._find_records(query, limit=limit, skip=skip)
-        if not results:
-            alias = _aliased(query, "dataset")
-            if alias is not None:
-                results = self._find_records(alias, limit=limit, skip=skip)
-        return results
-
-    def _find_records(
-        self,
-        query: dict[str, Any] | None = None,
-        limit: int | None = None,
-        skip: int | None = None,
-    ) -> list[dict[str, Any]]:
-        """Single-shot record query with no twin fallback."""
-        params: dict[str, Any] = {}
-        if query:
-            params["filter"] = json.dumps(query)
-        if skip:
-            params["skip"] = skip
-
-        url = f"{self.api_url}/api/{self.database}/records"
-
+    def _find_records(self, query, limit, skip) -> list[dict[str, Any]]:
         if limit is not None:
-            params["limit"] = limit
-            resp = self._session.get(url, params=params, timeout=30)
-            resp.raise_for_status()
-            return resp.json().get("data", [])
-
-        # Auto-paginate
+            params = {"skip": skip, "limit": limit} if skip else {"limit": limit}
+            return _payload(self._get("records", query, **params))
         all_records: list[dict] = []
         page_skip = skip or 0
         while True:
-            resp = self._session.get(
-                url, params={**params, "limit": 1000, "skip": page_skip}, timeout=60
+            records = _payload(
+                self._get("records", query, timeout=60, limit=1000, skip=page_skip)
             )
-            resp.raise_for_status()
-            records = resp.json().get("data", [])
-            if not records:
-                break
             all_records.extend(records)
             if len(records) < 1000:
-                break
+                return all_records
             page_skip += 1000
-        return all_records
 
     def find_one(
         self, query: dict[str, Any] | None = None, **kwargs
@@ -161,102 +165,42 @@ class EEGDashAPIClient:
         return results[0] if results else None
 
     def get_dataset(self, dataset_id: str) -> dict[str, Any] | None:
-        """Fetch a dataset document by ID.
-
-        A retired OpenNeuro id falls back to its NEMAR twin (see
-        :func:`_nemar_twin`) so existing references keep resolving.
-        """
-        doc = self._get_dataset_doc(dataset_id)
-        if doc is None:
-            twin = _nemar_twin(dataset_id)
-            if twin is not None:
-                doc = self._get_dataset_doc(twin)
-        return doc
-
-    def _get_dataset_doc(self, dataset_id: str) -> dict[str, Any] | None:
-        """Single-shot dataset fetch with no twin fallback."""
-        resp = self._session.get(
-            f"{self.api_url}/api/{self.database}/datasets/{dataset_id}", timeout=30
-        )
-        if resp.status_code == 404:
-            return None
-        resp.raise_for_status()
-        return resp.json().get("data")
+        """Fetch a dataset document by ID (or its NEMAR twin's), else ``None``."""
+        for ds_id in filter(None, (dataset_id, _nemar_twin(dataset_id))):
+            doc = self._call(
+                "get", f"api/{self.database}/datasets/{ds_id}", missing_ok=True
+            )
+            # a 404 and a {"data": null} answer both fall through to the twin
+            data = doc and doc.get("data")
+            if data is not None:
+                return data
+        return None
 
     def find_datasets(
         self, query: dict[str, Any] | None = None, limit: int = 1000
     ) -> list[dict[str, Any]]:
-        """Find datasets matching query.
-
-        A ``dataset_id`` filter that returns nothing is retried against its
-        NEMAR twin, mirroring :meth:`find`.
-        """
-        results = self._find_dataset_docs(query, limit=limit)
-        if not results:
-            alias = _aliased(query, "dataset_id")
-            if alias is not None:
-                results = self._find_dataset_docs(alias, limit=limit)
-        return results
-
-    def _find_dataset_docs(
-        self, query: dict[str, Any] | None = None, limit: int = 1000
-    ) -> list[dict[str, Any]]:
-        """Single-shot dataset query with no twin fallback."""
-        params: dict[str, Any] = {"limit": limit}
-        if query:
-            params["filter"] = json.dumps(query)
-
-        resp = self._session.get(
-            f"{self.api_url}/api/{self.database}/datasets", params=params, timeout=60
+        """Find datasets matching query."""
+        return _with_twin(
+            lambda q: _payload(self._get("datasets", q, timeout=60, limit=limit)),
+            query,
+            "dataset_id",
         )
-        resp.raise_for_status()
-        data = resp.json()
-        if isinstance(data, dict):
-            return data.get("data", [])
-        return data
 
     def count_documents(self, query: dict[str, Any] | None = None, **kwargs) -> int:
-        """Count documents matching query.
-
-        A zero count for an OpenNeuro ``dataset`` id is retried against its
-        NEMAR twin, mirroring :meth:`find`.
-        """
-        count = self._count_documents(query)
-        if count == 0:
-            alias = _aliased(query, "dataset")
-            if alias is not None:
-                count = self._count_documents(alias)
-        return count
-
-    def _count_documents(self, query: dict[str, Any] | None = None) -> int:
-        """Single-shot count with no twin fallback."""
-        params = {"filter": json.dumps(query)} if query else {}
-        resp = self._session.get(
-            f"{self.api_url}/api/{self.database}/count", params=params, timeout=30
+        """Count documents matching query."""
+        return _with_twin(
+            lambda q: self._get("count", q).get("count", 0), query, "dataset"
         )
-        resp.raise_for_status()
-        return resp.json().get("count", 0)
 
     def list_corpora(self) -> list[dict[str, Any]]:
         """List public curated corpora hosted by the EEGDash server."""
-        resp = self._session.get(
-            f"{self.api_url}/api/{self.database}/corpora", timeout=30
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        if isinstance(data, dict):
-            return data.get("data", [])
-        return data
+        return _payload(self._call("get", f"api/{self.database}/corpora"))
 
     def get_corpus(self, corpus_id: str) -> dict[str, Any] | None:
         """Fetch a single curated corpus manifest by ID, or ``None`` if not found."""
-        resp = self._session.get(
-            f"{self.api_url}/api/{self.database}/corpora/{corpus_id}", timeout=30
+        data = self._call(
+            "get", f"api/{self.database}/corpora/{corpus_id}", missing_ok=True
         )
-        if resp.status_code == 404:
-            return None
-        resp.raise_for_status()
-        data = resp.json()
         if isinstance(data, dict) and "data" in data:
             return data["data"]
         return data
@@ -268,96 +212,49 @@ class EEGDashAPIClient:
         artifact pointers, and ``external_artifacts`` (including pre-converted
         Zarr store / AWS S3 file-list pointers when hosted).
         """
-        resp = self._session.get(
-            f"{self.api_url}/api/{self.database}/corpora/{corpus_id}/bundle",
-            timeout=30,
+        return self._call(
+            "get", f"api/{self.database}/corpora/{corpus_id}/bundle", missing_ok=True
         )
-        if resp.status_code == 404:
-            return None
-        resp.raise_for_status()
-        return resp.json()
 
     def insert_one(self, record: dict[str, Any]) -> str:
         """Insert single record (requires auth)."""
-        resp = self._session.post(
-            f"{self.api_url}/admin/{self.database}/records", json=record, timeout=30
-        )
-        resp.raise_for_status()
-        return resp.json().get("insertedId", "")
+        path = f"admin/{self.database}/records"
+        return self._call("post", path, json=record).get("insertedId", "")
 
     def insert_many(self, records: list[dict[str, Any]]) -> int:
         """Insert multiple records (requires auth)."""
-        resp = self._session.post(
-            f"{self.api_url}/admin/{self.database}/records/bulk",
-            json=records,
-            timeout=60,
-        )
-        resp.raise_for_status()
-        return resp.json().get("insertedCount", 0)
+        path = f"admin/{self.database}/records/bulk"
+        data = self._call("post", path, json=records, timeout=60)
+        return data.get("insertedCount", 0)
 
     def update_many(
         self, query: dict[str, Any], update: dict[str, Any]
     ) -> tuple[int, int]:
-        """Update records matching query (requires auth).
+        """Update records matching *query* with *update* (``$set``; requires auth).
 
-        Parameters
-        ----------
-        query : dict
-            Filter query to match records.
-        update : dict
-            Fields to set (wrapped in $set automatically).
-
-        Returns
-        -------
-        tuple of (matched_count, modified_count)
-
+        Returns ``(matched_count, modified_count)``.
         """
-        resp = self._session.patch(
-            f"{self.api_url}/admin/{self.database}/records",
+        data = self._call(
+            "patch",
+            f"admin/{self.database}/records",
             json={"filter": query, "update": update},
             timeout=60,
         )
-        resp.raise_for_status()
-        data = resp.json()
         return data.get("matched_count", 0), data.get("modified_count", 0)
 
     def update_dataset(self, dataset_id: str, update: dict[str, Any]) -> int:
-        """Update dataset metadata (requires auth).
+        """Update dataset metadata with *update* (``$set``; requires auth).
 
-        Parameters
-        ----------
-        dataset_id : str
-            The dataset identifier.
-        update : dict
-            Fields to update (will be wrapped in $set automatically).
-
-        Returns
-        -------
-        int
-            Modified count (1 or 0).
-
+        Returns the modified count (1 or 0).
         """
-        resp = self._session.patch(
-            f"{self.api_url}/admin/{self.database}/datasets/{dataset_id}",
-            json={"update": update},
-            timeout=30,
-        )
-        resp.raise_for_status()
-        data = resp.json()
+        path = f"admin/{self.database}/datasets/{dataset_id}"
+        data = self._call("patch", path, json={"update": update})
         return data.get("modified_count", 0)
 
     def upsert_many(self, records: list[dict[str, Any]]) -> dict[str, int]:
-        """Upsert multiple records (requires auth).
-
-        New endpoint that uses bulk upsert based on dataset+bidspath.
-        """
-        resp = self._session.post(
-            f"{self.api_url}/admin/{self.database}/records/upsert",
-            json=records,
-            timeout=60,
-        )
-        resp.raise_for_status()
-        data = resp.json()
+        """Upsert multiple records on dataset+bidspath (requires auth)."""
+        path = f"admin/{self.database}/records/upsert"
+        data = self._call("post", path, json=records, timeout=60)
         return {
             "inserted_count": data.get("inserted_count", 0),
             "updated_count": data.get("updated_count", 0),

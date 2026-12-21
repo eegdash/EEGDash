@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import warnings
 from collections.abc import Callable
 from typing import Dict, List
 
@@ -30,25 +31,10 @@ from braindecode.datasets.base import (
     _build_windowed_repr,
 )
 
-from ..logging import logger
-
 __all__ = [
     "FeaturesDataset",
     "FeaturesConcatDataset",
 ]
-
-
-def _build_features_repr(
-    cls_name, n_windows, mne_obj, crop_inds, description, metadata, features
-):
-    """Build repr for FeaturesDataset."""
-    b = _build_windowed_repr(
-        cls_name, n_windows, mne_obj, crop_inds, description, metadata
-    )
-    if features is not None:
-        feature_names = ", ".join(f"{f}" for f in features.columns)
-        b.add_row("features", feature_names)
-    return b
 
 
 class FeaturesDataset(RecordDataset):
@@ -139,32 +125,10 @@ class FeaturesDataset(RecordDataset):
         self.y = metadata.loc[:, "target"].to_list()
 
     def __getitem__(self, index: int) -> tuple[np.ndarray, int, list]:
-        r"""Returns a single sample and its corresponding label and metadata.
+        r"""Return the feature vector ``X``, target ``y`` and ``crop_inds`` of a window.
 
-        Parameters
-        ----------
-        index : int
-            Index of the sample to retrieve.
-
-        Returns
-        -------
-        X : numpy.ndarray of shape (n_features,)
-            Feature vector corresponding to the requested index.
-        y : int
-            Target label or class associated with the sample.
-        crop_inds : list of int
-            Trial-related indices for the window.
-
-        Notes
-        -----
-        - If a transformation function was provided at initialization, it is
-        applied to ``X`` before returning.
-        - This method enables indexing of the dataset object using square brackets.
-
-        Examples
-        --------
-        >>> X, y, crop_inds = dataset[42]
-
+        ``X`` has shape ``(n_features,)``; the ``transform`` given at
+        initialization, if any, is applied to it.
         """
         crop_inds = self.crop_inds[index].tolist()
         X = self.features.iloc[index].to_numpy()
@@ -176,91 +140,29 @@ class FeaturesDataset(RecordDataset):
         return X, y, crop_inds
 
     def __len__(self) -> int:
-        r"""Returns the number of samples in the dataset.
-
-        Returns
-        -------
-        int
-            The total number of samples.
-
-        """
         return len(self.features.index)
 
     def _build_repr(self):
-        r"""Returns a textual representation of the dataset.
-
-        Returns
-        -------
-        str
-            A textual representation of the dataset.
-
-        """
-        return _build_features_repr(
+        b = _build_windowed_repr(
             type(self).__name__,
             len(self),
             self.raw_info,
             self.crop_inds,
             self.description,
             self.metadata,
-            self.features,
         )
+        b.add_row("features", ", ".join(map(str, self.features.columns)))
+        return b
 
 
-def _compute_stats(
-    ds: FeaturesDataset,
-    return_count: bool = False,
-    return_mean: bool = False,
-    return_var: bool = False,
-    ddof: int = 1,
-    numeric_only: bool = False,
-) -> tuple:
-    r"""Compute basic feature statistics for a single
-    :class:`~eegdash.features.datasets.FeaturesDataset`.
-
-    Depending on the specified flags, this function computes and returns
-    the count, mean, and/or variance of all numeric features in the dataset.
-
-    Parameters
-    ----------
-    ds : FeaturesDataset
-        The dataset containing feature values in a pandas DataFrame.
-    return_count : bool, default=False
-        If True, include the feature counts.
-    return_mean : bool, default=False
-        If True, include the feature means.
-    return_var : bool, default=False
-        If True, include the feature variances.
-    ddof : int, default=1
-        Delta degrees of freedom for variance computation.
-    numeric_only : bool, default=False
-        Whether to include only numeric columns in the computation.
-
-    Returns
-    -------
-    tuple of pandas.Series
-        A tuple containing one or more pandas Series, in the order of the
-        requested statistics (count, mean, var). Each Series has feature
-        names as its index.
-
-    Examples
-    --------
-    >>> stats = _compute_stats(dataset, return_mean=True, return_var=True)
-    >>> len(stats)
-    2
-    >>> stats[0].head()
-    feature_1    0.12
-    feature_2    0.34
-    dtype: float64
-
-    """
-    res = []
-    if return_count:
-        res.append(ds.features.count(numeric_only=numeric_only))
-    if return_mean:
-        res.append(ds.features.mean(numeric_only=numeric_only))
-    if return_var:
-        res.append(ds.features.var(ddof=ddof, numeric_only=numeric_only))
-    return tuple(res)
+def _feature_stats(ds: FeaturesDataset, numeric_only: bool) -> tuple:
+    """Count, mean and variance (``ddof=0``) of each feature column of ``ds``."""
+    f = ds.features
+    return (
+        f.count(numeric_only=numeric_only),
+        f.mean(numeric_only=numeric_only),
+        f.var(ddof=0, numeric_only=numeric_only),
+    )
 
 
 def _pooled_var(
@@ -310,144 +212,70 @@ def _pooled_var(
     return count, mean, var
 
 
+def _features_inplace(method: str) -> Callable:
+    """Make a method calling ``pandas.DataFrame.<method>`` in place on every
+    dataset's features; ``inplace=False`` raises ``ValueError``.
+    """
+
+    def apply(self, *args, **kwargs) -> None:
+        if kwargs.get("inplace", True) is False:
+            raise ValueError(
+                f"{method}() operates in-place and does not support inplace=False. "
+                f"Remove the inplace argument or set it to True."
+            )
+        kwargs["inplace"] = True
+        for ds in self.datasets:
+            getattr(ds.features, method)(*args, **kwargs)
+
+    apply.__name__ = method
+    apply.__qualname__ = f"FeaturesConcatDataset.{method}"
+    apply.__doc__ = (
+        f"Apply :meth:`pandas.DataFrame.{method}` in place to the features of "
+        f"every dataset (``inplace`` is always True)."
+    )
+    return apply
+
+
 class FeaturesConcatDataset(BaseConcatDataset):
     r"""A concatenated dataset composed of multiple :class:`FeaturesDataset` objects.
 
-    This class manages a collection of :class:`FeaturesDataset` instances and
-    provides an interface for treating them as a single, unified dataset.
-    Supports concatenation, splitting, saving, and performing DataFrame-like
-    operations across all contained datasets.
-
-    Parameters
-    ----------
-    list_of_ds : list of FeaturesDataset or None, optional
-        A list of :class:`FeaturesDataset` objects to concatenate.
-        If a list of :class:`FeaturesConcatDataset` objects is provided,
-        all contained datasets are automatically flattened into a single list.
-    target_transform : callable or None, optional
-        A function to apply to target values before they are returned.
-
-    Attributes
-    ----------
-    datasets : list of FeaturesDataset
-        The list of individual datasets contained in this object.
-    target_transform : callable or None
-        Optional transform applied to target labels.
+    A :class:`braindecode.datasets.BaseConcatDataset` (same constructor
+    arguments) that adds DataFrame-like operations across all contained
+    datasets: statistics, z-scoring, in-place pandas methods, joining and
+    conversion to a single table. Nested concat datasets are flattened.
 
     """
-
-    def __init__(
-        self,
-        list_of_ds: list[FeaturesDataset] | None = None,
-        target_transform: Callable | None = None,
-    ):
-        # if a list of FeaturesConcatDataset is provided, get all the individual datasets
-        if list_of_ds and isinstance(list_of_ds[0], FeaturesConcatDataset):
-            list_of_ds = [d for ds in list_of_ds for d in ds.datasets]
-        super().__init__(list_of_ds)
-
-        self.target_transform = target_transform
 
     def split(
         self,
         by: str | list[int] | list[list[int]] | dict[str, list[int]],
     ) -> dict[str, FeaturesConcatDataset]:
-        r"""Split the concatenated dataset into multiple subsets.
+        r"""Split the dataset as :meth:`braindecode.datasets.BaseConcatDataset.split`.
 
-        This method allows flexible splitting of the concatenated dataset into
-        several :class:`FeaturesConcatDataset` objects based on a metadata field,
-        explicit indices, or custom grouping definitions.
-
-        Parameters
-        ----------
-        by : str or list of int or list of list of int or dict of {str: list of int}
-            Defines how the dataset is split:
-
-            * **str** — Name of a column in the dataset description.
-              Each unique value in that column defines a separate split.
-            * **list of int** — Indices of datasets to include in one split.
-            * **list of list of int** — A list of groups of indices, where each sub-list
-              defines one split.
-            * **dict of {str: list of int}** — Explicit mapping of split names to
-              lists of dataset indices.
-
-        Returns
-        -------
-        dict[str, FeaturesConcatDataset]
-            A dictionary where each key is the split name (or index)
-            and each value is a :class:`FeaturesConcatDataset` containing
-            the corresponding subset of datasets.
+        ``by`` is a description column name, a (list of) list of dataset
+        indices, or a dict mapping split names to lists of dataset indices.
+        Splitting by a column raises ``ValueError`` if a dataset has no value
+        in it. Each split is a :class:`FeaturesConcatDataset` that keeps
+        ``target_transform``.
 
         Examples
         --------
-        >>> # Split by a metadata column (str)
-        >>> splits = concat_ds.split(by='subject_id')
-        >>> list(splits.keys())
-        ['subj_01', 'subj_02', 'subj_03']
-        >>> splits['subj_01']
-        <FeaturesConcatDataset>
-
-        >>> # Split by explicit indices (list of int)
-        >>> splits = concat_ds.split(by=[0, 2, 4])
-        >>> splits["0"]
-        <FeaturesConcatDataset>
-
-        >>> # Split by groups of indices (list of list of int)
-        >>> splits = concat_ds.split(by=[[0, 1], [2, 3], [4, 5]])
-        >>> list(splits.keys())
-        ['0', '1', '2']
-
-        >>> # Split by custom mapping (dict)
-        >>> splits = concat_ds.split(by={'train': [0, 1, 2], 'test': [3, 4]})
-        >>> splits["train"], splits["test"]
-        (<FeaturesConcatDataset>, <FeaturesConcatDataset>)
-
-        Notes
-        -----
-        The resulting splits inherit the same ``target_transform`` as the original
-        dataset. Splitting by a string requires that ``self.description`` contains
-        the specified column.
+        >>> splits = concat_ds.split(by="subject_id")
+        >>> splits = concat_ds.split(by={"train": [0, 1, 2], "test": [3, 4]})
 
         """
-        if isinstance(by, str):
-            split_ids = {
-                k: list(v) for k, v in self.description.groupby(by).groups.items()
-            }
-        elif isinstance(by, dict):
-            split_ids = by
-        else:
-            # assume list(int)
-            if not isinstance(by[0], list):
-                by = [by]
-            # assume list(list(int))
-            split_ids = {split_i: split for split_i, split in enumerate(by)}
-
         return {
-            str(split_name): FeaturesConcatDataset(
-                [self.datasets[ds_ind] for ds_ind in ds_inds],
-                target_transform=self.target_transform,
+            name: FeaturesConcatDataset(
+                split.datasets, target_transform=self.target_transform
             )
-            for split_name, ds_inds in split_ids.items()
+            for name, split in super().split(by).items()
         }
 
     def get_metadata(self) -> pd.DataFrame:
-        r"""Return a concatenated metadata DataFrame from all contained datasets.
+        r"""Return the window metadata of all datasets in one DataFrame.
 
-        Collects the metadata of each :class:`FeaturesDataset` contained in
-        the :class:`FeaturesConcatDataset` and concatenates them into a single
-        pandas DataFrame, adding each dataset's description entries as
-        additional columns in the resulting DataFrame.
-
-        Returns
-        -------
-        pandas.DataFrame
-            Combined metadata from all contained datasets.
-            Each row corresponds to a single sample from one of the underlying
-            :class:`FeaturesDataset` objects.
-            Columns include both window-level metadata (e.g., ``target``,
-            ``i_window_in_trial``, ``i_start_in_trial``, ``i_stop_in_trial``)
-            and dataset-level description fields (e.g., ``subject_id``,
-            ``session``, etc.).
+        Each dataset's description entries are added as columns (overriding
+        window metadata columns of the same name).
 
         Raises
         ------
@@ -456,80 +284,38 @@ class FeaturesConcatDataset(BaseConcatDataset):
             of :class:`FeaturesDataset`.
 
         """
-        if not all([isinstance(ds, FeaturesDataset) for ds in self.datasets]):
-            non_conforming = [
-                (i, type(ds).__name__)
-                for i, ds in enumerate(self.datasets)
-                if not isinstance(ds, FeaturesDataset)
-            ]
+        non_conforming = [
+            (i, type(ds).__name__)
+            for i, ds in enumerate(self.datasets)
+            if not isinstance(ds, FeaturesDataset)
+        ]
+        if non_conforming:
             raise TypeError(
                 f"All datasets must be FeaturesDataset to access .metadata. "
                 f"Non-conforming datasets: {non_conforming}."
             )
-
-        all_dfs = list()
-        for ds in self.datasets:
-            df = ds.metadata.copy()
-            for k, v in ds.description.items():
-                df[k] = v
-            all_dfs.append(df)
-
-        return pd.concat(all_dfs)
+        return pd.concat([ds.metadata.assign(**ds.description) for ds in self.datasets])
 
     def save(self, path: str, overwrite: bool = False, offset: int = 0) -> None:
         r"""Save the concatenated dataset to a directory.
 
-        Each contained :class:`FeaturesDataset` is saved in its own
-        numbered subdirectory within the specified ``path``. The resulting
-        structure is compatible with later reloading using
-        :func:`serialization.load_features_concat_dataset`.
-
-        **Directory structure example**::
-
-            path/
-                0/
-                    0-feat.safetensors
-                    metadata_df.pkl
-                    description.json
-                    ...
-                1/
-                    1-feat.safetensors
-                    ...
+        Same layout and arguments as
+        :meth:`braindecode.datasets.BaseConcatDataset.save`: one numbered
+        subdirectory per dataset, with ``{i}-feat.safetensors`` (the features)
+        and, if available, ``raw-info.fif`` in place of the signal FIF, and
+        ``features_kwargs.json`` next to the other ``*_kwargs.json`` files.
+        Reload with :func:`~eegdash.features.serialization.load_features_concat_dataset`.
 
         Parameters
         ----------
         path : str
-            Path to the parent directory where the dataset should be saved.
-            The directory will be created if it does not exist.
+            Parent directory, created if it does not exist.
         overwrite : bool, default=False
-            If True, existing subdirectories that conflict with the new ones
-            are removed before saving.
+            If True, replace existing subdirectories that conflict with the new
+            ones; otherwise raise ``FileExistsError``.
         offset : int, default=0
-            Integer offset added to subdirectory names. Useful when saving
-            datasets in chunks or continuing a previous save session.
-
-        Raises
-        ------
-        ValueError
-            If the concatenated dataset is empty.
-        FileExistsError
-            If a subdirectory already exists and ``overwrite`` is False.
-
-        Warns
-        -----
-        UserWarning
-            If the number of saved subdirectories does not match the number
-            of existing ones, or if unrelated files remain in the directory.
-
-        Notes
-        -----
-        Each subdirectory contains:
-
-        - ``*-feat.safetensors`` — feature DataFrame for that dataset.
-        - ``metadata_df.pkl`` — corresponding metadata.
-        - ``description.json`` — dataset-level metadata.
-        - ``raw_info.pkl`` — recording information (optional).
-        - ``*_kwargs.json`` — preprocessing parameters.
+            Integer added to subdirectory names, to save a large dataset in
+            chunks.
 
         """
         if len(self.datasets) == 0:
@@ -538,143 +324,53 @@ class FeaturesConcatDataset(BaseConcatDataset):
                 "(self.datasets is empty). Make sure feature extraction was "
                 "produced for at least one recording."
             )
-        path_contents = os.listdir(path)
-        n_sub_dirs = len([os.path.isdir(os.path.join(path, e)) for e in path_contents])
-        for i_ds, ds in enumerate(self.datasets):
-            sub_dir_name = str(i_ds + offset)
-            if sub_dir_name in path_contents:
-                path_contents.remove(sub_dir_name)
-            sub_dir = os.path.join(path, sub_dir_name)
+        os.makedirs(path, exist_ok=True)
+        # as braindecode: with an offset the caller fills the directory piecewise
+        path_contents = os.listdir(path) if offset == 0 else []
+        n_sub_dirs = sum(os.path.isdir(os.path.join(path, e)) for e in path_contents)
+        for i_ds, ds in enumerate(self.datasets, start=offset):
+            if str(i_ds) in path_contents:
+                path_contents.remove(str(i_ds))
+            sub_dir = os.path.join(path, str(i_ds))
             if os.path.exists(sub_dir):
-                if overwrite:
-                    shutil.rmtree(sub_dir)
-                else:
+                if not overwrite:
                     raise FileExistsError(
-                        f"Subdirectory '{sub_dir}' (dataset index {i_ds + offset}) "
+                        f"Subdirectory '{sub_dir}' (dataset index {i_ds}) "
                         f"already exists. To overwrite, pass overwrite=True. To save "
                         f"elsewhere, change the path argument. To resume a partial "
                         f"save, use the offset parameter."
                     )
+                shutil.rmtree(sub_dir)
             os.makedirs(sub_dir)
-            self._save_features(sub_dir, ds, i_ds, offset)
+            _save_safetensors(
+                {col: ds.features[col].values for col in ds.features.columns},
+                os.path.join(sub_dir, f"{i_ds}-feat.safetensors"),
+            )
+            if ds.raw_info is not None:
+                ds.raw_info.save(os.path.join(sub_dir, "raw-info.fif"), overwrite=True)
             self._save_metadata(sub_dir, ds)
             self._save_description(sub_dir, ds.description)
-            self._save_raw_info(sub_dir, ds)
             self._save_kwargs(sub_dir, ds)
-        if overwrite and i_ds + 1 + offset < n_sub_dirs:
-            leftover = list(range(i_ds + 1 + offset, n_sub_dirs))
-            logger.warning(
-                f"overwrite=True saved {i_ds + 1 + offset} dataset(s), but "
-                f"{n_sub_dirs} subdirectories existed before. Subdirectories "
-                f"{leftover} were not overwritten and may contain stale data. "
-                f"Delete them manually or re-save to a fresh directory."
+        if overwrite and i_ds + 1 < n_sub_dirs:
+            warnings.warn(
+                f"overwrite=True saved {i_ds + 1} dataset(s), but {n_sub_dirs} "
+                f"subdirectories existed before. Subdirectories "
+                f"{list(range(i_ds + 1, n_sub_dirs))} were not overwritten and "
+                f"may contain stale data."
             )
         if path_contents:
-            logger.warning(
-                f"Directory '{path}' contains {len(path_contents)} unrelated "
-                f"file(s)/subdirectorie(s) not written by this save: {path_contents}. "
-                f"These will be ignored by load_features_concat_dataset() but may "
-                f"indicate a wrong target directory — move or delete them if unintended."
+            warnings.warn(
+                f"Directory '{path}' contains other subdirectories or files not "
+                f"written by this save: {path_contents}."
             )
-
-    @staticmethod
-    def _save_features(sub_dir: str, ds: FeaturesDataset, i_ds: int, offset: int):
-        r"""Save the feature DataFrame to a safetensors file.
-
-        Parameters
-        ----------
-        sub_dir : str
-            Path to the directory where the file will be saved.
-        ds : FeaturesDataset
-            The dataset instance containing the features.
-        i_ds : int
-            The index of the dataset within the collection.
-        offset : int
-            An integer offset used for file naming.
-
-        """
-        st_file_name = f"{i_ds + offset}-feat.safetensors"
-        st_file_path = os.path.join(sub_dir, st_file_name)
-        tensors = {col: ds.features[col].values for col in ds.features.columns}
-        _save_safetensors(tensors, st_file_path)
-
-    @staticmethod
-    def _save_metadata(sub_dir: str, ds: FeaturesDataset):
-        r"""Save the metadata DataFrame to a pickle file.
-
-        Parameters
-        ----------
-        sub_dir : str
-            Path to the directory where the file will be saved.
-        ds : FeaturesDataset
-            The dataset instance containing the metadata.
-
-        """
-        metadata_file_name = "metadata_df.pkl"
-        metadata_file_path = os.path.join(sub_dir, metadata_file_name)
-        ds.metadata.to_pickle(metadata_file_path)
-
-    @staticmethod
-    def _save_description(sub_dir: str, description: pd.Series):
-        r"""Save the description Series to a JSON file.
-
-        Parameters
-        ----------
-        sub_dir : str
-            Path to the directory where the file will be saved.
-        description : pandas.Series
-            Series containing dataset-level description/metadata.
-
-        """
-        desc_file_name = "description.json"
-        desc_file_path = os.path.join(sub_dir, desc_file_name)
-        description.to_json(desc_file_path, indent=4)
-
-    @staticmethod
-    def _save_raw_info(sub_dir: str, ds: FeaturesDataset):
-        r"""Save the raw info dictionary to a FIF file if it exists.
-
-        Parameters
-        ----------
-        sub_dir : str
-            Path to the directory where the file will be saved.
-        ds : FeaturesDataset
-            The dataset instance containing the raw information.
-
-        """
-        if hasattr(ds, "raw_info") and ds.raw_info is not None:
-            fif_file_name = "raw-info.fif"
-            fif_file_path = os.path.join(sub_dir, fif_file_name)
-            ds.raw_info.save(fif_file_path, overwrite=True)
 
     @staticmethod
     def _save_kwargs(sub_dir: str, ds: FeaturesDataset):
-        r"""Save various keyword argument dictionaries to JSON files.
-
-        Iterates through known preprocessing and feature extraction
-        keyword argument attributes and saves them if they are not None.
-
-        Parameters
-        ----------
-        sub_dir : str
-            Path to the directory where the files will be saved.
-        ds : FeaturesDataset
-            The dataset instance containing the keyword arguments.
-
-        """
-        for kwargs_name in [
-            "raw_preproc_kwargs",
-            "window_kwargs",
-            "window_preproc_kwargs",
-            "features_kwargs",
-        ]:
-            if hasattr(ds, kwargs_name):
-                kwargs = getattr(ds, kwargs_name)
-                if kwargs is not None:
-                    kwargs_file_name = ".".join([kwargs_name, "json"])
-                    kwargs_file_path = os.path.join(sub_dir, kwargs_file_name)
-                    with open(kwargs_file_path, "w") as f:
-                        json.dump(kwargs, f, indent=4)
+        """Save braindecode's ``*_kwargs.json`` files and ``features_kwargs.json``."""
+        BaseConcatDataset._save_kwargs(sub_dir, ds)
+        if ds.features_kwargs is not None:
+            with open(os.path.join(sub_dir, "features_kwargs.json"), "w") as f:
+                json.dump(ds.features_kwargs, f, indent=2)
 
     def to_dataframe(
         self,
@@ -694,7 +390,7 @@ class FeaturesConcatDataset(BaseConcatDataset):
             Controls the inclusion of window-level metadata:
 
             - If **True** — includes all metadata columns available in the
-               underlying datasets.
+               underlying datasets, and ``i_dataset``.
             - If **str** or **list of str** — includes only the specified
                metadata column(s).
             - If **False** — excludes metadata (unless overridden by other
@@ -716,210 +412,103 @@ class FeaturesConcatDataset(BaseConcatDataset):
         -----
         When metadata columns and feature columns share the same name, the
         metadata columns are suffixed with ``_metadata`` to avoid name
-        collisions.
+        collisions. Requested metadata columns come before the features,
+        except with ``include_target`` alone, where ``target`` comes last.
 
         Examples
         --------
-        >>> # Get only features
         >>> df = concat_ds.to_dataframe()
-
-        >>> # Get features with target labels and specific metadata
-        >>> df = concat_ds.to_dataframe(
-        ...     include_metadata=['subject_id'],
-        ...     include_target=True
-        ... )
+        >>> df = concat_ds.to_dataframe(include_metadata=["subject_id"], include_target=True)
 
         """
-        if (
-            not isinstance(include_metadata, bool)
-            or include_metadata
-            or include_crop_inds
-        ):
-            include_dataset = False
-            if isinstance(include_metadata, bool) and include_metadata:
-                include_dataset = True
-                cols = self.datasets[0].metadata.columns.tolist()
-            else:
-                cols = include_metadata
-                if isinstance(cols, bool) and not cols:
-                    cols = []
-                elif isinstance(cols, str):
-                    cols = [cols]
-                cols = set(cols)
-                if include_crop_inds:
-                    cols.update(
-                        {
-                            "i_dataset",
-                            "i_window_in_trial",
-                            "i_start_in_trial",
-                            "i_stop_in_trial",
-                        }
-                    )
-                if include_target:
-                    cols.add("target")
-                cols = list(cols)
-                include_dataset = "i_dataset" in cols
-                if include_dataset:
-                    cols.remove("i_dataset")
+        if include_metadata is False and not include_crop_inds:
             dataframes = [
-                ds.metadata[cols].join(ds.features, how="right", lsuffix="_metadata")
+                ds.features.join(ds.metadata["target"], rsuffix="_metadata")
+                if include_target
+                else ds.features
                 for ds in self.datasets
             ]
-            if include_dataset:
-                for i, df in enumerate(dataframes):
-                    df.insert(loc=0, column="i_dataset", value=i)
-        elif include_target:
-            dataframes = [
-                ds.features.join(ds.metadata["target"], how="left", rsuffix="_metadata")
-                for ds in self.datasets
-            ]
+            return pd.concat(dataframes, axis=0, ignore_index=True)
+        if include_metadata is True:
+            cols = self.datasets[0].metadata.columns.tolist()
+            include_dataset = True
         else:
-            dataframes = [ds.features for ds in self.datasets]
+            cols = (
+                [include_metadata]
+                if isinstance(include_metadata, str)
+                else list(include_metadata or [])
+            )
+            if include_crop_inds:
+                cols += [
+                    "i_dataset",
+                    "i_window_in_trial",
+                    "i_start_in_trial",
+                    "i_stop_in_trial",
+                ]
+            if include_target:
+                cols.append("target")
+            cols = list(dict.fromkeys(cols))
+            include_dataset = "i_dataset" in cols
+            if include_dataset:
+                cols.remove("i_dataset")
+        dataframes = [
+            ds.metadata[cols].join(ds.features, how="right", lsuffix="_metadata")
+            for ds in self.datasets
+        ]
+        if include_dataset:
+            for i, df in enumerate(dataframes):
+                df.insert(loc=0, column="i_dataset", value=i)
         return pd.concat(dataframes, axis=0, ignore_index=True)
 
     def _numeric_columns(self) -> pd.Index:
-        r"""Get the names of numeric columns from the feature DataFrames.
-
-        Returns
-        -------
-        pandas.Index
-            The names of the columns containing numeric data.
-
-        Notes
-        -----
-        This method assumes that all :class:`FeaturesDataset` objects in the
-        concatenated collection share the same feature column schema.
-
-        """
+        """Numeric feature columns (all datasets share the first one's columns)."""
         return self.datasets[0].features.select_dtypes(include=np.number).columns
 
-    def count(self, numeric_only: bool = False, n_jobs: int = 1) -> pd.Series:
-        r"""Count non-NA cells for each feature column across all datasets.
-
-        Parameters
-        ----------
-        numeric_only : bool, default=False
-            If True, only includes columns with float, int, or boolean data
-            types.
-        n_jobs : int, default=1
-            The number of CPU cores to use for parallel processing of
-            individual datasets.
-
-        Returns
-        -------
-        pd.Series
-            A Series containing the total count of non-missing values for
-            each feature column, indexed by feature names.
-
-        """
+    def _dataset_stats(self, numeric_only: bool, n_jobs: int) -> tuple:
+        """Count, mean and variance (``ddof=0``) arrays, one row per dataset."""
         stats = Parallel(n_jobs)(
-            delayed(_compute_stats)(ds, return_count=True, numeric_only=numeric_only)
-            for ds in self.datasets
+            delayed(_feature_stats)(ds, numeric_only) for ds in self.datasets
         )
-        counts = np.array([s[0] for s in stats])
-        count = counts.sum(axis=0)
+        return tuple(map(np.array, zip(*stats)))
+
+    def count(self, numeric_only: bool = False, n_jobs: int = 1) -> pd.Series:
+        r"""Count non-NA cells of each feature column across all datasets.
+
+        ``numeric_only`` is passed to pandas; ``n_jobs`` datasets are processed
+        in parallel.
+        """
+        count = self._dataset_stats(numeric_only, n_jobs)[0].sum(axis=0)
         return pd.Series(count, index=self._numeric_columns())
 
     def mean(self, numeric_only: bool = False, n_jobs: int = 1) -> pd.Series:
-        r"""Compute the mean for each feature column across all datasets.
+        r"""Mean of each feature column across all datasets.
 
-        This method calculates the mean of each feature by aggregating the
-        individual means of each dataset, weighted by their respective
-        sample counts.
-
-        Parameters
-        ----------
-        numeric_only : bool, default=False
-            If True, only includes columns with float, int, or boolean data
-            types.
-        n_jobs : int, default=1
-            The number of CPU cores to use for parallel processing of
-            individual datasets.
-
-        Returns
-        -------
-        pd.Series
-            A Series containing the weighted mean of each feature column,
-            indexed by feature names.
-
+        The per-dataset means are averaged, weighted by their sample counts.
+        ``numeric_only`` is passed to pandas; ``n_jobs`` datasets are processed
+        in parallel.
         """
-        stats = Parallel(n_jobs)(
-            delayed(_compute_stats)(
-                ds, return_count=True, return_mean=True, numeric_only=numeric_only
-            )
-            for ds in self.datasets
-        )
-        counts, means = np.array([s[0] for s in stats]), np.array([s[1] for s in stats])
-        count = counts.sum(axis=0, keepdims=True)
-        mean = np.sum((counts / count) * means, axis=0)
+        counts, means, _ = self._dataset_stats(numeric_only, n_jobs)
+        mean = np.sum((counts / counts.sum(axis=0, keepdims=True)) * means, axis=0)
         return pd.Series(mean, index=self._numeric_columns())
 
     def var(
         self, ddof: int = 1, numeric_only: bool = False, n_jobs: int = 1
     ) -> pd.Series:
-        r"""Compute the variance for each feature column across all datasets.
+        r"""Variance of each feature column across all datasets.
 
-        This method calculates the total variance by combining within-dataset
-        variability and between-dataset mean differences.
-
-        Parameters
-        ----------
-        ddof : int, default=1
-            Delta Degrees of Freedom.
-        numeric_only : bool, default=False
-            If True, only includes columns with float, int, or boolean data
-            types.
-        n_jobs : int, default=1
-            The number of CPU cores to use for parallel processing of
-            individual datasets.
-
-        Returns
-        -------
-        pd.Series
-            A Series containing the pooled variance of each feature column,
-            indexed by feature names.
-
+        Pooled from the within-dataset variances and the between-dataset mean
+        differences, with ``ddof`` delta degrees of freedom. ``numeric_only``
+        is passed to pandas; ``n_jobs`` datasets are processed in parallel.
         """
-        stats = Parallel(n_jobs)(
-            delayed(_compute_stats)(
-                ds,
-                return_count=True,
-                return_mean=True,
-                return_var=True,
-                ddof=0,
-                numeric_only=numeric_only,
-            )
-            for ds in self.datasets
-        )
-        counts, means, variances = (
-            np.array([s[0] for s in stats]),
-            np.array([s[1] for s in stats]),
-            np.array([s[2] for s in stats]),
-        )
-        _, _, var = _pooled_var(counts, means, variances, ddof, ddof_in=0)
+        _, _, var = _pooled_var(*self._dataset_stats(numeric_only, n_jobs), ddof, 0)
         return pd.Series(var, index=self._numeric_columns())
 
     def std(
         self, ddof: int = 1, numeric_only: bool = False, eps: float = 0, n_jobs: int = 1
     ) -> pd.Series:
-        r"""Compute the standard deviation for each feature column across all datasets.
+        r"""Standard deviation ``sqrt(var + eps)`` of each feature column.
 
-        Parameters
-        ----------
-        ddof : int, default=1
-            Delta Degrees of Freedom for the variance calculation.
-        numeric_only : bool, default=False
-            If True, only includes numeric data types.
-        eps : float, default=0
-            Small constant added to variance for numerical stability.
-        n_jobs : int, default=1
-            Number of CPU cores for parallel processing.
-
-        Returns
-        -------
-        pd.Series
-            Standard deviation of each feature column. Indexed by feature names.
-
+        See :meth:`var` for ``ddof``, ``numeric_only`` and ``n_jobs``.
         """
         return np.sqrt(
             self.var(ddof=ddof, numeric_only=numeric_only, n_jobs=n_jobs) + eps
@@ -928,40 +517,12 @@ class FeaturesConcatDataset(BaseConcatDataset):
     def zscore(
         self, ddof: int = 1, numeric_only: bool = False, eps: float = 0, n_jobs: int = 1
     ) -> None:
-        r"""Apply z-score normalization to numeric columns in-place.
+        r"""Z-score the numeric feature columns in place with pooled statistics.
 
-        This method scales features to a mean of 0 and a standard deviation
-        of 1 based on statistics pooled across all contained datasets.
-
-        Parameters
-        ----------
-        ddof : int, default=1
-            Delta Degrees of Freedom for the pooled variance.
-        numeric_only : bool, default=False
-            If True, only includes numeric data types.
-        eps : float, default=0
-            Small constant added to variance for numerical stability.
-        n_jobs : int, default=1
-            Number of CPU cores for parallel statistics computation.
-
+        Each column becomes ``(x - mean) / sqrt(var + eps)``, with the mean and
+        variance of :meth:`mean` and :meth:`var`.
         """
-        stats = Parallel(n_jobs)(
-            delayed(_compute_stats)(
-                ds,
-                return_count=True,
-                return_mean=True,
-                return_var=True,
-                ddof=0,
-                numeric_only=numeric_only,
-            )
-            for ds in self.datasets
-        )
-        counts, means, variances = (
-            np.array([s[0] for s in stats]),
-            np.array([s[1] for s in stats]),
-            np.array([s[2] for s in stats]),
-        )
-        _, mean, var = _pooled_var(counts, means, variances, ddof, ddof_in=0)
+        _, mean, var = _pooled_var(*self._dataset_stats(numeric_only, n_jobs), ddof, 0)
         std = np.sqrt(var + eps)
         for ds in self.datasets:
             cols = self._numeric_columns()
@@ -971,174 +532,24 @@ class FeaturesConcatDataset(BaseConcatDataset):
             # adopts the float dtype of the right-hand side.
             ds.features[cols] = (ds.features[cols] - mean) / std
 
-    @staticmethod
-    def _enforce_inplace_operations(func_name: str, kwargs: dict):
-        r"""Ensure that the operation is performed in-place.
-
-        Validates that 'inplace=False' is not passed and explicitly
-        sets the 'inplace' key to True in the provided arguments.
-
-        Parameters
-        ----------
-        func_name : str
-            The name of the calling method to be used in the error message.
-        kwargs : dict
-            Dictionary of keyword arguments to be modified.
-
-        Raises
-        ------
-        ValueError
-            If 'inplace' is present in `kwargs` and set to False.
-
-        """
-        if "inplace" in kwargs and kwargs["inplace"] is False:
-            raise ValueError(
-                f"{func_name}() operates in-place and does not support inplace=False. "
-                f"Remove the inplace argument or set it to True."
-            )
-        kwargs["inplace"] = True
-
-    def fillna(self, *args, **kwargs) -> None:
-        r"""Fill NA/NaN values in-place across all datasets.
-
-        Parameters
-        ----------
-        *args, **kwargs
-            Arguments passed to :meth:`pandas.DataFrame.fillna`.
-
-        Notes
-        -----
-        ``inplace`` is enforced as True.
-
-        See Also
-        --------
-        pandas.DataFrame.fillna : The underlying pandas method.
-
-        """
-        FeaturesConcatDataset._enforce_inplace_operations("fillna", kwargs)
-        for ds in self.datasets:
-            ds.features.fillna(*args, **kwargs)
-
-    def replace(self, *args, **kwargs) -> None:
-        r"""Replace values in-place across all datasets.
-
-        Parameters
-        ----------
-        *args, **kwargs
-            Arguments passed to :meth:`pandas.DataFrame.replace`.
-
-        Notes
-        -----
-        ``inplace`` is enforced as True.
-
-        See Also
-        --------
-        pandas.DataFrame.replace : The underlying pandas method.
-
-        """
-        FeaturesConcatDataset._enforce_inplace_operations("replace", kwargs)
-        for ds in self.datasets:
-            ds.features.replace(*args, **kwargs)
-
-    def interpolate(self, *args, **kwargs) -> None:
-        r"""Interpolate values in-place across all datasets.
-
-        Parameters
-        ----------
-        *args, **kwargs
-            Arguments passed to :meth:`pandas.DataFrame.interpolate`.
-
-        Notes
-        -----
-        ``inplace`` is enforced as True.
-
-        See Also
-        --------
-        pandas.DataFrame.interpolate : The underlying pandas method.
-
-        """
-        FeaturesConcatDataset._enforce_inplace_operations("interpolate", kwargs)
-        for ds in self.datasets:
-            ds.features.interpolate(*args, **kwargs)
-
-    def dropna(self, *args, **kwargs) -> None:
-        r"""Remove missing values in-place across all datasets.
-
-        Parameters
-        ----------
-        *args, **kwargs
-            Arguments passed to :meth:`pandas.DataFrame.dropna`.
-
-        Notes
-        -----
-        ``inplace`` is enforced as True.
-
-        See Also
-        --------
-        pandas.DataFrame.dropna : The underlying pandas method.
-
-        """
-        FeaturesConcatDataset._enforce_inplace_operations("dropna", kwargs)
-        for ds in self.datasets:
-            ds.features.dropna(*args, **kwargs)
-
-    def drop(self, *args, **kwargs) -> None:
-        r"""Drop specified labels from rows or columns in-place across all datasets.
-
-        This method removes features (columns) or samples (rows) from every
-        underlying dataset in the collection.
-
-        Parameters
-        ----------
-        *args, **kwargs
-            Arguments passed to :meth:`pandas.DataFrame.drop`.
-
-        Notes
-        -----
-        ``inplace`` is enforced as True.
-
-        See Also
-        --------
-        pandas.DataFrame.drop : The underlying pandas method.
-
-        Examples
-        --------
-        >>> # Remove specific feature columns by name from all datasets
-        >>> concat_ds.drop(columns=['Alpha_Power', 'Beta_Power'])
-
-        >>> # Remove the first and third window (rows) from every dataset
-        >>> concat_ds.drop(index=[0, 2])
-
-        """
-        FeaturesConcatDataset._enforce_inplace_operations("drop", kwargs)
-        for ds in self.datasets:
-            ds.features.drop(*args, **kwargs)
+    fillna = _features_inplace("fillna")
+    replace = _features_inplace("replace")
+    interpolate = _features_inplace("interpolate")
+    dropna = _features_inplace("dropna")
+    drop = _features_inplace("drop")
 
     def join(self, concat_dataset: FeaturesConcatDataset, **kwargs) -> None:
         r"""Join columns with another FeaturesConcatDataset in-place.
 
-        This method merges the feature columns of another dataset into the
-        current one. Both collections must contain the same number of
-        individual datasets, and corresponding datasets must have matching
-        lengths.
-
-        Parameters
-        ----------
-        concat_dataset : FeaturesConcatDataset
-            The dataset containing the new columns to be joined.
-        **kwargs
-            Keyword arguments passed to :meth:`pandas.DataFrame.join`.
+        Both collections must contain the same number of datasets, and
+        corresponding datasets must have matching lengths. ``kwargs`` are
+        passed to :meth:`pandas.DataFrame.join`.
 
         Raises
         ------
         AssertionError
             If the number of datasets or the lengths of corresponding
             datasets do not match.
-
-        Notes
-        -----
-        This operation is performed in-place. The ``ds.features`` attribute
-        of each underlying dataset is updated with the new columns.
 
         """
         assert len(self.datasets) == len(concat_dataset.datasets)

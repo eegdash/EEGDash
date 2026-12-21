@@ -135,22 +135,10 @@ def pick_channel_pairs_preprocessor(
 
     """
     assert any(v is not None for v in (index, c_index, x_index, y_index))
-    if index is None:
-        index = []
-    elif isinstance(index, int):
-        index = [index]
-    if c_index is None:
-        c_index = []
-    elif isinstance(c_index, int):
-        c_index = [c_index]
-    if x_index is None:
-        x_index = []
-    elif isinstance(x_index, int):
-        x_index = [x_index]
-    if y_index is None:
-        y_index = []
-    elif isinstance(y_index, int):
-        y_index = [y_index]
+    index, c_index, x_index, y_index = (
+        [] if i is None else [i] if isinstance(i, int) else i
+        for i in (index, c_index, x_index, y_index)
+    )
     xy_index = set(x_index).intersection(set(y_index))
     c_index = list(set(c_index).union(xy_index))
     pick_pairs = list(

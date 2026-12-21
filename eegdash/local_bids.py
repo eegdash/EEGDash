@@ -6,7 +6,6 @@ recordings on the filesystem and returning EEGDash v2 records.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any
 
@@ -87,80 +86,23 @@ def discover_local_bids_records(
     dataset_id = filters["dataset"]
     modalities = _normalize_modalities(filters.get("modality"))
 
-    arg_map = {
-        "subjects": "subject",
-        "sessions": "session",
-        "tasks": "task",
-        "runs": "run",
-    }
     matching_args: dict[str, list[str]] = {}
-    for finder_key, entity_key in arg_map.items():
-        entity_val = filters.get(entity_key)
-        if entity_val is None:
-            continue
-        if isinstance(entity_val, (list, tuple, set)):
-            entity_vals = [str(v) for v in entity_val if v is not None]
-            if not entity_vals:
-                continue
-            matching_args[finder_key] = entity_vals
-        else:
-            matching_args[finder_key] = [str(entity_val)]
+    for entity in ("subject", "session", "task", "run"):
+        values = filters.get(entity)
+        if isinstance(values, (list, tuple, set)):
+            values = [str(v) for v in values if v is not None]
+        elif values is not None:
+            values = [str(values)]
+        if values:
+            matching_args[f"{entity}s"] = values
 
-    try:
-        matched_paths = find_matching_paths(
-            root=str(dataset_root),
-            datatypes=modalities,
-            suffixes=modalities,
-            ignore_json=True,
-            **matching_args,
-        )
-    except ValueError as exc:
-        # mne-bids rejects non-numeric BIDS entities (e.g. run-5H).
-        # Fall back to globbing for raw files directly.
-        import logging
-
-        logging.getLogger(__name__).warning(
-            "find_matching_paths failed (%s) — falling back to glob discovery.",
-            exc,
-        )
-        matched_paths = []
-        _valid_exts = {
-            ext
-            for m in modalities
-            for ext in ALLOWED_DATATYPE_EXTENSIONS.get(MODALITY_ALIASES.get(m, m), [])
-        }
-        _entity_re = re.compile(r"(sub|ses|task|run|acq)-([^_]+)")
-        _glob_records: list[dict[str, Any]] = []
-        dataset_root_path = Path(dataset_root)
-        for ext in _valid_exts:
-            for fpath in dataset_root_path.rglob(f"*{ext}"):
-                entities = dict(_entity_re.findall(fpath.name))
-                try:
-                    bids_relpath = fpath.relative_to(dataset_root_path.resolve())
-                except ValueError:
-                    bids_relpath = Path(fpath.name)
-                datatype = (
-                    fpath.parent.name
-                    if fpath.parent.name in ("eeg", "ieeg", "meg")
-                    else modalities[0]
-                )
-                rec = create_record(
-                    dataset=dataset_id,
-                    storage_base=str(dataset_root_path),
-                    bids_relpath=bids_relpath.as_posix(),
-                    subject=entities.get("sub"),
-                    session=entities.get("ses"),
-                    task=entities.get("task"),
-                    run=entities.get("run"),
-                    acquisition=entities.get("acq"),
-                    dep_keys=[],
-                    datatype=datatype,
-                    suffix=datatype,
-                    storage_backend="local",
-                )
-                _glob_records.append(rec)
-        if _glob_records:
-            return _glob_records
+    matched_paths = find_matching_paths(
+        root=str(dataset_root),
+        datatypes=modalities,
+        suffixes=modalities,
+        ignore_json=True,
+        **matching_args,
+    )
 
     dataset_root_path = Path(dataset_root)
     records_out: list[dict[str, Any]] = []
@@ -184,30 +126,13 @@ def discover_local_bids_records(
 
     for bids_path in matched_paths:
         file_path = Path(bids_path.fpath)
-
-        # Skip derivative files and phantom paths from find_matching_paths.
-        # mne-bids can discover files in derivatives/ subdirectories and
-        # reconstruct canonical paths in the raw data hierarchy that don't
-        # actually exist on disk.
-        if not file_path.exists() or "derivatives" in file_path.parts:
+        if "derivatives" in file_path.parts:  # sourcedata/ stays (ds004802)
             continue
 
-        # Filter out sidecars based on extension
-        # find_matching_paths with suffix='eeg' returns .json too.
-        # We only want strictly the raw data file.
-        # Note: BIDSPath.extension might be None for some directories (like .ds), check fpath
-        _ = "".join(
-            file_path.suffixes
-        )  # handle .eeg.json if needed, but we check final
-        final_ext = file_path.suffix.lower()
-
-        if final_ext not in valid_raw_extensions:
+        # Keep recordings only; the extension is compared in lower case, so
+        # *_eeg.EDF is listed (find_matching_paths(extensions=) would drop it).
+        if file_path.suffix.lower() not in valid_raw_extensions:
             continue
-
-        # Files without a task entity may be auxiliary (calibration,
-        # crosstalk, empty-room) or legitimate recordings in datasets
-        # that omit the optional task entity.  We allow them through
-        # so the loader can attempt to read them.
 
         try:
             # IMPORTANT: keep the BIDS symlink path, do NOT resolve to annex

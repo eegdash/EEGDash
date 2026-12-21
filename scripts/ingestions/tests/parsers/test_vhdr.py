@@ -6,12 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from _vhdr_parser import (
-    diagnose_vhdr_issues,
-    extract_vhdr_references,
-    parse_vhdr_metadata,
-    parse_vhdr_metadata_robust,
-)
+from _vhdr_parser import extract_vhdr_references, parse_vhdr_metadata
 from eegdash.testing import data_file
 
 # ── EEG fixture (ds002336 sub-xp101) ────────────────────────────────────────
@@ -115,42 +110,6 @@ def test_extract_vhdr_references_reports_companion_existence():
     refs = extract_vhdr_references(EEG_VHDR)
     assert refs["datafile_exists"] is True
     assert refs["markerfile_exists"] is True
-
-
-# ─── diagnose_vhdr_issues — happy path ─────────────────────────────────────
-
-
-def test_diagnose_vhdr_eeg_reports_ok():
-    diag = diagnose_vhdr_issues(EEG_VHDR)
-    assert diag["status"] == "ok"
-    assert diag["issues"] == []
-
-
-def test_diagnose_vhdr_eeg_extracts_metadata_field():
-    diag = diagnose_vhdr_issues(EEG_VHDR)
-    assert diag["can_extract_metadata"] is True
-    assert diag["metadata"]["nchans"] == 64
-    assert diag["metadata"]["sampling_frequency"] == 5000.0
-
-
-# ─── parse_vhdr_metadata_robust — fallback chain ───────────────────────────
-
-
-def test_parse_vhdr_robust_matches_strict_on_core_fields():
-    """Robust parser returns the same core fields; auxiliary ``_status``/``_diagnosis`` are not compared."""
-    strict = parse_vhdr_metadata(EEG_VHDR)
-    robust = parse_vhdr_metadata_robust(EEG_VHDR)
-    assert strict is not None
-    assert robust is not None
-    for field in ("nchans", "sampling_frequency", "ch_names"):
-        assert robust[field] == strict[field], f"mismatch on {field!r}"
-
-
-def test_parse_vhdr_robust_surfaces_diagnosis_field():
-    robust = parse_vhdr_metadata_robust(EEG_VHDR)
-    assert robust is not None
-    assert "_diagnosis" in robust
-    assert robust["_status"] == "ok"
 
 
 # ─── Edge cases — defensive parsing ────────────────────────────────────────

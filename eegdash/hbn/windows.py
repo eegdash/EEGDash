@@ -42,80 +42,54 @@ def build_trial_table(events_df: pd.DataFrame) -> pd.DataFrame:
     """
     events_df = events_df.copy()
     events_df["onset"] = pd.to_numeric(events_df["onset"], errors="raise")
-    events_df = events_df.sort_values("onset", kind="mergesort").reset_index(drop=True)
+    events = events_df.sort_values("onset", kind="mergesort").reset_index(drop=True)
+    value = events["value"]
 
-    trials = events_df[events_df["value"].eq("contrastTrial_start")].copy()
-    stimuli = events_df[events_df["value"].isin(["left_target", "right_target"])].copy()
-    responses = events_df[
-        events_df["value"].isin(["left_buttonPress", "right_buttonPress"])
-    ].copy()
-    end_events = events_df[events_df["value"].eq("end_experiment")].copy()
+    # A trial runs to the next trial start; the last one to end_experiment.
+    starts = events.loc[value.eq("contrastTrial_start"), "onset"].to_numpy(float)
+    stops = np.append(starts[1:], np.nan)[: len(starts)]
+    end = events.loc[value.eq("end_experiment"), "onset"].to_numpy(float)
+    if len(starts) and len(end) and end[-1] > starts[-1]:
+        stops[-1] = end[-1]
+    keep = ~np.isnan(stops)
+    starts, stops = starts[keep], stops[keep]
 
-    trials = trials.reset_index(drop=True)
-    trials["next_onset"] = trials["onset"].shift(-1)
-    if len(trials) and not end_events.empty:
-        last_end = float(end_events["onset"].iloc[-1])
-        last_idx = trials.index[-1]
-        if pd.isna(trials.loc[last_idx, "next_onset"]) and last_end > float(
-            trials.loc[last_idx, "onset"]
-        ):
-            trials.loc[last_idx, "next_onset"] = last_end
-    trials = trials.dropna(subset=["next_onset"]).reset_index(drop=True)
+    stimuli = events[value.isin(["left_target", "right_target"])]
+    stim = _first_between(stimuli, starts, stops)["onset"].to_numpy(float)
+    responses = events[value.isin(["left_buttonPress", "right_buttonPress"])]
+    resp = _first_between(responses, np.where(np.isnan(stim), starts, stim), stops)
+    resp_onset = resp["onset"].to_numpy(float)
+    feedback = resp.get("feedback", pd.Series(index=resp.index, dtype=object))
+    correct = feedback.map({"smiley_face": True, "sad_face": False})
+    return pd.DataFrame(
+        {
+            "trial_start_onset": starts,
+            "trial_stop_onset": stops,
+            "stimulus_onset": stim,
+            "response_onset": resp_onset,
+            "rt_from_stimulus": resp_onset - stim,
+            "rt_from_trialstart": resp_onset - starts,
+            "response_type": _none_for_na(resp["value"]),
+            "correct": _none_for_na(correct),
+        }
+    )
 
-    rows = []
-    for _, tr in trials.iterrows():
-        start = float(tr["onset"])
-        end = float(tr["next_onset"])
 
-        stim_block = stimuli[(stimuli["onset"] >= start) & (stimuli["onset"] < end)]
-        stim_onset = np.nan if stim_block.empty else float(stim_block.iloc[0]["onset"])
+def _first_between(events: pd.DataFrame, lo, hi) -> pd.DataFrame:
+    """Per ``(lo, hi)`` pair, the first of *events* (sorted by onset) in ``[lo, hi)``.
 
-        if not np.isnan(stim_onset):
-            resp_block = responses[
-                (responses["onset"] >= stim_onset) & (responses["onset"] < end)
-            ]
-        else:
-            resp_block = responses[
-                (responses["onset"] >= start) & (responses["onset"] < end)
-            ]
+    A pair with no such event gets a row of NaN.
+    """
+    onsets = events["onset"].to_numpy(float)
+    idx = np.searchsorted(onsets, lo)
+    hit = idx < len(onsets)
+    hit[hit] = onsets[idx[hit]] < hi[hit]
+    rows = events.reset_index(drop=True).reindex(np.where(hit, idx, -1))
+    return rows.reset_index(drop=True)
 
-        if resp_block.empty:
-            resp_onset = np.nan
-            resp_type = None
-            feedback = None
-        else:
-            resp_onset = float(resp_block.iloc[0]["onset"])
-            resp_type = resp_block.iloc[0]["value"]
-            feedback = resp_block.iloc[0].get("feedback")
 
-        rt_from_stim = (
-            (resp_onset - stim_onset)
-            if (not np.isnan(stim_onset) and not np.isnan(resp_onset))
-            else np.nan
-        )
-        rt_from_trial = (resp_onset - start) if not np.isnan(resp_onset) else np.nan
-
-        correct = None
-        if isinstance(feedback, str):
-            if feedback == "smiley_face":
-                correct = True
-            elif feedback == "sad_face":
-                correct = False
-
-        rows.append(
-            {
-                "trial_start_onset": start,
-                "trial_stop_onset": end,
-                "stimulus_onset": stim_onset,
-                "response_onset": resp_onset,
-                "rt_from_stimulus": rt_from_stim,
-                "rt_from_trialstart": rt_from_trial,
-                "response_type": resp_type,
-                "correct": correct,
-            }
-        )
-
-    return pd.DataFrame(rows)
+def _none_for_na(values: pd.Series) -> np.ndarray:
+    return values.astype(object).where(values.notna(), None).to_numpy()
 
 
 def _to_float_or_none(x):
@@ -127,10 +101,6 @@ def _to_int_or_none(x):
     """Safely convert a value to int or None."""
     if pd.isna(x):
         return None
-    if isinstance(x, (bool, np.bool_)):
-        return int(bool(x))
-    if isinstance(x, (int, np.integer)):
-        return int(x)
     try:
         return int(x)
     except (ValueError, TypeError):
@@ -139,7 +109,7 @@ def _to_int_or_none(x):
 
 def _to_str_or_none(x):
     """Safely convert a value to string or None."""
-    return None if (x is None or (isinstance(x, float) and np.isnan(x))) else str(x)
+    return None if pd.isna(x) else str(x)
 
 
 def annotate_trials_with_target(
@@ -187,14 +157,7 @@ def annotate_trials_with_target(
     bids_path = get_bids_path_from_fname(fnames[0])
     events_file = bids_path.update(suffix="events", extension=".tsv").fpath
 
-    events_df = (
-        pd.read_csv(events_file, sep="\t")
-        .assign(onset=lambda d: pd.to_numeric(d["onset"], errors="raise"))
-        .sort_values("onset", kind="mergesort")
-        .reset_index(drop=True)
-    )
-
-    trials = build_trial_table(events_df)
+    trials = build_trial_table(pd.read_csv(events_file, sep="\t"))
 
     if require_stimulus:
         trials = trials[trials["stimulus_onset"].notna()].copy()
@@ -275,22 +238,17 @@ def add_aux_anchors(
 
         stim_t = ex.get("stimulus_onset")
         resp_t = ex.get("response_onset")
+        rtt = ex.get("rt_from_trialstart")
+        rts = ex.get("rt_from_stimulus")
+        if pd.isna(stim_t) and rtt is not None and rts is not None:
+            stim_t = t0 + float(rtt) - float(rts)
+        if pd.isna(resp_t) and rtt is not None:
+            resp_t = t0 + float(rtt)
 
-        if stim_t is None or (isinstance(stim_t, float) and np.isnan(stim_t)):
-            rtt = ex.get("rt_from_trialstart")
-            rts = ex.get("rt_from_stimulus")
-            if rtt is not None and rts is not None:
-                stim_t = t0 + float(rtt) - float(rts)
-
-        if resp_t is None or (isinstance(resp_t, float) and np.isnan(resp_t)):
-            rtt = ex.get("rt_from_trialstart")
-            if rtt is not None:
-                resp_t = t0 + float(rtt)
-
-        if stim_t is not None and not (isinstance(stim_t, float) and np.isnan(stim_t)):
+        if not pd.isna(stim_t):
             stim_onsets.append(float(stim_t))
             stim_extras.append(dict(ex, anchor="stimulus"))
-        if resp_t is not None and not (isinstance(resp_t, float) and np.isnan(resp_t)):
+        if not pd.isna(resp_t):
             resp_onsets.append(float(resp_t))
             resp_extras.append(dict(ex, anchor="response"))
 

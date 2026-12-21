@@ -1,6 +1,9 @@
+import json
 import os
-from unittest.mock import MagicMock, patch
+import warnings
+from unittest.mock import MagicMock
 
+import mne
 import numpy as np
 import pandas as pd
 import pytest
@@ -8,9 +11,9 @@ import pytest
 from eegdash.features.datasets import (
     FeaturesConcatDataset,
     FeaturesDataset,
-    _compute_stats,
     _pooled_var,
 )
+from eegdash.features.serialization import load_features_concat_dataset
 
 
 @pytest.fixture
@@ -79,6 +82,21 @@ def test_features_concat_dataset_stats(sample_feature_dataset):
     # var of combined should be approx var of one + (diff/2)^2 = 1 + 25 = 26
     vars_ = concat_ds.var()
     np.testing.assert_allclose(vars_.values, 26.0, atol=5.0)
+
+    # Pooled statistics equal those of the stacked feature table
+    stacked = pd.concat([ds1.features, ds2.features])
+    np.testing.assert_allclose(means, stacked.mean(), rtol=1e-10)
+    for ddof in (0, 1):
+        np.testing.assert_allclose(
+            concat_ds.var(ddof=ddof), stacked.var(ddof=ddof), rtol=1e-10
+        )
+    concat_ds.zscore()
+    np.testing.assert_allclose(
+        concat_ds.to_dataframe(),
+        ((stacked - stacked.mean()) / stacked.std()).reset_index(drop=True),
+        rtol=1e-10,
+        atol=1e-12,
+    )
 
 
 def test_features_concat_dataset_save(tmp_path, sample_feature_dataset):
@@ -265,14 +283,7 @@ def test_pooled_var_edge_case():
     assert c[0] == 10
 
 
-def test_compute_stats_simple(features_dataset):
-    stats = _compute_stats(
-        features_dataset, return_count=True, return_mean=True, return_var=True
-    )
-    assert len(stats) == 3
-
-
-def test_datasets_more(features_dataset, concat_dataset):
+def test_datasets_more(features_dataset, concat_dataset, tmp_path):
     # FeaturesDataset
     # It doesn't have mean/var/std. It has features.
     assert isinstance(features_dataset.features.mean(), pd.Series)
@@ -286,7 +297,7 @@ def test_datasets_more(features_dataset, concat_dataset):
     concat_dataset.datasets[0].features_kwargs = {"a": 1}
     # Just run it to hit lines, catch any error
     try:
-        concat_dataset.save("dummy", overwrite=True)
+        concat_dataset.save(str(tmp_path / "dummy"), overwrite=True)
     except Exception:
         pass
     # 240-272: get_metadata
@@ -318,27 +329,16 @@ def test_datasets_more(features_dataset, concat_dataset):
     with pytest.raises(ValueError, match="cannot save an empty dataset"):
         concat_dataset.save("dummy")
     concat_dataset.datasets = orig_datasets
-    # 336: save with warning
-    # We need to mock os.listdir to return more dirs than datasets
-    with patch("os.listdir", return_value=["0", "1", "2"]):
-        with patch("os.path.isdir", return_value=True):
-            with patch(
-                "eegdash.features.datasets.FeaturesConcatDataset._save_features"
-            ):
-                with patch(
-                    "eegdash.features.datasets.FeaturesConcatDataset._save_metadata"
-                ):
-                    with patch(
-                        "eegdash.features.datasets.FeaturesConcatDataset._save_description"
-                    ):
-                        with patch(
-                            "eegdash.features.datasets.FeaturesConcatDataset._save_raw_info"
-                        ):
-                            with patch(
-                                "eegdash.features.datasets.FeaturesConcatDataset._save_kwargs"
-                            ):
-                                with patch("os.makedirs"):
-                                    concat_dataset.save("dummy", overwrite=True)
+    # a save that leaves other entries in the directory warns about them
+    other = tmp_path / "other"
+    (other / "stray").mkdir(parents=True)
+    with pytest.warns(UserWarning, match="stray"):
+        concat_dataset.save(str(other))
+    # overwriting with fewer datasets warns that later subdirectories are stale
+    with pytest.warns(UserWarning, match="stale"):
+        FeaturesConcatDataset(concat_dataset.datasets[:1]).save(
+            str(other), overwrite=True
+        )
 
     # 427-428: to_dataframe targets_from != metadata
     concat_dataset.datasets[0].targets_from = "something_else"
@@ -373,18 +373,6 @@ def test_datasets_save_kwargs_gap(tmp_path):
     assert not (p / "window_kwargs.json").exists()
 
 
-def test_datasets_save_raw_info_gap(tmp_path):
-    # _save_raw_info: hasattr check
-    ds = MagicMock(spec=FeaturesDataset)
-    ds.raw_info = MagicMock()  # Has save method
-
-    p = tmp_path / "save_info"
-    p.mkdir()
-
-    FeaturesConcatDataset._save_raw_info(str(p), ds)
-    assert ds.raw_info.save.called
-
-
 def test_trainable_feature_interface():
     """Test TrainableFeature clear and partial_fit methods."""
     import numpy as np
@@ -417,3 +405,79 @@ def test_trainable_feature_interface():
     # Test fit method
     tf.fit()
     assert tf._is_fitted
+
+
+def _assert_same_features(loaded, saved):
+    assert len(loaded.datasets) == len(saved.datasets)
+    for a, b in zip(loaded.datasets, saved.datasets):
+        pd.testing.assert_frame_equal(a.features, b.features, check_exact=True)
+        pd.testing.assert_frame_equal(a.metadata, b.metadata, check_exact=True)
+        assert a.description.to_dict() == b.description.to_dict()
+        assert a.features_kwargs == b.features_kwargs
+        assert a.window_kwargs == b.window_kwargs
+
+
+def test_save_load_round_trip(concat_dataset, tmp_path):
+    """save() writes braindecode's layout; the loader restores every part."""
+    info = mne.create_info(["C3", "C4"], 100.0, "eeg")
+    for ds in concat_dataset.datasets:
+        ds.raw_info = info
+        ds.features_kwargs = {"feature_extractors": {"m": {"name": "signal_mean"}}}
+        ds.window_kwargs = [["create_windows", {"window_size_samples": 100}]]
+    path = tmp_path / "new"  # created by save, as braindecode does
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        concat_dataset.save(str(path))
+    loaded = load_features_concat_dataset(path)
+    _assert_same_features(loaded, concat_dataset)
+    assert loaded.datasets[1].raw_info["ch_names"] == ["C3", "C4"]
+
+
+def test_load_reads_datasets_saved_by_earlier_releases(concat_dataset, tmp_path):
+    """Datasets saved by earlier EEGDash releases (pandas ``to_json`` description
+    with indent 4, 4-space kwargs JSON) still load unchanged.
+    """
+    from safetensors.numpy import save_file
+
+    for i, ds in enumerate(concat_dataset.datasets):
+        ds.features_kwargs = {"feature_extractors": {"m": {"name": "signal_mean"}}}
+        sub = tmp_path / str(i)
+        sub.mkdir()
+        save_file(
+            {c: ds.features[c].values for c in ds.features.columns},
+            str(sub / f"{i}-feat.safetensors"),
+        )
+        ds.metadata.to_pickle(sub / "metadata_df.pkl")
+        ds.description.to_json(sub / "description.json", indent=4)
+        with open(sub / "features_kwargs.json", "w") as f:
+            json.dump(ds.features_kwargs, f, indent=4)
+    _assert_same_features(load_features_concat_dataset(tmp_path), concat_dataset)
+
+
+def test_split_returns_features_concat_datasets(concat_dataset):
+    """Splits keep the features API and target_transform (braindecode's split)."""
+    concat_dataset.target_transform = str
+    splits = concat_dataset.split("subject")
+    assert all(type(s) is FeaturesConcatDataset for s in splits.values())
+    assert splits["sub-02"].target_transform is str
+    assert splits["sub-02"].to_dataframe().shape == (2, 2)
+
+
+def test_split_by_column_with_missing_value_raises(concat_dataset):
+    """Braindecode refuses to drop recordings that have no value in the column."""
+    concat_dataset.datasets[1].set_description({"subject": None}, overwrite=True)
+    with pytest.raises(ValueError, match="no value"):
+        concat_dataset.split("subject")
+
+
+def test_get_metadata_adds_description_columns(concat_dataset):
+    md = concat_dataset.get_metadata()
+    assert md["subject"].tolist() == ["sub-01", "sub-01", "sub-02", "sub-02"]
+    assert md.columns.tolist() == [
+        "i_window_in_trial",
+        "i_start_in_trial",
+        "i_stop_in_trial",
+        "target",
+        "subject",
+        "task",
+    ]

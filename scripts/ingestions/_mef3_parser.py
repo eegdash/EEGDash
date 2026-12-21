@@ -13,8 +13,6 @@ import struct
 from pathlib import Path
 from typing import Any
 
-from _parser_utils import validate_file_path
-
 logger = logging.getLogger(__name__)
 
 
@@ -146,8 +144,8 @@ def _extract_sfreq_from_timd(timd_dir: Path) -> float | None:
 
     tmet_file = tmet_files[0]
 
-    # Validate file path (handles broken symlinks from git-annex)
-    if not validate_file_path(tmet_file):
+    # exists() follows the symlink: False for a broken git-annex link.
+    if not tmet_file.exists():
         return None
 
     # Parse MEF3 metadata file
@@ -185,7 +183,7 @@ def _extract_nsamples_from_timd(timd_dir: Path, sfreq: float) -> int | None:
     tmet_files = list(segd_dirs[0].glob("*.tmet"))
     if not tmet_files:
         return None
-    if not validate_file_path(tmet_files[0]):
+    if not tmet_files[0].exists():
         return None
     try:
         return _parse_tmet_number_of_samples(tmet_files[0], sfreq)

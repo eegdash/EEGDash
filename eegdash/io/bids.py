@@ -1,6 +1,6 @@
 """MNE-BIDS's ``read_raw_bids``, tolerant of sidecar layouts real deposits have.
 
-Each fix patches one global of MNE-BIDS 0.21 (``read.py``, ``path.py``):
+Each fix patches one global of MNE-BIDS 0.22 (``read.py``):
 
 - ``RecordingType: "epoched"`` on a continuous container (``.vhdr``, ``.edf``,
   ``.bdf``): ``read_raw_bids`` refuses the file and points to
@@ -12,14 +12,6 @@ Each fix patches one global of MNE-BIDS 0.21 (``read.py``, ``path.py``):
   neural channels start 0.1-0.2 s after its aux channels) sets
   ``raw._eegdash_lead_s``; events.tsv onsets, counted from the earliest start,
   are moved back by as much so they stay on the same samples.
-
-MNE-BIDS 0.21 does what EEGDash patched in 0.20: an events.tsv column named after
-a reserved ``mne.Annotations`` key is kept as ``events_<name>`` (nm000536), a
-negative ``duration`` becomes 0 (on004703), a participants.tsv ``age`` that is a
-year leaves the birthday unset (nm000149), a TSV is checked whole and read as
-cp1252 when it is not UTF-8 (on004588), and channels.tsv ``NIRSCWHBO``,
-``NIRSCWHBR`` and ``NIRSCWOPTICALDENSITY`` map to ``hbo``, ``hbr`` and
-``fnirs_od`` (nm000641, nm000714).
 
 Several ``space-`` electrodes files matching a recording equally well (nm000485
 ``space-Other`` and ``space-Talairach``) make MNE-BIDS read no positions, and
@@ -33,8 +25,6 @@ thread are affected; nothing in the dataset folder is renamed, so other runs
 read in parallel keep their own events.
 """
 
-import codecs
-import gzip
 import logging
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
@@ -119,29 +109,6 @@ def without_events():
         yield
     finally:
         _skip_events.reset(token)
-
-
-def tsv_encoding(fname):
-    """Return the encoding to read the TSV ``fname`` with (UTF-8, else cp1252, else latin-1).
-
-    EEGDash's own TSV reads use it; MNE-BIDS 0.21 detects the same encodings.
-    """
-    fname = Path(fname)
-    opener = gzip.open if fname.suffix == ".gz" else open
-    with opener(fname, "rb") as f:
-        # ponytail: whole file in memory, fine for sidecars; chunked if a GB TSV shows up
-        content = f.read()
-    if content.startswith(codecs.BOM_UTF8):
-        return "utf-8-sig"
-    if content.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        return "utf-16"
-    for encoding in ("utf-8", "cp1252"):
-        try:
-            content.decode(encoding)
-            return encoding
-        except UnicodeDecodeError:
-            continue
-    return "latin-1"  # decodes any byte
 
 
 @contextmanager

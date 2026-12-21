@@ -77,7 +77,7 @@ def test_working_directory_is_the_last_resort(monkeypatch, isolated):
 
 
 def test_logs_once(monkeypatch, caplog):
-    monkeypatch.setattr(paths_module, "_cache_dir_logged", False)
+    paths_module._log_resolved.cache_clear()
     with caplog.at_level(logging.INFO, logger="eegdash.paths"):
         get_default_cache_dir()
         get_default_cache_dir()

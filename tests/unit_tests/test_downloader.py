@@ -350,7 +350,7 @@ def test_downloader_remote_size_errors():
     mock_fs.info.return_value = {}  # No size key
     assert downloader._remote_size(mock_fs, "s3://b/f") is None
 
-    mock_fs.info.return_value = {"Size": "not_int"}
+    mock_fs.info.return_value = {"size": "not_int"}
     assert downloader._remote_size(mock_fs, "s3://b/f") is None
 
 
@@ -428,8 +428,8 @@ def test_downloader_batch_skip_existing(tmp_path):
     assert downloaded == [f2]
 
 
-def test_filesystem_get_rich_fallback(tmp_path):
-    """Test _filesystem_get uses TQDM or Rich."""
+def test_filesystem_get_shows_a_tqdm_bar(tmp_path):
+    """_filesystem_get feeds a tqdm progress bar and closes it."""
     from unittest.mock import MagicMock, patch
 
     import eegdash.downloader as downloader
@@ -437,12 +437,11 @@ def test_filesystem_get_rich_fallback(tmp_path):
     mock_fs = MagicMock()
     dest = tmp_path / "test.txt"
 
-    # Force NO Rich
-    with patch("eegdash.downloader.Console") as mock_console:
-        mock_console.return_value.is_terminal = False
-        with patch("eegdash.downloader.TqdmCallback") as mock_tqdm:
-            downloader._filesystem_get(mock_fs, "s3://b/f", dest)
-            mock_tqdm.assert_called()
+    with patch("eegdash.downloader.TqdmCallback") as mock_tqdm:
+        downloader._filesystem_get(mock_fs, "s3://b/f", dest, size=100)
+        mock_tqdm.assert_called_once_with(size=100, description="Downloading test.txt")
+        mock_tqdm.return_value.close.assert_called_once()
+        mock_fs.get_file.assert_called_once()
 
 
 def test_download_files_skip_existing_check_explicit(tmp_path):
@@ -462,61 +461,6 @@ def test_download_files_skip_existing_check_explicit(tmp_path):
         )
         # Should NOT call get_file
         mock_fs.get_file.assert_not_called()
-
-
-def test_rich_callback_methods():
-    """Test RichCallback set_size, relative_update, and close methods."""
-    from eegdash.downloader import RichCallback
-
-    callback = RichCallback(size=100, description="Test download")
-
-    # Test set_size updates the total
-    callback.set_size(200)
-    assert callback.progress.tasks[callback.task_id].total == 200
-
-    # Test relative_update advances progress
-    callback.relative_update(50)
-    assert callback.progress.tasks[callback.task_id].completed == 50
-
-    # Test close stops the progress
-    callback.close()
-    assert not callback.progress.live.is_started
-
-
-def test_filesystem_get_with_rich_console(tmp_path):
-    """Test _filesystem_get uses Rich when console is terminal."""
-    from unittest.mock import MagicMock, patch
-
-    import eegdash.downloader as downloader
-
-    mock_fs = MagicMock()
-    dest = tmp_path / "rich_test.txt"
-
-    # Force Rich path by mocking Console to return is_terminal=True
-    with patch("eegdash.downloader.Console") as mock_console:
-        mock_console.return_value.is_terminal = True
-        with patch("eegdash.downloader.RichCallback") as mock_rich:
-            mock_rich.return_value.close = MagicMock()
-            downloader._filesystem_get(mock_fs, "s3://b/f", dest, size=100)
-            mock_rich.assert_called_once()
-            mock_fs.get_file.assert_called_once()
-
-
-def test_filesystem_get_rich_exception_fallback(tmp_path):
-    """Test _filesystem_get falls back to TQDM when Console raises."""
-    from unittest.mock import MagicMock, patch
-
-    import eegdash.downloader as downloader
-
-    mock_fs = MagicMock()
-    dest = tmp_path / "fallback_test.txt"
-
-    # Force Console to raise exception
-    with patch("eegdash.downloader.Console", side_effect=Exception("No console")):
-        with patch("eegdash.downloader.TqdmCallback") as mock_tqdm:
-            mock_tqdm.return_value.close = MagicMock()
-            downloader._filesystem_get(mock_fs, "s3://b/f", dest, size=100)
-            mock_tqdm.assert_called_once()
 
 
 def test_download_files_incomplete_download_raises(tmp_path):
@@ -559,19 +503,6 @@ def test_download_files_success_path(tmp_path):
     with patch("eegdash.downloader._filesystem_get", side_effect=mock_get):
         result = download_files([("s3://b/f", dest)], filesystem=mock_fs)
         assert dest in result
-
-
-def test_remote_size_returns_size_from_Size_key():
-    """Test _remote_size extracts size from 'Size' key (capital S)."""
-    from unittest.mock import MagicMock
-
-    from eegdash.downloader import _remote_size
-
-    mock_fs = MagicMock()
-    mock_fs.info.return_value = {"Size": 42}  # Capital S
-
-    result = _remote_size(mock_fs, "s3://bucket/key")
-    assert result == 42
 
 
 def test_download_s3_file_replaces_mismatched_local(tmp_path):

@@ -127,6 +127,15 @@ def test_build_trial_table_without_feedback_column():
     assert row["correct"] is None
 
 
+def test_build_trial_table_without_trials_keeps_its_columns():
+    # A run without contrastTrial_start used to give a column-less frame,
+    # which made annotate_trials_with_target raise KeyError.
+    df = pd.DataFrame({"onset": [1.0], "value": ["end_experiment"]})
+    table = build_trial_table(df)
+    assert table.empty
+    assert {"stimulus_onset", "response_onset", "correct"} <= set(table.columns)
+
+
 def test_annotate_trials_with_target(tmp_path):
     # Setup dummy BIDS structure
     sub = "01"

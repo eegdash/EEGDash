@@ -53,10 +53,8 @@ helmet in the same hash space.
 MNE dependency
 --------------
 
-EEG / iEEG / fNIRS extractors are pure — stdlib + pandas only. The MEG
-extractor requires ``mne`` because sensor positions are only accessible
-via the FIF reader. Import is done lazily inside the function so the
-rest of the module stays MNE-free.
+The MEG extractor reads sensor positions with ``mne`` (FIF / CTF / KIT
+readers); the EEG template fallback uses MNE's built-in montages.
 """
 
 from __future__ import annotations
@@ -76,14 +74,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from eegdash.dataset.bids_dataset import glob_dir
-from eegdash.dataset.channel_positions import derived_positions, read_electrode_table
-
-try:
-    import mne
-except ImportError:  # pragma: no cover - optional dependency
-    mne = None  # type: ignore[assignment]
-
+import mne
 from _file_utils import _read_annex_pointer_text, parse_annex_size
 from _parser_utils import (
     build_s3_url,
@@ -92,6 +83,8 @@ from _parser_utils import (
     head_content_length,
     is_broken_symlink,
 )
+from eegdash.dataset.bids_dataset import glob_dir
+from eegdash.dataset.channel_positions import derived_positions, read_electrode_table
 
 LOGGER = logging.getLogger("digest.montage")
 
@@ -473,28 +466,18 @@ def _load_mne_templates() -> dict[str, dict[str, tuple[float, float, float]]]:
         cache: dict[str, dict[str, tuple[float, float, float]]] = {}
 
         # Pool 1 — MNE built-ins. These land keyed by MNE's canonical name.
-        if mne is None:
-            LOGGER.warning("[template] mne not installed; pool 1 empty")
-        else:
+        for name in mne.channels.get_builtin_montages():
             try:
-                builtin_names = mne.channels.get_builtin_montages()
-            except AttributeError as exc:
-                # AttributeError: a future MNE refactor removed
-                # get_builtin_montages.
-                LOGGER.warning("[template] MNE API change (%s); pool 1 empty", exc)
-                builtin_names = []
-            for name in builtin_names:
-                try:
-                    m = mne.channels.make_standard_montage(name)
-                    cache[name] = {
-                        k.upper(): (float(v[0]), float(v[1]), float(v[2]))
-                        for k, v in m.get_positions()["ch_pos"].items()
-                    }
-                except (ValueError, KeyError, TypeError, AttributeError):
-                    # MNE can raise on a misnamed standard montage or an
-                    # unexpected positions dict shape. Skip that template;
-                    # the other 50+ will still populate.
-                    continue
+                m = mne.channels.make_standard_montage(name)
+                cache[name] = {
+                    k.upper(): (float(v[0]), float(v[1]), float(v[2]))
+                    for k, v in m.get_positions()["ch_pos"].items()
+                }
+            except (ValueError, KeyError, TypeError, AttributeError):
+                # MNE can raise on a misnamed standard montage or an
+                # unexpected positions dict shape. Skip that template;
+                # the other 50+ will still populate.
+                continue
 
         # Pool 2 — the electrode-explorer extras. montages.json stores each
         # position in meters already (xyz is centred on the fitted head
@@ -1011,10 +994,6 @@ def extract_meg_layout(
     ``_fetch_fif_metadata_via_directory``: only metadata tags come
     over the wire (~7 MB for a 2 GB recording).
     """
-    if mne is None:
-        LOGGER.warning("[layout.meg] mne not available; skipping %s", data_file)
-        return None
-
     suffix = data_file.suffix.lower()
     name = data_file.name.lower()
 

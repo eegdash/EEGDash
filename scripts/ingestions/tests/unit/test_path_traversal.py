@@ -2,9 +2,8 @@
 
 Three findings are addressed in the same commit:
 
-- **F1** — ``_set_parser`` now uses ``validate_file_path`` for the
-  existence check (so broken git-annex symlinks behave consistently
-  with the other parsers).
+- **F1** — ``_set_parser`` returns ``None`` for a broken git-annex
+  symlink, like the other parsers.
 - **F2** — ``_vhdr_parser.extract_vhdr_references`` rejects DataFile/
   MarkerFile references that resolve outside the .vhdr's parent
   directory (defense against a malicious .vhdr that names
@@ -194,15 +193,14 @@ def test_extract_vhdr_references_subdirectory_sibling_is_accepted(
     assert refs["datafile_exists"] is True
 
 
-# ─── F3: _set_parser uses validate_file_path now ──────────────────────────
+# ─── F3: _set_parser rejects a broken symlink ──────────────────────────
 
 
 def test_set_parser_handles_broken_symlink(tmp_path: Path) -> None:
     """A broken git-annex-style symlink returns None, not a crash.
 
-    Before F3, the parser used a raw .exists() check that returns True
-    for broken symlinks (the symlink itself exists; its target doesn't).
-    scipy.io.loadmat would then crash on the dangling target.
+    ``Path.exists`` follows the link, so the dangling target never reaches
+    scipy.io.loadmat.
     """
 
     broken_link = tmp_path / "broken.set"

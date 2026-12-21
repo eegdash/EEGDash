@@ -31,110 +31,42 @@ logger = logging.getLogger(__name__)
 __all__ = ["extract_record"]
 
 
-# Companion files required for different formats
-COMPANION_FILE_REQUIREMENTS = {
-    ".vhdr": {
-        "required": [".eeg", ".dat"],  # Need at least one of these
-        "optional": [".vmrk"],
-        "mode": "any",  # any = at least one required file must exist
-    },
-    ".set": {
-        "required": [".fdt"],
-        "optional": [],
-        "mode": "optional",  # optional = may or may not have .fdt (data can be in .set)
-    },
-}
+# Data files a header needs: BrainVision at least one of these, EEGLAB may
+# embed its data in the .set, so a missing .fdt is only a note.
+_COMPANION_DATA_EXTS = {".vhdr": [".eeg", ".dat"], ".set": [".fdt"]}
 
 
-def _file_exists_or_symlink(path: Path, allow_symlinks: bool = True) -> bool:
-    """Return True if path exists or is a broken git-annex symlink."""
-    if path.exists():
-        return True
-    if allow_symlinks and path.is_symlink():
-        return True
-    return False
+def validate_companion_files(file_path: Path) -> dict[str, list[str]]:
+    """``errors`` and ``warnings`` about the companion data file of ``file_path``.
 
-
-def validate_companion_files(
-    file_path: Path, allow_symlinks: bool = True
-) -> dict[str, Any]:
-    """Check that required companion files exist for a data file (e.g. .eeg for .vhdr)."""
-    result = {
-        "valid": True,
-        "missing_required": [],
-        "missing_optional": [],
-        "found": [],
-        "warnings": [],
-        "errors": [],
-    }
-
+    A broken git-annex symlink counts as present.
+    """
     ext = file_path.suffix.lower()
-    requirements = COMPANION_FILE_REQUIREMENTS.get(ext)
+    exts = _COMPANION_DATA_EXTS.get(ext, [])
+    missing = [
+        e
+        for e in exts
+        if not (
+            file_path.with_suffix(e).exists() or file_path.with_suffix(e).is_symlink()
+        )
+    ]
+    if ext == ".set" and missing:
+        return {
+            "errors": [],
+            "warnings": [f"Optional companion files not found: {missing}"],
+        }
+    if ext != ".vhdr" or len(missing) < len(exts):
+        return {"errors": [], "warnings": []}
+    errors = [f"Missing data file: need one of {exts}"]
+    try:
+        from _vhdr_parser import extract_vhdr_references  # noqa: PLC0415
 
-    if not requirements:
-        # No companion file requirements for this format
-        return result
-
-    parent_dir = file_path.parent
-    stem = file_path.stem
-
-    # Check required companions
-    required_exts = requirements.get("required", [])
-    mode = requirements.get("mode", "all")
-
-    found_required = []
-    for req_ext in required_exts:
-        companion_path = parent_dir / f"{stem}{req_ext}"
-        if _file_exists_or_symlink(companion_path, allow_symlinks):
-            found_required.append(req_ext)
-            result["found"].append(str(companion_path.name))
-
-    # Validate based on mode
-    if mode == "any":
-        # At least one required file must exist
-        if required_exts and not found_required:
-            result["valid"] = False
-            result["missing_required"] = required_exts
-            result["errors"].append(f"Missing data file: need one of {required_exts}")
-    elif mode == "all":
-        # All required files must exist
-        missing = [e for e in required_exts if e not in found_required]
-        if missing:
-            result["valid"] = False
-            result["missing_required"] = missing
-            result["errors"].append(f"Missing required files: {missing}")
-    elif mode == "optional":
-        # Required files are not strictly required (e.g., .set can contain data)
-        missing = [e for e in required_exts if e not in found_required]
-        if missing:
-            result["warnings"].append(f"Optional companion files not found: {missing}")
-            result["missing_optional"].extend(missing)
-
-    # Check optional companions
-    optional_exts = requirements.get("optional", [])
-    for opt_ext in optional_exts:
-        companion_path = parent_dir / f"{stem}{opt_ext}"
-        if _file_exists_or_symlink(companion_path, allow_symlinks):
-            result["found"].append(str(companion_path.name))
-        else:
-            result["missing_optional"].append(opt_ext)
-
-    # Special case for BrainVision: try to read VHDR to check referenced files
-    if ext == ".vhdr" and not result["valid"]:
-        # Try to get more information from the VHDR file
-        try:
-            from _vhdr_parser import extract_vhdr_references  # noqa: PLC0415
-
-            refs = extract_vhdr_references(file_path)
-            if refs.get("datafile"):
-                data_file = refs["datafile"]
-                result["errors"].append(
-                    f"VHDR references missing data file: {data_file}"
-                )
-        except (OSError, ValueError, UnicodeDecodeError, KeyError):
-            pass
-
-    return result
+        datafile = extract_vhdr_references(file_path).get("datafile")
+        if datafile:
+            errors.append(f"VHDR references missing data file: {datafile}")
+    except (OSError, ValueError, UnicodeDecodeError, KeyError):
+        pass
+    return {"errors": errors, "warnings": []}
 
 
 # camelCase sidecar key → snake_case Record field (highest-leverage BIDS fields only).
@@ -482,15 +414,14 @@ def extract_record(
     )
     ext = bids_file_path.suffix.lower()
 
-    companion_validation = validate_companion_files(bids_file_path, allow_symlinks=True)
+    companion_validation = validate_companion_files(bids_file_path)
     data_integrity_issues = []
 
-    if not companion_validation["valid"]:
-        for error in companion_validation["errors"]:
-            logging.warning("Data integrity issue for %s: %s", bids_relpath, error)
-            data_integrity_issues.append(error)
+    for error in companion_validation["errors"]:
+        logging.warning("Data integrity issue for %s: %s", bids_relpath, error)
+        data_integrity_issues.append(error)
 
-    for warning in companion_validation.get("warnings", []):
+    for warning in companion_validation["warnings"]:
         logging.info("Companion file note for %s: %s", bids_relpath, warning)
 
     if ext == ".fif" and fif_is_split and not fif_continuations_ok:

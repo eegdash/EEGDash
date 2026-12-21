@@ -1121,9 +1121,7 @@ def _load_raw_from_eeglab_epochs(set_path: Path):
         # since read_epochs_eeglab always preloads. We access it directly to
         # avoid the copy that get_data() would create.
         epoch_data = epochs._data  # no copy — direct reference
-        data_concat = np.empty((n_channels, total_samples), dtype=epoch_data.dtype)
-        for i in range(n_epochs):
-            data_concat[:, i * n_times : (i + 1) * n_times] = epoch_data[i]
+        data_concat = np.concatenate(epoch_data, axis=1)  # epoch i, then i + 1
 
         # read_epochs_eeglab already converts µV → V, so no extra scaling.
         info = epochs.info.copy()

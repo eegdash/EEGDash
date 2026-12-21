@@ -776,6 +776,9 @@ def test_load_raw_from_eeglab_epochs_concatenates(tmp_path):
     assert raw.n_times == n_epochs * n_times
     assert "3 epochs" in raw.info["description"]
     assert raw.ch_names == ["Fz", "Cz"]
+    # epoch after epoch, per channel
+    continuous = data.transpose(1, 0, 2).reshape(n_channels, -1)
+    np.testing.assert_array_equal(raw.get_data(), continuous)
 
     # Verify annotations are recalculated for concatenated timeline
     assert len(raw.annotations) == n_epochs

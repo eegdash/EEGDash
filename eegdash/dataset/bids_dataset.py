@@ -9,20 +9,26 @@ datasets on the filesystem, parsing metadata, and retrieving BIDS-related inform
 """
 
 import fnmatch
-import json
 import os
 import re
 import time
+import warnings
 from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pandas as pd
-from mne_bids import get_entities_from_fname
-from mne_bids.config import ALLOWED_DATATYPE_EXTENSIONS, EPHY_ALLOWED_DATATYPES, reader
+from mne_bids import (
+    BIDSPath,
+    find_matching_paths,
+    get_entities_from_fname,
+    read_participants,
+)
+from mne_bids.config import ALLOWED_PATH_ENTITIES_SHORT, EPHY_ALLOWED_DATATYPES, reader
 from mne_bids.path import _find_best_candidates
-from mne_bids.tsv_handler import _detect_file_encoding
+from mne_bids.read import _read_json_object
+from mne_bids.tsv_handler import _from_tsv
 
 # Known companion/sidecar files for specific formats (BIDS spec requirement)
 # These files must be downloaded together with the primary file
@@ -31,12 +37,10 @@ _COMPANION_FILES = {
     ".vhdr": [".eeg", ".vmrk"],  # BrainVision: data + marker files
 }
 
-# Modality directory aliases - different sources use different naming conventions
-# BIDS spec uses 'nirs' but some sources (NEMAR, older datasets) use 'fnirs'
-_MODALITY_DIR_ALIASES = {
-    "nirs": ["nirs", "fnirs"],
-    "fnirs": ["nirs", "fnirs"],
-}
+_ENTITIES = frozenset(ALLOWED_PATH_ENTITIES_SHORT.values())
+
+# The <kind>ChannelCount fields of a BIDS sidecar, summed into nchans
+_CHANNEL_COUNT_KINDS = "EEG MEG MEGREF iEEG NIRS EOG ECG EMG Misc Trigger".split()
 
 
 def position_sidecars(bids_relpath: str, relpaths: Iterable[str]) -> list[str]:
@@ -60,6 +64,8 @@ def position_sidecars(bids_relpath: str, relpaths: Iterable[str]) -> list[str]:
     found = []
     # ponytail: dataset-root sidecars (no sub- entity) are not looked for; no
     # catalogue iEEG deposit has one. MNE-BIDS reads them when no subject one fits.
+    # Deletable for find_matching_sidecar(inherit=True) once mne-bids #1751
+    # (space-* electrodes) merges; until then it drops the space- ties.
     for suffix in ("_electrodes.tsv", "_coordsystem.json"):
         candidates = sorted(
             p
@@ -70,33 +76,6 @@ def position_sidecars(bids_relpath: str, relpaths: Iterable[str]) -> list[str]:
         )
         found += _find_best_candidates(entities, candidates)
     return found
-
-
-def _read_tsv_column(tsv_path: Path, column: str) -> list[str]:
-    """Read a column from a TSV file in its detected encoding, or ``[]``."""
-    try:
-        encoding = _detect_file_encoding(tsv_path, chunk_size=None)
-        return pd.read_csv(tsv_path, sep="\t", encoding=encoding)[column].tolist()
-    except Exception:
-        return []
-
-
-def _read_participants_tsv(tsv_path: Path) -> pd.DataFrame | None:
-    """Read and parse a participants.tsv file.
-
-    Returns a DataFrame indexed by participant_id, or None if the file
-    is missing, empty, or unreadable.
-    """
-    if not tsv_path.exists():
-        return None
-    try:
-        df = pd.read_csv(tsv_path, sep="\t", dtype=str)
-    except Exception:
-        return None
-    if df.empty:
-        return None
-    df.set_index("participant_id", inplace=True)
-    return df
 
 
 _RACY_NS = 2_000_000_000
@@ -136,8 +115,9 @@ class EEGBIDSDataset:
     retrieve BIDS-related information. Supports multiple modalities including
     EEG, MEG, iEEG, and NIRS.
 
-    The class uses MNE-BIDS constants to stay synchronized with the BIDS
-    specification and automatically supports all file formats recognized by MNE.
+    Recordings are found with :func:`mne_bids.find_matching_paths`, sidecars
+    by BIDS inheritance with :meth:`mne_bids.BIDSPath.find_matching_sidecar`
+    and ``participants.tsv`` is read with :func:`mne_bids.read_participants`.
 
     Parameters
     ----------
@@ -152,7 +132,7 @@ class EEGBIDSDataset:
     modalities : list of str or None, default None
         List of modalities to search for (e.g., ["eeg", "meg"]).
         If None, defaults to all electrophysiology modalities from MNE-BIDS:
-        ['meg', 'eeg', 'ieeg', 'nirs'].
+        ['eeg', 'emg', 'ieeg', 'meg', 'nirs'].
 
     Attributes
     ----------
@@ -189,10 +169,6 @@ class EEGBIDSDataset:
 
     """
 
-    # Dynamically build from MNE-BIDS constants (mne_bids.config.reader)
-    # reader dict maps file extensions to MNE read functions
-    # This ensures compatibility with the latest BIDS specification
-
     # Primary extension + companions = files that must be downloaded together
     RAW_EXTENSIONS = {
         ext: [ext] + _COMPANION_FILES.get(ext, []) for ext in reader.keys()
@@ -212,11 +188,10 @@ class EEGBIDSDataset:
         self.dataset = dataset
         self.data_dir = data_dir
         self.allow_symlinks = allow_symlinks
-        self._meta_files_cache: dict[tuple[str, str], list[Path]] = {}
 
         # Set modalities to search for (default: all electrophysiology modalities from MNE-BIDS)
         if modalities is None:
-            self.modalities = EPHY_ALLOWED_DATATYPES  # ['meg', 'eeg', 'ieeg', 'nirs']
+            self.modalities = EPHY_ALLOWED_DATATYPES
         else:
             self.modalities = (
                 modalities if isinstance(modalities, list) else [modalities]
@@ -230,7 +205,6 @@ class EEGBIDSDataset:
                 f"BIDS directory '{dir_name}' does not correspond to dataset '{self.dataset}'"
             )
 
-        # Initialize BIDS paths using fast mne_bids approach instead of pybids
         self._init_bids_paths()
 
         # get all recording files in the bids directory
@@ -254,30 +228,22 @@ class EEGBIDSDataset:
         return self.detected_modality == "eeg"
 
     def _init_bids_paths(self) -> None:
-        """Find the recordings of ``self.modalities`` under the dataset root.
+        """Find the recordings of ``self.modalities`` with MNE-BIDS.
 
-        When allow_symlinks=True, includes broken symlinks (e.g., git-annex)
-        for metadata extraction without requiring actual data files.
-
-        Searches across multiple modalities (eeg, meg, ieeg) based on self.modalities.
+        ``find_matching_paths(recordings_only=True)`` filters the listing of
+        :func:`_listing`, which keeps broken (git-annex) symlinks, found when
+        ``allow_symlinks``, and repairs the names MNE-BIDS would skip.
         """
         self._bids_entity_cache = {}
-
-        # Find all recordings across specified modalities
-        # Use MNE-BIDS constants to get valid extensions per modality
-        self.files = []
-        for modality in self.modalities:
-            for ext in ALLOWED_DATATYPE_EXTENSIONS.get(modality, []):
-                found_files = _find_bids_files(
-                    self.bidsdir,
-                    ext,
-                    modalities=[modality],
-                    allow_symlinks=self.allow_symlinks,
-                )
-                if found_files:
-                    self.files.extend(found_files)
-                    # Continue searching for other extensions and modalities to ensure
-                    # we capture all data (e.g., mixed EEG/MEG datasets).
+        listing = _listing(self.bidsdir)
+        found = find_matching_paths(
+            self.bidsdir,
+            datatypes=self.modalities,
+            recordings_only=True,
+            fnames=listing,
+        )
+        paths = (listing.get(bp.fpath, bp.fpath) for bp in found)
+        self.files = [str(p) for p in paths if self.allow_symlinks or p.exists()]
 
     def _get_bids_entities_from_file(self, data_filepath: str) -> dict[str, Any]:
         """Parse BIDS filename entities for a data file with caching."""
@@ -301,102 +267,56 @@ class EEGBIDSDataset:
 
         return self._bids_entity_cache[data_filepath]
 
-    def _get_json_with_inheritance(
-        self, data_filepath: str, json_filename: str
-    ) -> dict:
-        """Get JSON metadata with BIDS inheritance handling.
+    def _sidecars(self, data_filepath: str, suffix: str, extension: str) -> list[Path]:
+        """Return the sidecars that apply to a recording, from the root down.
 
-        Walks up the directory tree to find and merge JSON files following
-        BIDS inheritance principles.
-
-        Parameters
-        ----------
-        data_filepath : str
-            The path to the data file.
-        json_filename : str
-            The name of the JSON file to find (e.g., "eeg.json").
-
-        Returns
-        -------
-        dict
-            The merged JSON metadata.
-
+        MNE-BIDS finds them by BIDS inheritance, in the folders of a BIDSPath
+        whose datatype is the recording's folder (``fnirs/`` included). A
+        sidecar in the recording's own folder whose entities match the
+        recording's only when case is ignored applies too, last: ds003751 names
+        its recordings ``task-Emotion`` and their sidecars ``task-emotion``.
         """
-        json_dict = {}
-        current_dir = Path(data_filepath).parent
-        root_dir = self.bidsdir
-
-        # Walk up from file directory to root, collecting JSON files
-        while current_dir >= root_dir:
-            # Try exact match first (e.g., "eeg.json" at root level)
-            json_path = current_dir / json_filename
-            if json_path.exists():
-                with open(json_path) as f:
-                    json_dict.update(json.load(f))
-            else:
-                # Look for BIDS-specific JSON files (e.g., "sub-001_task-rest_eeg.json")
-                # Match files ending with the json_filename pattern
-                suffix_key = f"_{json_filename.split('.')[0]}"
-                for json_file in glob_dir(current_dir, f"*_{json_filename}"):
-                    # Check if this JSON corresponds to the data file
-                    data_basename = Path(data_filepath).stem
-                    json_basename = json_file.stem
-                    # They should share the same BIDS entities prefix
-                    # Use case-insensitive comparison to handle task-name
-                    # case mismatches (e.g., task-Emotion vs task-emotion)
-                    data_prefix = data_basename.split(suffix_key)[0].lower()
-                    json_prefix = json_basename.split(suffix_key)[0].lower()
-                    if data_prefix == json_prefix:
-                        with open(json_file) as f:
-                            json_dict.update(json.load(f))
-                        break
-
-            # Stop at BIDS root (contains dataset_description.json)
-            if (current_dir / "dataset_description.json").exists():
-                break
-
-            current_dir = current_dir.parent
-
-        return json_dict
-
-    def _get_bids_file_inheritance(
-        self, path: str | Path, basename: str, extension: str
-    ) -> list[Path]:
-        """Find all applicable metadata files using BIDS inheritance."""
-        top_level_files = ["README", "dataset_description.json", "participants.tsv"]
-        bids_files = []
-
-        if isinstance(path, str):
-            path = Path(path)
-        if not path.exists():
-            raise ValueError(f"path {path} does not exist")
-
-        for file in os.listdir(path):
-            if os.path.isfile(path / file) and file.endswith(extension):
-                bids_files.append(path / file)
-
-        if any(file in os.listdir(path) for file in top_level_files):
-            return bids_files
-        else:
-            bids_files.extend(
-                self._get_bids_file_inheritance(path.parent, basename, extension)
+        path = Path(data_filepath)
+        entities = self._get_bids_entities_from_file(data_filepath)
+        entities = {k: v for k, v in entities.items() if k in _ENTITIES and v}
+        try:
+            bids_path = BIDSPath(
+                root=self.bidsdir, datatype=path.parent.name, check=False, **entities
             )
-            return bids_files
+            found = bids_path.find_matching_sidecar(
+                suffix, extension, inherit=True, on_error="ignore"
+            )
+        except ValueError:  # a file name without any entity
+            found = []
+        own = {k: v.lower() for k, v in entities.items()}
+        return found + [
+            p
+            for p in glob_dir(path.parent, f"*_{suffix}{extension}")
+            if p not in found and _lower_entities(p.name).items() <= own.items()
+        ]
+
+    def _sidecar_json(self, data_filepath: str, suffix: str) -> dict[str, Any]:
+        """Merge the JSON sidecars of a recording, lower folders overriding."""
+        merged = {}
+        for fname in self._sidecars(data_filepath, suffix, ".json"):
+            merged.update(_read_json_object(fname))
+        return merged
 
     def get_bids_metadata_files(
         self, filepath: str | Path, metadata_file_extension: str
     ) -> list[Path]:
         """Retrieve all metadata files that apply to a given data file.
 
-        Follows the BIDS inheritance principle to find all relevant metadata
-        files (e.g., ``channels.tsv``, ``eeg.json``) for a specific recording.
+        .. deprecated:: 0.9.2
+            Use :meth:`mne_bids.BIDSPath.find_matching_sidecar` with
+            ``inherit=True``, whose files this returns, from the root down.
 
         Parameters
         ----------
         filepath : str or Path
             The path to the data file.
         metadata_file_extension : str
-            The extension of the metadata file to search for (e.g., "channels.tsv").
+            The suffix and extension of the metadata file (e.g., "channels.tsv").
 
         Returns
         -------
@@ -404,32 +324,14 @@ class EEGBIDSDataset:
             A list of paths to the matching metadata files.
 
         """
-        if isinstance(filepath, str):
-            filepath = Path(filepath)
-
-        # Validate file based on current mode
-        if not _is_valid_eeg_file(filepath, allow_symlinks=self.allow_symlinks):
-            raise ValueError(
-                f"filepath {filepath} does not exist. "
-                f"If doing metadata extraction from git-annex, set allow_symlinks=True"
-            )
-
-        path, filename = os.path.split(filepath)
-        basename = filename[: filename.rfind("_")]
-        # The inheritance walk depends only on (directory, extension): scan each
-        # directory once instead of once per recording (O(N^2) on flat datasets).
-        # Misses are not cached, so a file added later is still found.
-        # ponytail: hits are never invalidated, and a dataset with no such file
-        # still walks per recording; cache misses too if that ever shows up.
-        key = (path, metadata_file_extension)
-        if key not in self._meta_files_cache:
-            found = self._get_bids_file_inheritance(
-                path, basename, metadata_file_extension
-            )
-            if not found:
-                return found
-            self._meta_files_cache[key] = found
-        return list(self._meta_files_cache[key])
+        warnings.warn(
+            "get_bids_metadata_files is deprecated; use "
+            "mne_bids.BIDSPath.find_matching_sidecar(inherit=True).",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        suffix, _, ext = metadata_file_extension.partition(".")
+        return self._sidecars(str(filepath), suffix, f".{ext}")
 
     def get_files(self) -> list[str]:
         """Get all EEG recording file paths in the BIDS dataset.
@@ -494,27 +396,14 @@ class EEGBIDSDataset:
 
         # For JSON-based attributes, read the modality-specific JSON file
         # (eeg.json for EEG, meg.json for MEG, ieeg.json for iEEG, nirs.json for NIRS)
-        modality = entities.get("modality") or "eeg"
-        json_filename = f"{modality}.json"
-        modality_json = self._get_json_with_inheritance(data_filepath, json_filename)
+        modality_json = self._sidecar_json(data_filepath, entities["modality"])
 
-        # Sum all channel type counts from the JSON for a more accurate total.
         # BIDS sidecars report per-type counts (MEGChannelCount,
         # MEGREFChannelCount, etc.) but no single total field.
-        _channel_count_keys = [
-            "EEGChannelCount",
-            "MEGChannelCount",
-            "MEGREFChannelCount",
-            "iEEGChannelCount",
-            "NIRSChannelCount",
-            "EOGChannelCount",
-            "ECGChannelCount",
-            "EMGChannelCount",
-            "MiscChannelCount",
-            "TriggerChannelCount",
-        ]
-        nchans_total = sum(modality_json.get(k, 0) or 0 for k in _channel_count_keys)
-
+        nchans_total = sum(
+            modality_json.get(f"{kind}ChannelCount", 0) or 0
+            for kind in _CHANNEL_COUNT_KINDS
+        )
         json_attrs = {
             "sfreq": modality_json.get("SamplingFrequency"),
             "duration": modality_json.get("RecordingDuration"),
@@ -522,41 +411,30 @@ class EEGBIDSDataset:
         }
 
         if attribute == "ntimes":
-            sfreq = json_attrs.get("sfreq")
-            duration = json_attrs.get("duration")
-            if sfreq is None or duration is None:
-                return None
             try:
-                return int(float(sfreq) * float(duration))
+                return int(float(json_attrs["sfreq"]) * float(json_attrs["duration"]))
             except (TypeError, ValueError):
                 return None
 
         return json_attrs.get(attribute)
 
-    def _find_channels_tsv(self, data_filepath: str) -> Path:
-        """Find channels.tsv for a data file."""
-        filepath = Path(data_filepath)
-        channels_tsv_path = filepath.parent / "channels.tsv"
-        if not channels_tsv_path.exists():
-            for tsv_file in glob_dir(filepath.parent, "*_channels.tsv"):
-                prefix = tsv_file.stem.replace("_channels", "").lower()
-                if filepath.stem.lower().startswith(prefix):
-                    return tsv_file
-        return channels_tsv_path
+    def _channels_column(self, data_filepath: str, column: str) -> list[str]:
+        """Read a column of the recording's channels.tsv, or ``[]`` if unreadable."""
+        found = self._sidecars(data_filepath, "channels", ".tsv")
+        if not found:
+            raise FileNotFoundError(f"No channels.tsv found for {data_filepath}")
+        try:
+            return list(_from_tsv(found[-1])[column])
+        except Exception:
+            return []
 
     def channel_labels(self, data_filepath: str) -> list[str]:
         """Get a list of channel labels from channels.tsv."""
-        channels_tsv_path = self._find_channels_tsv(data_filepath)
-        if not channels_tsv_path.exists():
-            raise FileNotFoundError(f"No channels.tsv found for {data_filepath}")
-        return _read_tsv_column(channels_tsv_path, "name")
+        return self._channels_column(data_filepath, "name")
 
     def channel_types(self, data_filepath: str) -> list[str]:
         """Get a list of channel types from channels.tsv."""
-        channels_tsv_path = self._find_channels_tsv(data_filepath)
-        if not channels_tsv_path.exists():
-            raise FileNotFoundError(f"No channels.tsv found for {data_filepath}")
-        return _read_tsv_column(channels_tsv_path, "type")
+        return self._channels_column(data_filepath, "type")
 
     def num_times(self, data_filepath: str) -> int:
         """Get the number of time points in the recording.
@@ -578,6 +456,22 @@ class EEGBIDSDataset:
         ntimes = self.get_bids_file_attribute("ntimes", data_filepath)
         return int(ntimes or 0)
 
+    def get_all_participants_tsv(self) -> dict[str, dict[str, Any]]:
+        """Get all rows of participants.tsv, as :func:`mne_bids.read_participants`.
+
+        Returns
+        -------
+        dict
+            A dictionary mapping the subject label (``participant_id`` without
+            ``sub-``) to its row. Returns ``{}`` if no participants.tsv exists,
+            it is empty or it cannot be read.
+
+        """
+        try:
+            return read_participants(self.bidsdir / "participants.tsv")
+        except (OSError, ValueError):
+            return {}
+
     def subject_participant_tsv(self, data_filepath: str) -> dict[str, Any]:
         """Get the participants.tsv record for a subject.
 
@@ -589,63 +483,22 @@ class EEGBIDSDataset:
         Returns
         -------
         dict
-            A dictionary of the subject's information from participants.tsv.
+            The subject's row, without ``participant_id``. A subject listed
+            under another ID is found by ``_match_subject_fallback``; an
+            unlisted one gets every column as ``"n/a"`` (a skeleton row). ``{}``
+            when participants.tsv has no rows.
 
         """
-        participants_tsv_files = self.get_bids_metadata_files(
-            data_filepath, "participants.tsv"
-        )
-        if not participants_tsv_files:
+        participants = self.get_all_participants_tsv()
+        subject = self.get_bids_file_attribute("subject", data_filepath)
+        if not participants or subject is None:
             return {}
-        participants_tsv_path = participants_tsv_files[0]
-        participants_tsv = _read_participants_tsv(participants_tsv_path)
-        if participants_tsv is None:
-            return {}
-
-        subj_val = self.get_bids_file_attribute("subject", data_filepath)
-        if subj_val is None:
-            return {}
-        # Ensure 'sub-' prefix is handled cleanly
-        if not subj_val.startswith("sub-"):
-            subject = f"sub-{subj_val}"
+        label = _participant_label(subject, participants)
+        if label is None:
+            row = dict.fromkeys(next(iter(participants.values())), "n/a")
         else:
-            subject = subj_val
-
-        # Handle case where subject not found in participants.tsv
-        if subject not in participants_tsv.index:
-            matched = _match_subject_fallback(subject, subj_val, participants_tsv.index)
-            if matched is not None:
-                subject = matched
-            else:
-                # Return skeleton row — column names with "n/a" (BIDS standard)
-                return {col: "n/a" for col in participants_tsv.columns}
-
-        row = participants_tsv.loc[subject]
-        # Handle duplicate participant_id entries (e.g., multi-session datasets)
-        if isinstance(row, pd.DataFrame):
-            row = row.iloc[0]
-        row_dict = row.to_dict()
-        # Convert NaN values to None for JSON compatibility
-        return {k: (None if pd.isna(v) else v) for k, v in row_dict.items()}
-
-    def get_all_participants_tsv(self) -> dict[str, dict[str, Any]]:
-        """Get all rows from participants.tsv as a dictionary.
-
-        Returns
-        -------
-        dict
-            A dictionary mapping participant_id to a dict of column values.
-            Returns ``{}`` if no participants.tsv exists or it is empty.
-
-        """
-        df = _read_participants_tsv(self.bidsdir / "participants.tsv")
-        if df is None:
-            return {}
-        result = {}
-        for pid, row in df.iterrows():
-            row_dict = row.to_dict()
-            result[pid] = {k: (None if pd.isna(v) else v) for k, v in row_dict.items()}
-        return result
+            row = participants[label]
+        return {k: v for k, v in row.items() if k != "participant_id"}
 
     def get_orphan_participants(self) -> dict[str, dict[str, Any]]:
         """Get participant rows that have no matching file in the dataset.
@@ -656,42 +509,14 @@ class EEGBIDSDataset:
         Returns
         -------
         dict
-            A dictionary mapping orphan participant_id to their TSV data.
+            The rows of :meth:`get_all_participants_tsv` without a recording.
             Returns ``{}`` if there are no orphans, no TSV, or no files.
 
         """
-        all_participants = self.get_all_participants_tsv()
-        if not all_participants:
-            return {}
-
-        tsv_index = pd.Index(all_participants.keys())
-
-        # Build the set of TSV IDs matched by at least one file-subject
-        matched_tsv_ids = set()
-        seen_file_subjects = set()
-        for f in self.files:
-            subj_val = self.get_bids_file_attribute("subject", f)
-            if subj_val is None or subj_val in seen_file_subjects:
-                continue
-            seen_file_subjects.add(subj_val)
-
-            subject = f"sub-{subj_val}" if not subj_val.startswith("sub-") else subj_val
-
-            # Direct match
-            if subject in all_participants:
-                matched_tsv_ids.add(subject)
-                continue
-
-            # Fallback match
-            matched = _match_subject_fallback(subject, subj_val, tsv_index)
-            if matched is not None:
-                matched_tsv_ids.add(matched)
-
-        return {
-            pid: data
-            for pid, data in all_participants.items()
-            if pid not in matched_tsv_ids
-        }
+        participants = self.get_all_participants_tsv()
+        subjects = {self.get_bids_file_attribute("subject", f) for f in self.files}
+        matched = {_participant_label(s, participants) for s in subjects - {None}}
+        return {k: row for k, row in participants.items() if k not in matched}
 
     def eeg_json(self, data_filepath: str) -> dict[str, Any]:
         """Get the merged eeg.json metadata for a data file.
@@ -704,10 +529,64 @@ class EEGBIDSDataset:
         Returns
         -------
         dict
-            The merged eeg.json metadata.
+            The merged eeg.json metadata, lower folders overriding.
 
         """
-        return self._get_json_with_inheritance(data_filepath, "eeg.json")
+        return self._sidecar_json(data_filepath, "eeg")
+
+
+def _listing(root: Path) -> dict[Path, Path]:
+    """List the files of the ``sub-*`` folders, keyed as MNE-BIDS should see them.
+
+    Recordings in ``fnirs/`` folders (NEMAR and older deposits name the
+    ``nirs`` folder so) are keyed as in ``nirs/``, and a file name missing an
+    ``_`` (``task-ECONrun-1``) as ``get_entities_from_fname(on_error="autofix")``
+    repairs it (upstream gap: ``find_matching_paths`` skips such names).
+    Hidden folders, derivatives and other non-subject folders are not listed.
+    """
+    listing = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        folder = Path(dirpath)
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if not d.startswith(".") and (folder != root or d.startswith("sub-"))
+        ]
+        as_nirs = folder.with_name("nirs") if folder.name == "fnirs" else folder
+        for name in filenames:
+            key = name
+            if any(segment.count("-") > 1 for segment in name.split("_")):
+                key = _autofixed(name)
+            listing[as_nirs / key] = folder / name
+    return listing
+
+
+def _autofixed(name: str) -> str:
+    """Return a file name with the entities ``get_entities_from_fname`` repairs."""
+    stem, dot, ext = name.partition(".")
+    entities = get_entities_from_fname(name, on_error="autofix")
+    parts = [
+        f"{short}-{entities[long]}"
+        for short, long in ALLOWED_PATH_ENTITIES_SHORT.items()
+        if entities.get(long)
+    ]
+    return "_".join([*parts, stem.rsplit("_", 1)[-1]]) + dot + ext
+
+
+def _lower_entities(fname: str) -> dict[str, str]:
+    """The entities of a file name, lower-cased."""
+    entities = get_entities_from_fname(fname, on_error="ignore")
+    return {k: v.lower() for k, v in entities.items() if v}
+
+
+def _participant_label(subject: str, participants: dict) -> str | None:
+    """The participants.tsv label of a subject, or None when it is not listed."""
+    label = subject.removeprefix("sub-")
+    if label in participants:
+        return label
+    index = pd.Index([f"sub-{k}" for k in participants])
+    matched = _match_subject_fallback(f"sub-{label}", subject, index)
+    return None if matched is None else matched.removeprefix("sub-")
 
 
 def _match_subject_fallback(subject: str, subj_val: str, index: pd.Index) -> str | None:
@@ -781,81 +660,6 @@ def _match_subject_fallback(subject: str, subj_val: str, index: pd.Index) -> str
             return lower_map[candidate.lower()]
 
     return None
-
-
-def _is_valid_eeg_file(filepath: Path, allow_symlinks: bool = False) -> bool:
-    """Check if a file path is valid for EEG processing.
-
-    Parameters
-    ----------
-    filepath : Path
-        The file path to check.
-    allow_symlinks : bool, default False
-        If True, accept broken symlinks (e.g., git-annex pointers).
-        If False, only accept files that actually exist and can be read.
-
-    Returns
-    -------
-    bool
-        True if the file is valid for the current mode.
-
-    """
-    if filepath.exists():
-        return True
-    if allow_symlinks and filepath.is_symlink():
-        return True
-    return False
-
-
-def _find_bids_files(
-    bidsdir: Path,
-    extension: str,
-    modalities: list[str] = None,
-    allow_symlinks: bool = False,
-) -> list[str]:
-    """Find BIDS files in a BIDS directory across multiple modalities.
-
-    Parameters
-    ----------
-    bidsdir : Path
-        The BIDS dataset root directory.
-    extension : str
-        File extension to search for (e.g., '.set', '.bdf', '.fif').
-    modalities : list of str, optional
-        List of modalities to search (e.g., ["eeg", "meg", "ieeg"]).
-        If None, defaults to EPHY_ALLOWED_DATATYPES from mne_bids.config.
-    allow_symlinks : bool, default False
-        If True, include broken symlinks in results (for metadata extraction).
-        If False, only return files that can be read (for data loading).
-
-    Returns
-    -------
-    list of str
-        List of file paths found.
-
-    """
-    if modalities is None:
-        modalities = EPHY_ALLOWED_DATATYPES
-
-    all_files = []
-
-    for modality in modalities:
-        # Glob, not find_matching_paths: it also finds broken (git-annex)
-        # symlinks and the fnirs/ alias folders, and everything the latter
-        # finds. Sorted as find_matching_paths sorts, folder name by folder name.
-        found = [
-            f
-            for d in _MODALITY_DIR_ALIASES.get(modality, [modality])
-            for f in sorted(bidsdir.glob(f"**/{d}/*{extension}"), key=str)
-        ]
-        all_files.extend(
-            str(f)
-            for f in found
-            if _is_valid_eeg_file(f, allow_symlinks=allow_symlinks)
-            and "derivatives" not in f.parts
-        )
-
-    return list(dict.fromkeys(all_files))  # nirs and fnirs share folders
 
 
 __all__ = ["EEGBIDSDataset"]

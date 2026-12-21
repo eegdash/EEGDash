@@ -160,7 +160,7 @@ WORKFLOW_SCENARIOS = [
                 "recordings": 3,
                 "subjects": {"01", "02"},
                 "tasks": {"rest", "motor"},
-                "orphans": {"sub-99"},
+                "orphans": {"99"},
             },
         },
         id="per-recording-channels-with-orphan-participant",
@@ -219,7 +219,10 @@ def test_user_can_build_bids_catalog_and_participant_qc_report(
     )
 
     participants = dataset.get_all_participants_tsv()
-    assert set(participants) == set(scenario["participants"])
+    # mne_bids.read_participants keys rows by subject label, without "sub-"
+    assert set(participants) == {
+        p.removeprefix("sub-") for p in scenario["participants"]
+    }
 
     orphan_participants = dataset.get_orphan_participants()
     assert set(orphan_participants) == scenario["expected"]["orphans"]

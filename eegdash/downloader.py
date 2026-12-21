@@ -26,7 +26,6 @@ from pathlib import Path
 from typing import Iterable, Sequence
 
 import boto3
-import rich.progress
 from botocore import UNSIGNED
 from botocore.config import Config
 from botocore.exceptions import (
@@ -35,7 +34,6 @@ from botocore.exceptions import (
     ReadTimeoutError,
     ResponseStreamingError,
 )
-from rich.console import Console
 from tqdm.auto import tqdm
 
 from .logging import logger
@@ -43,7 +41,7 @@ from .logging import logger
 
 def _split_s3_uri(uri: str) -> tuple[str, str]:
     """Split an ``s3://bucket/key`` (or ``bucket/key``) string into (bucket, key)."""
-    without_scheme = re.sub(r"^s3://", "", str(uri)).lstrip("/")
+    without_scheme = str(uri).removeprefix("s3://").lstrip("/")
     bucket, _, key = without_scheme.partition("/")
     return bucket, key
 
@@ -59,19 +57,6 @@ _TRANSIENT_STREAM_ERRORS = (
 _RETRY_STATUS = (429, 500, 503)
 _RETRY_BACKOFF = 2.0  # seconds, doubled per attempt
 
-# git-annex hash backends (``<BACKEND>[E]``) → hashlib algorithm name.
-_ANNEX_HASHES = {
-    "MD5": "md5",
-    "SHA1": "sha1",
-    "SHA224": "sha224",
-    "SHA256": "sha256",
-    "SHA384": "sha384",
-    "SHA512": "sha512",
-    "SHA3_224": "sha3_224",
-    "SHA3_256": "sha3_256",
-    "SHA3_384": "sha3_384",
-    "SHA3_512": "sha3_512",
-}
 _ANNEX_KEY_PARTS_RE = re.compile(
     r"^(?P<backend>[A-Z][A-Z0-9_]*)(?P<fields>(?:-[smSC]\d+)*)--(?P<name>.+)$"
 )
@@ -93,12 +78,11 @@ def annex_key_info(key: str) -> tuple[int | None, str | None, str | None]:
     if "S" in fields or "C" in fields:
         return None, None, None
     size = fields.get("s")
-    backend, name = m["backend"], m["name"]
-    algorithm = _ANNEX_HASHES.get(backend)
-    if algorithm is None and backend.endswith("E"):
-        algorithm = _ANNEX_HASHES.get(backend[:-1])
-        name = name.split(".", 1)[0]
-    if algorithm is None:
+    # A git-annex hash backend (``<BACKEND>[E]``) is a hashlib name in capitals.
+    algorithm, name = m["backend"].lower(), m["name"]
+    if algorithm not in hashlib.algorithms_guaranteed and algorithm.endswith("e"):
+        algorithm, name = algorithm[:-1], name.split(".", 1)[0]
+    if algorithm not in hashlib.algorithms_guaranteed:
         return size, None, None
     digest = name.lower()
     if not re.fullmatch(r"[0-9a-f]+", digest) or (
@@ -594,55 +578,13 @@ def _remote_size(
         info = filesystem.info(
             s3path, **({"version_id": version_id} if version_id else {})
         )
+        return int(info["size"])
     except Exception:
         return None
-    # Not `size or Size`: a legitimate 0-byte object is falsy and must not be
-    # treated as "unknown" (that would skip size verification for empty keys).
-    size = info.get("size")
-    if size is None:
-        size = info.get("Size")
-    if size is None:
-        return None
-    try:
-        return int(size)
-    except Exception:
-        return None
-
-
-class RichCallback:
-    """Progress callback rendering with Rich; callable for ``boto3`` transfers."""
-
-    def __init__(self, size: int | None = None, description: str = ""):
-        self.progress = rich.progress.Progress(
-            rich.progress.TextColumn("[bold blue]{task.description}"),
-            rich.progress.BarColumn(bar_width=None),
-            rich.progress.TaskProgressColumn(),
-            "•",
-            rich.progress.DownloadColumn(),
-            "•",
-            rich.progress.TransferSpeedColumn(),
-            "•",
-            rich.progress.TimeRemainingColumn(),
-        )
-        self.task_id = self.progress.add_task(description, total=size)
-        self.progress.start()
-
-    def set_size(self, size):
-        self.progress.update(self.task_id, total=size)
-
-    def relative_update(self, inc=1):
-        self.progress.update(self.task_id, advance=inc)
-
-    def __call__(self, inc):
-        # boto3 invokes the callback with the number of bytes just transferred.
-        self.relative_update(inc)
-
-    def close(self):
-        self.progress.stop()
 
 
 class TqdmCallback:
-    """Progress callback rendering with tqdm; callable for ``boto3`` transfers."""
+    """Progress bar (terminal or notebook, by ``tqdm.auto``) fed with byte counts."""
 
     def __init__(self, size: int | None = None, description: str = ""):
         self.bar = tqdm(
@@ -681,7 +623,7 @@ def _filesystem_get(
     annex_key: str | None = None,
     verify_hash: bool = False,
 ) -> Path:
-    """Perform the file download with a progress bar (Rich if a TTY, else tqdm).
+    """Perform the file download with a progress bar.
 
     Parameters
     ----------
@@ -700,23 +642,7 @@ def _filesystem_get(
     """
     # Show the BIDS-named local destination, not the SHA-keyed S3 object,
     # so the progress bar matches what the user expects on disk.
-    filename = Path(filepath).name
-    description = f"Downloading {filename}"
-
-    # Check if we should use Rich
-    use_rich = False
-    try:
-        # Check if console is available and interactive-ish
-        console = Console()
-        if console.is_terminal:  # or some other heuristic if needed
-            use_rich = True
-    except Exception:
-        pass
-
-    if use_rich:
-        callback = RichCallback(size=size, description=description)
-    else:
-        callback = TqdmCallback(size=size, description=description)
+    callback = TqdmCallback(size=size, description=f"Downloading {Path(filepath).name}")
 
     try:
         # NEMAR denies anonymous ListBucket but allows GetObject. ``get_file``
@@ -736,9 +662,7 @@ def _filesystem_get(
             ),
         )
     finally:
-        # Ensure callback is closed properly (important for Rich to clean up display)
-        if hasattr(callback, "close"):
-            callback.close()
+        callback.close()
 
     return filepath
 

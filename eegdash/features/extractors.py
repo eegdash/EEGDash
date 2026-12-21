@@ -15,7 +15,7 @@ from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from types import FunctionType
-from typing import Dict, Tuple, Type
+from typing import Any, Dict, Tuple, Type
 
 import numpy as np
 
@@ -78,63 +78,17 @@ def _func_to_dict(func: FunctionType | partial) -> dict:
     return func_dict
 
 
-def _adjust_list_types(l: list) -> list:
-    """Adjust a dictionary keys so they can be saved to config files.
+def _to_config(value):
+    """Make ``value`` savable to JSON/YAML/HOCON config files, recursively.
 
-    Parameters
-    ----------
-    l : list
-        The list to adjust.
-
-    Returns
-    -------
-    list
-        The adjusted list.
-
+    Tuples become lists, dict keys become strings and the empty key becomes
+    ``"_"`` (reverted by :func:`~eegdash.features.serialization._adjust_dict_types`).
     """
-    ll = []
-    for v in l:
-        # values
-        if isinstance(v, tuple):
-            v = list(v)
-        if isinstance(v, list):
-            v = _adjust_list_types(v)
-        if isinstance(v, dict):
-            v = _adjust_dict_types(v)
-        ll.append(v)
-    return ll
-
-
-def _adjust_dict_types(d: dict) -> dict:
-    """Adjust a dictionary keys and values so they can be saved to config files.
-
-    Parameters
-    ----------
-    d : dict
-        The dictionary to adjust.
-
-    Returns
-    -------
-    dict
-        The adjusted dictionary.
-
-    """
-    dd = {}
-    for k, v in d.items():
-        # values
-        if isinstance(v, tuple):
-            v = list(v)
-        if isinstance(v, list):
-            v = _adjust_list_types(v)
-        if isinstance(v, dict):
-            v = _adjust_dict_types(v)
-        # keys
-        if not isinstance(k, str):
-            k = str(k)
-        elif k == "":
-            k = "_"
-        dd[k] = v
-    return dd
+    if isinstance(value, (list, tuple)):
+        return [_to_config(v) for v in value]
+    if isinstance(value, dict):
+        return {("_" if k == "" else str(k)): _to_config(v) for k, v in value.items()}
+    return value
 
 
 def _tree_to_str(d: dict, s=None, prefix: str = "") -> str:
@@ -348,15 +302,8 @@ class FeatureExtractor(TrainableFeature):
 
         Parameters
         ----------
-        feature_extractors : dict
-            The dictionary of extractors to validate.
         parent_type : Type | Callable | None
             Parent preprocessor type (optional).
-
-        Returns
-        -------
-        dict
-            The validated dictionary.
 
         Raises
         ------
@@ -530,36 +477,13 @@ class FeatureExtractor(TrainableFeature):
                 fname = _get_func_name(f_und)
             if isinstance(r, dict):
                 prefix = f"{fname}_" if isinstance(fname, str) and fname else ""
-                for k, v in r.items():
-                    self._add_feature_to_dict(
-                        results_dict, prefix + k, v, tmp_metadata["batch_size"]
-                    )
             else:
-                self._add_feature_to_dict(
-                    results_dict, fname, r, tmp_metadata["batch_size"]
-                )
+                r, prefix = {fname: r}, ""
+            for k, v in r.items():
+                if isinstance(v, np.ndarray):
+                    assert v.shape[0] == tmp_metadata["batch_size"]
+                results_dict[prefix + k] = v
         return results_dict
-
-    def _add_feature_to_dict(
-        self, results_dict: dict, name: str, value: any, batch_size: int
-    ):
-        r"""Safely add a feature array to the results collection.
-
-        Parameters
-        ----------
-        results_dict : dict
-            The dictionary to add features to.
-        name : str
-            The name of the feature.
-        value : any
-            The feature value to add.
-        batch_size : int
-            The expected batch size for validation.
-
-        """
-        if isinstance(value, np.ndarray):
-            assert value.shape[0] == batch_size
-        results_dict[name] = value
 
     def clear(self):
         r"""Clear the state of all trainable sub-features."""
@@ -726,7 +650,7 @@ class FeatureExtractor(TrainableFeature):
             else:
                 fes[k] = _func_to_dict(v)
         fe_dict["feature_extractors"] = fes
-        return _adjust_dict_types(fe_dict)
+        return _to_config(fe_dict)
 
     def to_json(self, path: str | Path):
         r"""Dumps the feature extractor to a json file.
@@ -800,30 +724,21 @@ class FeatureExtractor(TrainableFeature):
                 HOCONConverter.to_hocon(ConfigFactory.from_dict(self.to_dict()))
             )
 
-    def _repr(self) -> Tuple[dict, Callable | None]:
-        d = {}
-        for k, v in self.feature_extractors_dict.items():
-            if isinstance(v, FeatureExtractor):
-                v = v._repr()
-            d[k] = v
-        return d, self.preprocessor
+    def _tree(self, label: Callable | None = None) -> Tuple[dict, Any]:
+        """The extractor tree as nested ``(dict, preprocessor)`` pairs, with
+        each callable passed through ``label`` (if given).
+        """
+        d = {
+            k: v._tree(label)
+            if isinstance(v, FeatureExtractor)
+            else (v if label is None else label(v))
+            for k, v in self.feature_extractors_dict.items()
+        }
+        p = self.preprocessor
+        return d, (p if p is None or label is None else label(p))
 
     def __repr__(self) -> str:
-        return _tree_to_str(*self._repr())
-
-    def _str(self) -> Tuple[dict, str | None]:
-        d = {}
-        for k, v in self.feature_extractors_dict.items():
-            if isinstance(v, FeatureExtractor):
-                v = v._str()
-            else:
-                v = _get_func_name(v)
-            d[k] = v
-        if self.preprocessor is not None:
-            s = _get_func_name(self.preprocessor)
-        else:
-            s = None
-        return d, s
+        return _tree_to_str(*self._tree())
 
     def __str__(self) -> str:
-        return _tree_to_str(*self._str())
+        return _tree_to_str(*self._tree(_get_func_name))

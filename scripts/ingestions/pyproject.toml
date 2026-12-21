@@ -14,7 +14,6 @@ py-modules = [
     "_file_utils",
     "_fingerprint",
     "_format_parser_registry",
-    "_github",
     "_http",
     "_inject_config",
     "_inject_pin_guard",
@@ -125,7 +124,6 @@ ignore = [
 # that we'll tidy mechanically when their owning file is next touched.
 # "2_clone.py"                  — bare-excepts swept in Phase 9 F1 fix (commit 14)
 "3_digest.py"   = ["E741", "RUF003", "RUF005", "RUF013", "RUF046", "B007", "PLC0415"]  # one pre-existing _vhdr_parser lazy import
-"_github.py"    = ["PLC0415"]  # PyGithub lazy import inside try/ImportError
 "_set_parser.py" = ["PLC0415"]  # scipy.io + h5py lazy optional-dep imports
 "_file_utils.py" = ["E741", "RUF003", "RUF005"]
 "_montage.py"   = ["N806", "RUF002", "RUF003", "RUF013", "RUF059"]
@@ -145,7 +143,6 @@ known-first-party = [
     "_file_utils",
     "_fingerprint",
     "_format_parser_registry",
-    "_github",
     "_http",
     "_inject_config",
     "_inject_pin_guard",

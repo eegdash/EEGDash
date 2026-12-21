@@ -47,11 +47,7 @@ def _get_func_name(func: Callable) -> str:
 
     """
     func = get_underlying_func(func)
-    if hasattr(func, "__name__"):
-        return func.__name__
-    if hasattr(func, "__class__"):
-        return func.__class__.__name__
-    return str(func)
+    return getattr(func, "__name__", type(func).__name__)
 
 
 def _func_to_dict(func: FunctionType | partial) -> dict:

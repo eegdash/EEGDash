@@ -220,9 +220,7 @@ def _feature_predecessor_update(
         attribute attached.
 
     """
-    parent_func = parent_extractor_type
-    if not parent_func:
-        parent_func = [SignalOutputType]
+    parent_func = parent_extractor_type or [SignalOutputType]
     for p_func in parent_func:
         assert callable(p_func) or issubclass(p_func, BasePreprocessorOutputType)
     f = get_underlying_func(func)

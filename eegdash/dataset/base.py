@@ -784,8 +784,7 @@ def _read_nwb_with_channels_tsv(path: Path) -> BaseRaw:
         return raw
     # NWB names channels by electrode id; channels.tsv lists them in data order
     # (BIDS), so take its names (on008610: ch01.., nm000350: 0..).
-    text = tsv.read_text(encoding=tsv_encoding(tsv))
-    names = [ln.split("\t", 1)[0] for ln in text.splitlines()[1:] if ln]
+    names = mne_bids_read._from_tsv(tsv).get("name", [])
     if len(names) == len(raw.ch_names) and len(set(names)) == len(names):
         raw.rename_channels(dict(zip(raw.ch_names, names)))
     with tolerant():  # TSV in its own encoding; the space-aware sidecar lookup

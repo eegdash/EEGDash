@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import csv
 import errno
+import functools
 import json
 import os
 import shutil
@@ -260,35 +261,28 @@ def _check_datasets(
 # -------------------------------------------------------------------- writing
 
 
+def _place_file(source: str, dest: str, *, link: str) -> None:
+    """Copy metadata and link or copy a chunk without changing the source."""
+    if Path(source).name == META:  # metadata is updated in the new store
+        shutil.copyfile(source, dest)
+    elif link == "copy":
+        shutil.copy2(source, dest)
+    elif link == "symlink":
+        os.symlink(Path(source).resolve(), dest)
+    else:
+        try:
+            os.link(source, dest)
+        except OSError as exc:
+            if exc.errno not in (errno.EXDEV, errno.ENOTSUP, errno.ENOSYS, errno.EPERM):
+                raise
+            raise ValueError(
+                f"hard links are not possible from {source} to {dest} "
+                f"({exc.strerror or exc}): pass link='symlink' or link='copy'"
+            ) from exc
+
+
 def _place_bucket(src: Path, dst: Path, link: str) -> None:
-    """Copy metadata and link or copy chunks without changing the source."""
-    for dirpath, _, files in os.walk(src):
-        folder = Path(dirpath)
-        target = dst / folder.relative_to(src)
-        target.mkdir(parents=True, exist_ok=True)
-        for name in sorted(files):
-            source, dest = folder / name, target / name
-            if name == META:  # metadata is updated in the new store
-                shutil.copyfile(source, dest)
-            elif link == "copy":
-                shutil.copy2(source, dest)
-            elif link == "symlink":
-                dest.symlink_to(source.resolve())
-            else:
-                try:
-                    os.link(source, dest)
-                except OSError as exc:
-                    if exc.errno not in (
-                        errno.EXDEV,
-                        errno.ENOTSUP,
-                        errno.ENOSYS,
-                        errno.EPERM,
-                    ):
-                        raise
-                    raise ValueError(
-                        f"hard links are not possible from {folder} to {target} "
-                        f"({exc.strerror or exc}): pass link='symlink' or link='copy'"
-                    ) from exc
+    shutil.copytree(src, dst, copy_function=functools.partial(_place_file, link=link))
 
 
 def _manifest_fields(paths: Sequence[Path]) -> list[str]:

@@ -1893,10 +1893,16 @@ class EEGDashRaw(RawDataset):
         Runs under :func:`eegdash.io.tolerant`, the MNE fixes not yet released.
         A BrainVision header whose ``DataFile=``/``MarkerFile=`` name other files
         than the recording's own gets ``overrides`` (MNE 1.13) in ``extra_params``.
+        A FIF whose next split is missing raises (MNE-BIDS would read the splits
+        that are there, ``on_split_missing="warn"``), so :meth:`_load_raw`
+        downloads the continuation instead of returning part of the recording.
         """
-        if self.filecache is not None and self.filecache.suffix.lower() == ".vhdr":
+        suffix = self.filecache.suffix.lower() if self.filecache is not None else ""
+        if suffix == ".vhdr":
             if found := brainvision.overrides(self.filecache):
                 extra_params = {**(extra_params or {}), "overrides": found}
+        if suffix == ".fif":
+            extra_params = {"on_split_missing": "raise", **(extra_params or {})}
         with tolerant():
             return mne_bids.read_raw_bids(
                 bids_path=self.bidspath,

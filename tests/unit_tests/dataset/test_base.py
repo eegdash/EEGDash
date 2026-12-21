@@ -1241,6 +1241,43 @@ def test_load_raw_downloads_split_fif_continuations_until_load_succeeds(tmp_path
     ]
 
 
+def test_read_raw_bids_raises_on_missing_fif_split(tmp_path):
+    """MNE-BIDS reads only the splits present (on_split_missing="warn"); EEGDash
+    must see the error that makes _load_raw download the continuation.
+    """
+    import numpy as np
+
+    from eegdash.dataset.base import EEGDashRaw
+
+    root = tmp_path / "ds_split"
+    meg = root / "sub-01" / "meg"
+    meg.mkdir(parents=True)
+    (root / "dataset_description.json").write_text(
+        '{"Name": "x", "BIDSVersion": "1.9.0"}'
+    )
+    info = mne.create_info(["MEG1", "MEG2"], 1000.0, "mag")
+    raw = mne.io.RawArray(np.zeros((2, 400_000)), info, verbose="ERROR")
+    raw.save(meg / "sub-01_task-rest_meg.fif", split_size="2MB", split_naming="bids")
+    for later in sorted(meg.glob("*_split-0[2-9]_meg.fif")):
+        later.unlink()
+    relpath = "sub-01/meg/sub-01_task-rest_split-01_meg.fif"
+    record = {
+        "dataset": "ds_split",
+        "bids_relpath": relpath,
+        "datatype": "meg",
+        "suffix": "meg",
+        "storage": {"backend": "local", "base": str(root), "raw_key": relpath},
+        "entities_mne": {"subject": "01", "task": "rest"},
+    }
+    with patch("eegdash.dataset.base.validate_record", return_value=None):
+        ds = EEGDashRaw(record, cache_dir=str(tmp_path))
+
+    with pytest.raises(ValueError, match="Split raw file detected but next file"):
+        ds._read_raw_bids()
+    loaded = ds._read_raw_bids(extra_params={"on_split_missing": "warn"})
+    assert 0 < loaded.n_times < raw.n_times
+
+
 def test_load_raw_downloads_bids_split_continuation_and_preserves_split_entity(
     tmp_path,
 ):

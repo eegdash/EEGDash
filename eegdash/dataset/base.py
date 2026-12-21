@@ -1454,17 +1454,11 @@ class EEGDashRaw(RawDataset):
                     **({"annex_key": annex_key} if annex_key else {}),
                 )
             except FileNotFoundError:
-                # For .set files, the .fdt may have a non-BIDS name embedded
-                # in the header (e.g. "1673.s.1hzHighpass.fdt").
-                if suffix == ".set" and ext == ".fdt":
-                    self._download_embedded_fdt(filesystem)
-                else:
-                    logger.warning(
-                        "Companion file %s not found on S3 for %s",
-                        ext,
-                        base_uri,
-                    )
-                continue
+                # A .fdt named otherwise in the .set header (e.g.
+                # "1673.s.1hzHighpass.fdt") is fetched by _require_data_file.
+                logger.warning(
+                    "Companion file %s not found on S3 for %s", ext, base_uri
+                )
 
         self._require_data_file(filesystem)
 
@@ -1560,49 +1554,6 @@ class EEGDashRaw(RawDataset):
                 )
             except (FileNotFoundError, PermissionError):
                 self._download_nemar_data_file(companion_relpath, local_path)
-
-    def _download_embedded_fdt(self, filesystem) -> None:
-        """Download a non-BIDS-named ``.fdt`` referenced inside a ``.set`` header.
-
-        Some EEGLAB ``.set`` files store data in ``.fdt`` files whose names
-        do not follow BIDS conventions (e.g. ``1673.s.1hzHighpass.fdt``
-        instead of ``sub-1673_task-Baseline_eeg.fdt``).  This parses the
-        ``.set`` MATLAB header to discover the actual filename and
-        downloads it from the same S3 directory.
-        """
-        try:
-            import scipy.io
-
-            mat = scipy.io.loadmat(
-                str(self.filecache), struct_as_record=False, squeeze_me=True
-            )
-            eeg = mat.get("EEG")
-            if eeg is None or not hasattr(eeg, "datfile") or not eeg.datfile:
-                return
-            datfile = eeg.datfile
-            if hasattr(datfile, "item"):
-                datfile = datfile.item()
-            datfile = str(datfile)
-        except Exception:
-            return
-
-        local_path = self.filecache.parent / datfile
-        if local_path.exists():
-            return
-
-        base_uri = self._raw_uri.rsplit("/", 1)[0]
-        fdt_uri = f"{base_uri}/{datfile}"
-        try:
-            downloader.download_s3_file(fdt_uri, local_path, filesystem=filesystem)
-            logger.info("Downloaded embedded .fdt companion: %s", datfile)
-        except (FileNotFoundError, PermissionError):
-            # NEMAR returns 403 (PermissionError) for missing keys when
-            # anonymous ListBucket is denied — see _download_companion_files.
-            logger.warning(
-                "Embedded .fdt %s not found on S3 for %s",
-                datfile,
-                self._raw_uri,
-            )
 
     def _ensure_ctf_directory_complete(self) -> None:
         """Verify a CTF ``.ds`` directory has the required internal files.

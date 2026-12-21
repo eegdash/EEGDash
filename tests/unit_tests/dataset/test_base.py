@@ -1832,23 +1832,6 @@ def test_download_companion_files_skips_existing(tmp_path):
     mock_dl.assert_not_called()
 
 
-def test_download_companion_files_tries_embedded_fdt_on_missing(tmp_path):
-    """When BIDS-named .fdt is missing, _download_embedded_fdt is tried."""
-    ds = _make_s3_raw(tmp_path, ".set")
-    mock_fs = MagicMock()
-
-    with (
-        patch(
-            "eegdash.dataset.base.downloader.download_s3_file",
-            side_effect=FileNotFoundError,
-        ),
-        patch.object(ds, "_download_embedded_fdt") as mock_embedded,
-    ):
-        ds._download_companion_files(mock_fs)
-
-    mock_embedded.assert_called_once_with(mock_fs)
-
-
 def test_download_companion_files_noop_for_unrelated_format(tmp_path):
     """Formats without companions (e.g. .edf) should be a no-op."""
     ds = _make_s3_raw(tmp_path, ".edf")
@@ -1860,57 +1843,26 @@ def test_download_companion_files_noop_for_unrelated_format(tmp_path):
     mock_dl.assert_not_called()
 
 
-def test_download_embedded_fdt_parses_set_header(tmp_path):
-    """_download_embedded_fdt parses the .set header to find .fdt name."""
-    ds = _make_s3_raw(tmp_path, ".set")
-    # Create a minimal fake .set file with an EEG.datfile field
-    ds.filecache.parent.mkdir(parents=True, exist_ok=True)
+@pytest.mark.parametrize("cached", [False, True])
+def test_download_companion_files_fetches_fdt_named_in_set_header(tmp_path, cached):
+    """A .fdt the .set header names otherwise is fetched from the same folder."""
+    import scipy.io
 
-    import numpy as np
-
-    try:
-        import scipy.io
-
-        eeg_struct = {"datfile": np.array(["custom_data.fdt"])}
-        scipy.io.savemat(
-            str(ds.filecache),
-            {"EEG": eeg_struct},
-        )
-    except ImportError:
-        pytest.skip("scipy not available")
-
-    mock_fs = MagicMock()
-    with patch("eegdash.dataset.base.downloader.download_s3_file") as mock_dl:
-        ds._download_embedded_fdt(mock_fs)
-
-    expected_uri = "s3://openneuro.org/ds_test/sub-01/eeg/custom_data.fdt"
-    expected_local = ds.filecache.parent / "custom_data.fdt"
-    mock_dl.assert_called_once_with(expected_uri, expected_local, filesystem=mock_fs)
-
-
-def test_download_embedded_fdt_skips_when_exists(tmp_path):
-    """_download_embedded_fdt does not re-download if file already exists."""
     ds = _make_s3_raw(tmp_path, ".set")
     ds.filecache.parent.mkdir(parents=True, exist_ok=True)
+    scipy.io.savemat(str(ds.filecache), {"EEG": {"data": "custom_data.fdt"}})
+    named = ds.filecache.parent / "custom_data.fdt"
+    if cached:
+        named.write_text("x")
+    download = MagicMock(side_effect=_fake_s3({"custom_data.fdt": "x"}))
 
-    import numpy as np
+    with patch("eegdash.dataset.base.downloader.download_s3_file", download):
+        ds._download_companion_files(MagicMock())
 
-    try:
-        import scipy.io
-
-        eeg_struct = {"datfile": np.array(["custom_data.fdt"])}
-        scipy.io.savemat(str(ds.filecache), {"EEG": eeg_struct})
-    except ImportError:
-        pytest.skip("scipy not available")
-
-    # Pre-create the embedded .fdt file
-    (ds.filecache.parent / "custom_data.fdt").touch()
-
-    mock_fs = MagicMock()
-    with patch("eegdash.dataset.base.downloader.download_s3_file") as mock_dl:
-        ds._download_embedded_fdt(mock_fs)
-
-    mock_dl.assert_not_called()
+    assert named.is_file()
+    fetched = [c.args[0].rsplit("/", 1)[1] for c in download.call_args_list]
+    expected = ["sub-01_task-rest_eeg.fdt"]
+    assert fetched == (expected if cached else [*expected, "custom_data.fdt"])
 
 
 def test_load_raw_falls_back_on_file_not_found(tmp_path):

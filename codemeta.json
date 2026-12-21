@@ -178,7 +178,7 @@
     "Python >= 3.11",
     "braindecode >= 1.8.0",
     "mne >= 1.14.0",
-    "mne_bids >= 0.21.0",
+    "mne_bids >= 0.22.0",
     "numpy",
     "pandas",
     "pydantic",

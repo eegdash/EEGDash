@@ -114,9 +114,6 @@ def with_biosemi_templates(
     )
 
 
-with_biosemi256 = with_biosemi_templates  # the first name of the helper (2026-10-18)
-
-
 def zero_for_o(name: str) -> str | None:
     """`P03` -> `PO3`, `P0z` -> `POz`; None for a name without a zero after its letters."""
     m = ZERO_FOR_O_RE.match(name)
@@ -144,14 +141,7 @@ class Bank:
     @classmethod
     def from_braindecode(cls) -> "Bank":
         """brain-bzh/reve-positions via braindecode's cached copy (REVE_POSITIONS_PATH or ~/mne_data)."""
-        try:
-            from braindecode.models.reve import RevePositionBank
-        except ImportError as err:  # braindecode without the REVE position bank
-            raise ImportError(
-                "the default position bank needs a braindecode with "
-                "braindecode.models.reve.RevePositionBank (the version the corpus "
-                "export was validated on is 2.1.0); pass a --positions bank instead"
-            ) from err
+        from braindecode.models.reve import RevePositionBank
 
         bank = RevePositionBank()
         return cls(

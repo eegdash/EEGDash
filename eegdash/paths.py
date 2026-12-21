@@ -13,14 +13,13 @@ from __future__ import annotations
 
 import logging
 import os
+from functools import cache
 from pathlib import Path
 
 from mne.utils import get_config as mne_get_config
 from platformdirs import user_cache_dir
 
 logger = logging.getLogger(__name__)
-
-_cache_dir_logged = False
 
 
 def _is_writable_dir(path: Path) -> bool:
@@ -40,12 +39,10 @@ def _create_and_check_writable(path: Path) -> bool:
     return os.access(path, os.W_OK)
 
 
+@cache
 def _log_resolved(path: Path) -> Path:
-    """Log the resolved cache directory once per process and return it."""
-    global _cache_dir_logged
-    if not _cache_dir_logged:
-        logger.info("EEGDash cache directory: %s", path)
-        _cache_dir_logged = True
+    """Log a resolved cache directory once per process and return it."""
+    logger.info("EEGDash cache directory: %s", path)
     return path
 
 
@@ -64,7 +61,7 @@ def get_default_cache_dir() -> Path:
         (:func:`platformdirs.user_cache_dir`).
      6. ``.eegdash_cache`` in the current working directory (last resort).
 
-    The resolved path is logged once per process.
+    Each resolved path is logged once per process.
 
     Returns
     -------

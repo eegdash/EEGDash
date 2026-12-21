@@ -108,7 +108,6 @@ def test_discover_builds_matching_args(monkeypatch, tmp_path):
     assert captured["subjects"] == ["01", "02"]
     assert captured["sessions"] == ["01"]
     assert "runs" not in captured
-    assert captured["ignore_nosub"] is True  # derivatives/ and sourcedata/ skipped
     assert captured["extensions"] == [".bdf", ".edf", ".set", ".vhdr"]
 
 
@@ -209,3 +208,15 @@ def test_discover_directory_recordings(tmp_path, filters, expected):
         assert record["storage"]["backend"] == "local"
         assert record["storage"]["base"] == str(root)
         assert record["storage"]["raw_key"] == record["bids_relpath"]
+
+
+def test_discover_keeps_sourcedata_drops_derivatives(tmp_path):
+    """ds004802 lists sourcedata/ recordings; derivatives/ ones are skipped."""
+    root = tmp_path / "ds1"
+    kept = "sourcedata/sub-1/eeg/sub-1_task-a_eeg.bdf"
+    for rel in (kept, "derivatives/sub-1/eeg/sub-1_task-a_eeg.bdf"):
+        (root / rel).parent.mkdir(parents=True)
+        (root / rel).touch()
+
+    records = discover_local_bids_records(root, {"dataset": "ds1", "modality": "eeg"})
+    assert [r["bids_relpath"] for r in records] == [kept]

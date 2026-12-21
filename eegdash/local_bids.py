@@ -106,7 +106,6 @@ def discover_local_bids_records(
         datatypes=modalities,
         suffixes=modalities,
         extensions=sorted(raw_extensions),
-        ignore_nosub=True,  # derivatives/, sourcedata/
         **matching_args,
     )
 
@@ -126,6 +125,8 @@ def discover_local_bids_records(
 
     for bids_path in matched_paths:
         file_path = Path(bids_path.fpath)
+        if "derivatives" in file_path.parts:  # sourcedata/ stays (ds004802)
+            continue
 
         try:
             # IMPORTANT: keep the BIDS symlink path, do NOT resolve to annex

@@ -30,7 +30,7 @@ from braindecode.datasets.base import (
 
 from .datasets import FeaturesConcatDataset, FeaturesDataset
 from .extractors import FeatureExtractor
-from .output_types import SignalOutputType
+from .output_types import AsInputOutputType, SignalOutputType
 
 __all__ = [
     "extract_features",
@@ -64,20 +64,30 @@ def _get_feature_extractor_from_parameter(
         features = dict(enumerate(features))
     if not isinstance(features, FeatureExtractor):
         features = FeatureExtractor(features)
-    if hasattr(features, "parent_extractor_type"):
-        for pt in features.parent_extractor_type:
-            if inspect.isclass(pt) and issubclass(pt, SignalOutputType):
-                return features
-    try:
-        features._validate_execution_tree(parent_type=SignalOutputType)
-    except TypeError as e:
-        raise TypeError(
-            f"extract_features requires a FeatureExtractor whose top-level input is "
-            f"raw EEG (SignalOutputType). The validation failed because: {e}. "
-            f"Wrap your extractor in another FeatureExtractor without a preprocessor, "
-            f"or verify @feature_predecessor annotations."
-        ) from e
-    return features
+    parent_types = getattr(features, "parent_extractor_type", None)
+    if parent_types is None:
+        # the preprocessor declares no input: check the children accept raw EEG
+        try:
+            features._validate_execution_tree(parent_type=SignalOutputType)
+        except TypeError as e:
+            raise TypeError(
+                f"extract_features requires a FeatureExtractor whose top-level input "
+                f"is raw EEG (SignalOutputType). The validation failed because: {e}. "
+                f"Wrap your extractor in another FeatureExtractor without a "
+                f"preprocessor, or verify @feature_predecessor annotations."
+            ) from e
+        return features
+    # AsInputOutputType: the input of an as-input preprocessor, here raw EEG
+    raw_input = (SignalOutputType, AsInputOutputType)
+    if any(inspect.isclass(pt) and issubclass(pt, raw_input) for pt in parent_types):
+        return features
+    expected = [getattr(pt, "__name__", repr(pt)) for pt in parent_types]
+    raise TypeError(
+        f"extract_features requires a FeatureExtractor whose top-level input is raw "
+        f"EEG (SignalOutputType), but its preprocessor expects the output of one of "
+        f"{expected}. Nest it in a FeatureExtractor whose preprocessor produces that "
+        f"input."
+    )
 
 
 def _batches(win_ds: EEGWindowsDataset | WindowsDataset, batch_size: int):

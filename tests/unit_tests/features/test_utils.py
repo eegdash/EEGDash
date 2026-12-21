@@ -269,6 +269,19 @@ def test_fit_feature_extractors_returns_validated_extractor(preprocessor, featur
     assert fit_feature_extractors(MagicMock(), fe) is fe
 
 
+def test_extract_features_rejects_extractor_needing_preprocessed_input():
+    from eegdash.features import feature_bank as fb
+
+    # spectral_normalized_preprocessor reads spectral_preprocessor's output
+    fe = FeatureExtractor(
+        {"e": fb.spectral_entropy}, preprocessor=fb.spectral_normalized_preprocessor
+    )
+    with pytest.raises(TypeError, match="spectral_preprocessor"):
+        extract_features(MagicMock(), fe)
+    nested = FeatureExtractor({"n": fe}, preprocessor=fb.spectral_preprocessor)
+    assert fit_feature_extractors(MagicMock(), nested) is nested
+
+
 def _window_mean(x):
     return x.mean(axis=(1, 2))
 

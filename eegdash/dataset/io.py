@@ -548,7 +548,9 @@ def _repair_channels_tsv(
         if tsv_path in (protected or set()):
             continue
         try:
-            content = tsv_path.read_text(encoding=tsv_encoding(tsv_path))
+            content = tsv_path.read_text(
+                encoding=_detect_file_encoding(tsv_path, chunk_size=None)
+            )
             stripped = content.strip()
 
             if not stripped:

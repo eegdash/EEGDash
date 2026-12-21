@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pandas as pd
-from mne_bids import BIDSPath, get_entities_from_fname
+from mne_bids import get_entities_from_fname
 from mne_bids.config import ALLOWED_DATATYPE_EXTENSIONS, EPHY_ALLOWED_DATATYPES, reader
 from mne_bids.path import _find_best_candidates
 
@@ -265,8 +265,6 @@ class EEGBIDSDataset:
 
         Searches across multiple modalities (eeg, meg, ieeg) based on self.modalities.
         """
-        # Initialize cache for BIDSPath objects
-        self._bids_path_cache = {}
         self._bids_entity_cache = {}
 
         # Find all recordings across specified modalities
@@ -303,67 +301,9 @@ class EEGBIDSDataset:
             # splits a missing separator: "task-ECONrun-1" -> task ECON, run 1.
             entities = get_entities_from_fname(filepath.name, on_error="autofix")
 
-            self._bids_entity_cache[data_filepath] = {
-                "subject": entities.get("subject"),
-                "session": entities.get("session"),
-                "task": entities.get("task"),
-                "acquisition": entities.get("acquisition"),
-                "run": entities.get("run"),
-                "processing": entities.get("processing"),
-                "recording": entities.get("recording"),
-                "space": entities.get("space"),
-                "split": entities.get("split"),
-                "description": entities.get("description"),
-                "modality": modality,
-            }
+            self._bids_entity_cache[data_filepath] = {**entities, "modality": modality}
 
         return self._bids_entity_cache[data_filepath]
-
-    def _get_bids_path_from_file(self, data_filepath: str):
-        """Get a BIDSPath object for a data file with caching.
-
-        Parameters
-        ----------
-        data_filepath : str
-            The path to the data file.
-
-        Returns
-        -------
-        BIDSPath
-            The BIDSPath object for the file.
-
-        """
-        if data_filepath not in self._bids_path_cache:
-            filepath = Path(data_filepath)
-            entities = self._get_bids_entities_from_file(data_filepath)
-            task_val = entities.get("task")
-            run_val = entities.get("run")
-
-            # BIDSPath requires run to be numeric or None; preserve the
-            # original non-numeric value in the entity cache for attribute lookups.
-            run_for_bidspath = run_val
-            if run_val is not None and not str(run_val).isdigit():
-                run_for_bidspath = None
-
-            bids_path = BIDSPath(
-                subject=entities.get("subject"),
-                session=entities.get("session"),
-                task=task_val,
-                acquisition=entities.get("acquisition"),
-                run=run_for_bidspath,
-                processing=entities.get("processing"),
-                recording=entities.get("recording"),
-                space=entities.get("space"),
-                split=entities.get("split"),
-                description=entities.get("description"),
-                datatype=entities.get("modality"),
-                extension=filepath.suffix,
-                root=self.bidsdir,
-                check=False,
-            )
-            self._bids_path_cache[data_filepath] = bids_path
-
-        return self._bids_path_cache[data_filepath]
 
     def _get_json_with_inheritance(
         self, data_filepath: str, json_filename: str

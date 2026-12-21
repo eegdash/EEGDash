@@ -1,5 +1,5 @@
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import mne
 import numpy as np
@@ -372,7 +372,6 @@ def test_bids_dataset_get_files(tmp_path):
         self.files = [str(f)]
         self.detected_modality = "eeg"
         self._bids_entity_cache = {}
-        self._bids_path_cache = {}
 
     with patch.object(
         EEGBIDSDataset, "_init_bids_paths", autospec=True, side_effect=side_effect
@@ -400,10 +399,6 @@ def test_bids_dataset_subject_participant_tsv(tmp_path):
         self.files = [str(f)]
         self.detected_modality = "eeg"
         self._bids_entity_cache = {}
-        # Pre-populate cache to avoid _get_bids_path_from_file parsing issues if any
-        self._bids_path_cache = {
-            str(f): MagicMock(subject="01", datatype="eeg", root=d)
-        }
         self._bids_entity_cache[str(f)] = {"subject": "01", "modality": "eeg"}
 
     with patch.object(
@@ -595,7 +590,6 @@ def test_bids_dataset_check_eeg_dataset_empty(tmp_path):
         self.files = ["dummy.set"]
         self.detected_modality = "meg"
         self._bids_entity_cache = {}
-        self._bids_path_cache = {}
 
     with patch.object(
         EEGBIDSDataset, "_init_bids_paths", autospec=True, side_effect=side_effect
@@ -638,32 +632,8 @@ def test_bids_dataset_task_run_absorption(tmp_path):
     # 235-237: non-digit run
     f2 = d / "sub-01" / "eeg" / "sub-01_task-rest_run-A_eeg.set"
     f2.touch()
-    # get_bids_file_attribute calls _get_bids_path_from_file which uses regex on the filename
     # Use existing ds instance to avoid re-init discovering the non-numeric run file
     assert ds.get_bids_file_attribute("run", str(f2)) == "A"
-
-
-def test_bids_dataset_direct_run_attribute_skips_bidspath(tmp_path):
-    from unittest.mock import patch
-
-    from eegdash.dataset.bids_dataset import EEGBIDSDataset
-
-    d = tmp_path / "ds_task"
-    d.mkdir()
-    (d / "dataset_description.json").touch()
-    (d / "sub-01" / "eeg").mkdir(parents=True)
-    f = d / "sub-01" / "eeg" / "sub-01_task-rest_run-A_eeg.set"
-    f.touch()
-
-    ds = EEGBIDSDataset(data_dir=str(d), dataset="ds_task")
-
-    with patch.object(
-        EEGBIDSDataset,
-        "_get_bids_path_from_file",
-        side_effect=ValueError("run is not an index (Got A)"),
-    ):
-        assert ds.get_bids_file_attribute("run", str(f)) == "A"
-        assert ds.get_bids_file_attribute("task", str(f)) == "rest"
 
 
 def test_bids_dataset_inheritance_break(tmp_path):
@@ -810,22 +780,17 @@ def test_bids_path_extracts_acquisition_entity(tmp_path):
 
     ds = EEGBIDSDataset(data_dir=str(d), dataset="ds_acq", allow_symlinks=True)
 
-    # Both files should resolve without ambiguity errors
-    bp_task = ds._get_bids_path_from_file(str(f_task))
-    bp_acq = ds._get_bids_path_from_file(str(f_acq))
+    task = ds._get_bids_entities_from_file(str(f_task))
+    acq = ds._get_bids_entities_from_file(str(f_acq))
 
-    assert bp_task.task == "audiovisual"
-    assert bp_task.acquisition is None
-    assert bp_task.run == "01"
+    assert task["task"] == "audiovisual"
+    assert task["acquisition"] is None
+    assert task["run"] == "01"
 
-    assert bp_acq.task is None
-    assert bp_acq.acquisition == "crosstalk"
-    assert bp_acq.run is None
-
-    # Entity cache should contain acquisition
-    entities = ds._bids_entity_cache[str(f_acq)]
-    assert entities["acquisition"] == "crosstalk"
-    assert entities["modality"] == "meg"
+    assert acq["task"] is None
+    assert acq["acquisition"] == "crosstalk"
+    assert acq["run"] is None
+    assert acq["modality"] == "meg"
 
 
 def test_bids_path_extracts_all_entities(tmp_path):
@@ -846,18 +811,18 @@ def test_bids_path_extracts_all_entities(tmp_path):
     f.touch()
 
     ds = EEGBIDSDataset(data_dir=str(d), dataset="ds_ents", allow_symlinks=True)
-    bp = ds._get_bids_path_from_file(str(f))
+    ents = ds._get_bids_entities_from_file(str(f))
 
-    assert bp.subject == "01"
-    assert bp.session == "02"
-    assert bp.task == "rest"
-    assert bp.acquisition == "full"
-    assert bp.run == "03"
-    assert bp.processing == "sss"
-    assert bp.space == "ElektaNeuromag"
-    assert bp.split == "01"
-    assert bp.description == "preproc"
-    assert bp.datatype == "meg"
+    assert ents["subject"] == "01"
+    assert ents["session"] == "02"
+    assert ents["task"] == "rest"
+    assert ents["acquisition"] == "full"
+    assert ents["run"] == "03"
+    assert ents["processing"] == "sss"
+    assert ents["space"] == "ElektaNeuromag"
+    assert ents["split"] == "01"
+    assert ents["description"] == "preproc"
+    assert ents["modality"] == "meg"
 
 
 @pytest.mark.parametrize(
@@ -887,8 +852,7 @@ def test_bids_path_modality_from_directory(
     f.touch()
 
     ds = EEGBIDSDataset(data_dir=str(d), dataset=d.name, allow_symlinks=True)
-    ds._get_bids_path_from_file(str(f))
-    assert ds._bids_entity_cache[str(f)]["modality"] == expected
+    assert ds._get_bids_entities_from_file(str(f))["modality"] == expected
 
 
 def test_bids_path_nonstandard_entity_warns(tmp_path):
@@ -912,10 +876,10 @@ def test_bids_path_nonstandard_entity_warns(tmp_path):
     # Should not raise, just warn
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
-        bp = ds._get_bids_path_from_file(str(f))
+        ents = ds._get_bids_entities_from_file(str(f))
 
-    assert bp.subject == "01"
-    assert bp.task == "rest"
+    assert ents["subject"] == "01"
+    assert ents["task"] == "rest"
 
 
 def test_json_inheritance_case_insensitive_task(tmp_path):

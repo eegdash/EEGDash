@@ -10,7 +10,7 @@ from eegdash.features.decorators import feature_predecessor
 from eegdash.features.extractors import (
     FeatureExtractor,
 )
-from eegdash.features.output_types import SignalOutputType
+from eegdash.features.output_types import BasePreprocessorOutputType, SignalOutputType
 from eegdash.features.utils import (
     extract_features,
     fit_feature_extractors,
@@ -280,6 +280,39 @@ def test_extract_features_rejects_extractor_needing_preprocessed_input():
         extract_features(MagicMock(), fe)
     nested = FeatureExtractor({"n": fe}, preprocessor=fb.spectral_preprocessor)
     assert fit_feature_extractors(MagicMock(), nested) is nested
+
+
+class _ReferencedSignal(SignalOutputType):
+    """An output more specific than a raw signal."""
+
+
+def _raw_or_any_preprocessor(x):
+    return x
+
+
+def _after_raw_or_any(x):
+    return x
+
+
+@pytest.mark.parametrize(
+    "parents, accepted",
+    [
+        ([None], True),  # None stands for the raw signal
+        ([BasePreprocessorOutputType], True),  # any output, raw signal included
+        ([_ReferencedSignal], False),  # raw EEG is not that specific
+    ],
+)
+def test_extract_features_checks_preprocessor_parents_accept_raw_eeg(parents, accepted):
+    _raw_or_any_preprocessor.parent_extractor_type = parents
+    _after_raw_or_any.parent_extractor_type = [_raw_or_any_preprocessor]
+    fe = FeatureExtractor(
+        {"f": _after_raw_or_any}, preprocessor=_raw_or_any_preprocessor
+    )
+    if accepted:
+        assert fit_feature_extractors(MagicMock(), fe) is fe
+    else:
+        with pytest.raises(TypeError, match="_ReferencedSignal"):
+            fit_feature_extractors(MagicMock(), fe)
 
 
 def _window_mean(x):

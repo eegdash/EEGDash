@@ -77,9 +77,16 @@ def _get_feature_extractor_from_parameter(
                 f"preprocessor, or verify @feature_predecessor annotations."
             ) from e
         return features
-    # AsInputOutputType: the input of an as-input preprocessor, here raw EEG
-    raw_input = (SignalOutputType, AsInputOutputType)
-    if any(inspect.isclass(pt) and issubclass(pt, raw_input) for pt in parent_types):
+    # raw EEG is a SignalOutputType, so a parent type it subclasses accepts it
+    # (None is the raw signal); an as-input preprocessor outputs its raw input
+    if any(
+        pt is None
+        or (
+            inspect.isclass(pt)
+            and (issubclass(SignalOutputType, pt) or issubclass(pt, AsInputOutputType))
+        )
+        for pt in parent_types
+    ):
         return features
     expected = [getattr(pt, "__name__", repr(pt)) for pt in parent_types]
     raise TypeError(

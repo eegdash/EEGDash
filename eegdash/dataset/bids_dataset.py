@@ -441,15 +441,6 @@ class EEGBIDSDataset:
 
         return json_dict
 
-    def _merge_json_inheritance(self, json_files: list[str | Path]) -> dict:
-        """Merge a list of JSON files according to BIDS inheritance."""
-        json_files.reverse()
-        json_dict = {}
-        for f in json_files:
-            with open(f) as fp:
-                json_dict.update(json.load(fp))
-        return json_dict
-
     def _get_bids_file_inheritance(
         self, path: str | Path, basename: str, extension: str
     ) -> list[Path]:

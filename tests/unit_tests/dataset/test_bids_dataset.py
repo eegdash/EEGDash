@@ -358,38 +358,6 @@ def test_bids_dataset_check_eeg_dataset(tmp_path):
     assert ds.check_eeg_dataset() is True
 
 
-def test_bids_dataset_merge_json_inheritance(tmp_path):
-    import json
-    from unittest.mock import patch
-
-    from eegdash.dataset.bids_dataset import EEGBIDSDataset
-
-    d = tmp_path / "ds_json"
-    d.mkdir()
-    f1 = d / "inherit_top.json"
-    f2 = d / "inherit_bottom.json"
-
-    f1.write_text(json.dumps({"a": 1, "b": 2}))
-    f2.write_text(json.dumps({"b": 99, "c": 3}))
-
-    def side_effect(self):
-        # Must act like a valid eeg file for BIDSPath
-        self.files = [str(d / "sub-01_task-rest_eeg.set")]
-        self.detected_modality = "eeg"
-        self._bids_entity_cache = {}
-        self._bids_path_cache = {}
-
-    with patch.object(
-        EEGBIDSDataset, "_init_bids_paths", autospec=True, side_effect=side_effect
-    ):
-        ds = EEGBIDSDataset(data_dir=str(d), dataset="ds_json")
-        # Now test the method without relying on finding files
-        result = ds._merge_json_inheritance([str(f1), str(f2)])
-        assert result["a"] == 1
-        assert result["c"] == 3
-        assert result["b"] == 2
-
-
 def test_bids_dataset_get_files(tmp_path):
     from unittest.mock import patch
 

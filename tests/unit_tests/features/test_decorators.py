@@ -66,3 +66,15 @@ def test_wraps_copies_metadata_from_underlying_function():
     assert wrapper.feature_kind is feat.feature_kind
     assert wrapper.__wrapped__ is p
     assert str(inspect.signature(wrapper)) == "(x, /, k=1)"
+
+
+def test_preprocessor_output_type_rejects_non_concrete_output_types():
+    """Only concrete BasePreprocessorOutputType subclasses are accepted."""
+    import pytest
+
+    from eegdash.features.decorators import preprocessor_output_type
+    from eegdash.features.output_types import BasePreprocessorOutputType
+
+    for bad in (int, BasePreprocessorOutputType, "signal"):
+        with pytest.raises(ValueError, match="concrete subclass"):
+            preprocessor_output_type(bad)

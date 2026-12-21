@@ -10,9 +10,6 @@ diff proposed upstream (``upstream/snirf.md``):
 - String fields stored as 2-D arrays (ds007463, ds007473).
 - Time-domain channels have unit ``FIFF_UNIT_UNITLESS``, which
   ``Info.set_channel_types`` (called by MNE-BIDS) does not know (ds006545).
-
-MNE 1.14 reads single-chromophore data (mne-python#14562) and processed data
-without probe wavelengths (mne-python#14608) itself.
 """
 
 from contextlib import ExitStack, contextmanager

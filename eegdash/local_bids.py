@@ -6,11 +6,10 @@ recordings on the filesystem and returning EEGDash v2 records.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any
 
-from mne_bids import find_matching_paths
+from mne_bids import find_matching_paths, get_entities_from_fname
 from mne_bids.config import ALLOWED_DATATYPE_EXTENSIONS
 
 from .const import MODALITY_ALIASES
@@ -129,12 +128,11 @@ def discover_local_bids_records(
             for m in modalities
             for ext in ALLOWED_DATATYPE_EXTENSIONS.get(MODALITY_ALIASES.get(m, m), [])
         }
-        _entity_re = re.compile(r"(sub|ses|task|run|acq)-([^_]+)")
         _glob_records: list[dict[str, Any]] = []
         dataset_root_path = Path(dataset_root)
         for ext in _valid_exts:
             for fpath in dataset_root_path.rglob(f"*{ext}"):
-                entities = dict(_entity_re.findall(fpath.name))
+                entities = get_entities_from_fname(fpath.name, on_error="ignore")
                 try:
                     bids_relpath = fpath.relative_to(dataset_root_path.resolve())
                 except ValueError:
@@ -148,11 +146,11 @@ def discover_local_bids_records(
                     dataset=dataset_id,
                     storage_base=str(dataset_root_path),
                     bids_relpath=bids_relpath.as_posix(),
-                    subject=entities.get("sub"),
-                    session=entities.get("ses"),
-                    task=entities.get("task"),
-                    run=entities.get("run"),
-                    acquisition=entities.get("acq"),
+                    subject=entities["subject"],
+                    session=entities["session"],
+                    task=entities["task"],
+                    run=entities["run"],
+                    acquisition=entities["acquisition"],
                     dep_keys=[],
                     datatype=datatype,
                     suffix=datatype,
@@ -196,9 +194,6 @@ def discover_local_bids_records(
         # find_matching_paths with suffix='eeg' returns .json too.
         # We only want strictly the raw data file.
         # Note: BIDSPath.extension might be None for some directories (like .ds), check fpath
-        _ = "".join(
-            file_path.suffixes
-        )  # handle .eeg.json if needed, but we check final
         final_ext = file_path.suffix.lower()
 
         if final_ext not in valid_raw_extensions:

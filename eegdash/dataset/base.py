@@ -1991,9 +1991,6 @@ class EEGDashRaw(RawDataset):
           falls back to direct MNE reader.
         - **Split FIF** (record points to split-02+ file): direct MNE reader
           loads with ``on_split_missing="warn"`` so partial data is returned.
-        - **Bad record metadata** (e.g. ``.json`` extension, missing ``task``
-          entity): attempts direct MNE reader before raising
-          ``DataIntegrityError``.
         """
         if self._unsupported_bids_entities:
             logger.warning(
@@ -2099,35 +2096,6 @@ class EEGDashRaw(RawDataset):
                         issues=[msg],
                     ) from first_error
 
-                # Bad record metadata (e.g. .json extension, missing task entity).
-                # Match "task" in messages about required attributes, but
-                # exclude errors about other missing attributes (e.g.
-                # mne-bids 0.18.0 mentions "task" in its error template
-                # even when *subject* is the missing one).
-                if (
-                    "must contain" in msg
-                    and "task" in msg
-                    and "missing `subject`" not in msg
-                    and "missing `root`" not in msg
-                ):
-                    if self.filecache:
-                        logger.warning(
-                            "Missing 'task' entity in BIDSPath — "
-                            "falling back to direct reader."
-                        )
-                        try:
-                            return _load_raw_direct(self.filecache)
-                        except Exception as fallback_error:
-                            raise DataIntegrityError(
-                                message=f"Bad record metadata and direct reader failed: {msg}",
-                                record=self.record,
-                                issues=[msg, str(fallback_error)],
-                            ) from first_error
-                    raise DataIntegrityError(
-                        message=f"Bad record metadata: {msg}",
-                        record=self.record,
-                        issues=[msg],
-                    ) from first_error
                 raise
             except (
                 TypeError,

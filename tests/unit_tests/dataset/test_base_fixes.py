@@ -224,3 +224,28 @@ def test_truncated_fdt_reads_complete_samples_with_a_warning(tmp_path):
     assert raw.n_times == keep
     np.testing.assert_allclose(raw.get_data(), data[:, :keep] * 1e-6, rtol=1e-6)
     assert f"Truncated data file: {keep} of {pnts} samples" in raw.info["description"]
+
+
+# ── 4. what MNE-BIDS tolerates is read by it, with no fallback ──
+
+
+@pytest.mark.parametrize("fault", ["no_task"])
+def test_mne_bids_reads_what_it_tolerates(tmp_path, fault):
+    """MNE-BIDS warns where EEGDash once fell back to the direct reader."""
+    root = tmp_path / "ds"
+    eeg = _write_bids(root)
+    stem, entities = "sub-01_task-rest_eeg", {"subject": "01", "task": "rest"}
+    if fault == "no_task":
+        new = "sub-01_eeg"
+        for ext in (".vhdr", ".vmrk"):
+            text = (eeg / f"{stem}{ext}").read_text()
+            (eeg / f"{new}{ext}").write_text(text.replace(stem, new))
+            (eeg / f"{stem}{ext}").unlink()
+        (eeg / f"{stem}.eeg").rename(eeg / f"{new}.eeg")
+        stem, entities = new, {"subject": "01"}
+    ds = _eegdashraw(root, tmp_path, f"sub-01/eeg/{stem}.vhdr", entities)
+
+    with patch("eegdash.dataset.base._load_raw_direct", side_effect=AssertionError):
+        raw = ds._load_raw()
+
+    assert raw.ch_names == ["Fz", "Cz", "Pz"]

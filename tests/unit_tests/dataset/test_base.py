@@ -1930,26 +1930,6 @@ def test_load_raw_falls_back_on_file_not_found(tmp_path):
     mock_direct.assert_called_once_with(ds.filecache)
 
 
-def test_load_raw_bad_task_metadata_raises_data_integrity(tmp_path):
-    """RuntimeError about missing 'task' raises DataIntegrityError."""
-    from eegdash.dataset.exceptions import DataIntegrityError
-
-    ds = _make_s3_raw(tmp_path, ".json")
-
-    with (
-        patch.object(
-            ds,
-            "_read_raw_bids",
-            side_effect=RuntimeError(
-                '"bids_path" must contain `root`, `subject`, and `task` '
-                "attributes but it's missing `task`."
-            ),
-        ),
-        pytest.raises(DataIntegrityError, match="Bad record metadata"),
-    ):
-        ds._load_raw()
-
-
 def test_load_raw_retries_on_coordsystem_key_error(tmp_path):
     """KeyError('iEEGCoordinateSystem') triggers coordsystem retry."""
     ds = _make_s3_raw(tmp_path, ".edf")
@@ -2326,44 +2306,6 @@ def test_raw_property_skipped_does_not_retry(tmp_path):
 
 
 # ── Fallback tests ──
-
-
-def test_load_raw_missing_task_falls_back_to_direct_reader(tmp_path):
-    """RuntimeError about missing 'task' entity falls back to direct reader."""
-    ds = _make_local_eegdashraw(tmp_path, "ds_task", "sub-01/eeg/sub-01_eeg.edf")
-
-    mock_raw = MagicMock()
-    with patch(
-        "mne_bids.read_raw_bids",
-        side_effect=RuntimeError("BIDSPath must contain 'task' entity"),
-    ):
-        with patch(
-            "eegdash.dataset.base._load_raw_direct",
-            return_value=mock_raw,
-        ):
-            result = ds._load_raw()
-
-    assert result is mock_raw
-
-
-def test_load_raw_missing_task_direct_reader_also_fails(tmp_path):
-    """RuntimeError about missing 'task' + direct reader failure → DataIntegrityError."""
-    from eegdash.dataset.exceptions import DataIntegrityError
-
-    ds = _make_local_eegdashraw(tmp_path, "ds_task", "sub-01/eeg/sub-01_eeg.edf")
-
-    with patch(
-        "mne_bids.read_raw_bids",
-        side_effect=RuntimeError("BIDSPath must contain 'task' entity"),
-    ):
-        with patch(
-            "eegdash.dataset.base._load_raw_direct",
-            side_effect=Exception("reader failed"),
-        ):
-            with pytest.raises(
-                DataIntegrityError, match="Bad record metadata and direct reader failed"
-            ):
-                ds._load_raw()
 
 
 def test_load_raw_runtime_unrecoverable_set_tries_eeglab_fallback(tmp_path):

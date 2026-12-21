@@ -790,3 +790,48 @@ def test_meg_layout_of_kit_annex_pointer_is_none(tmp_path: Path) -> None:
     con.parent.mkdir(parents=True)
     con.write_text("/annex/objects/SHA256E-s198211820--" + "0" * 64 + ".con")
     assert extract_meg_layout(con, tmp_path) is None
+
+
+def _meg_layout(tmp_path: Path, name: str, names: list[str], types: list[str]):
+    """Layout of a FIF with these channels; the last one's position is unset."""
+    import numpy as np  # noqa: PLC0415
+
+    import mne  # noqa: PLC0415
+    from _montage import extract_meg_layout  # noqa: PLC0415
+
+    info = mne.create_info(names, 1000.0, types)
+    for i, ch in enumerate(info["chs"]):
+        ch["loc"][:3] = [0.01 * (i + 1), 0.02, 0.03]
+    info["chs"][-1]["loc"][:3] = 0.0
+    fif = tmp_path / name
+    mne.io.RawArray(np.zeros((len(names), 10)), info, verbose="error").save(
+        fif, verbose="error"
+    )
+    return extract_meg_layout(fif, tmp_path)
+
+
+def test_meg_layout_keeps_reference_sensors_apart(tmp_path: Path) -> None:
+    """CTF/KIT reference coils (FIFFV_REF_MEG_CH, 301) are listed in
+    ``reference_sensors``; ``sensors`` and the hash stay the helmet's only.
+    A reference coil at the origin (unset position) is skipped."""
+    meg = ["MEG1", "MEG2", "MEG3", "MEG4"]
+    h, layout = _meg_layout(
+        tmp_path,
+        "a_meg.fif",
+        [*meg, "REF1", "REF2", "EEG1", "REF0"],
+        ["mag"] * 4 + ["ref_meg"] * 2 + ["eeg", "ref_meg"],
+    )
+    h_plain, plain = _meg_layout(
+        tmp_path, "b_meg.fif", [*meg, "EEG1"], ["mag"] * 4 + ["eeg"]
+    )
+
+    assert (h, layout["n_sensors"], layout["sensors"]) == (
+        h_plain,
+        4,
+        plain["sensors"],
+    )
+    assert [(s["name"], s["type"]) for s in layout["reference_sensors"]] == [
+        ("REF1", "REF_MEG"),
+        ("REF2", "REF_MEG"),
+    ]
+    assert "reference_sensors" not in plain

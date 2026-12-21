@@ -166,12 +166,14 @@ class EEGDashAPIClient:
 
     def get_dataset(self, dataset_id: str) -> dict[str, Any] | None:
         """Fetch a dataset document by ID (or its NEMAR twin's), else ``None``."""
-        for ds_id in (dataset_id, _nemar_twin(dataset_id)):
-            doc = ds_id and self._call(
+        for ds_id in filter(None, (dataset_id, _nemar_twin(dataset_id))):
+            doc = self._call(
                 "get", f"api/{self.database}/datasets/{ds_id}", missing_ok=True
             )
-            if doc is not None:
-                return doc.get("data")
+            # a 404 and a {"data": null} answer both fall through to the twin
+            data = doc and doc.get("data")
+            if data is not None:
+                return data
         return None
 
     def find_datasets(

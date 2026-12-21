@@ -126,16 +126,10 @@ def _style_axes(ax, *, grid_axis: str = "y") -> None:
     ax.spines["bottom"].set_color(EEGDASH_GRID)
     ax.spines["bottom"].set_linewidth(0.8)
 
-    if grid_axis == "none":
-        ax.grid(False)
-    elif grid_axis == "both":
-        ax.grid(True, axis="both", color=EEGDASH_GRID, alpha=0.28, linewidth=0.6)
-    elif grid_axis == "x":
-        ax.grid(True, axis="x", color=EEGDASH_GRID, alpha=0.28, linewidth=0.6)
-        ax.grid(False, axis="y")
-    else:
-        ax.grid(True, axis="y", color=EEGDASH_GRID, alpha=0.28, linewidth=0.6)
-        ax.grid(False, axis="x")
+    ax.grid(False)
+    if grid_axis != "none":
+        axis = grid_axis if grid_axis in ("x", "both") else "y"
+        ax.grid(True, axis=axis, color=EEGDASH_GRID, alpha=0.28, linewidth=0.6)
 
     ax.tick_params(axis="both", which="both", length=0, colors=EEGDASH_INK)
     ax.set_title("")

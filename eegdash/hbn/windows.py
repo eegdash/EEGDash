@@ -127,10 +127,6 @@ def _to_int_or_none(x):
     """Safely convert a value to int or None."""
     if pd.isna(x):
         return None
-    if isinstance(x, (bool, np.bool_)):
-        return int(bool(x))
-    if isinstance(x, (int, np.integer)):
-        return int(x)
     try:
         return int(x)
     except (ValueError, TypeError):
@@ -187,14 +183,7 @@ def annotate_trials_with_target(
     bids_path = get_bids_path_from_fname(fnames[0])
     events_file = bids_path.update(suffix="events", extension=".tsv").fpath
 
-    events_df = (
-        pd.read_csv(events_file, sep="\t")
-        .assign(onset=lambda d: pd.to_numeric(d["onset"], errors="raise"))
-        .sort_values("onset", kind="mergesort")
-        .reset_index(drop=True)
-    )
-
-    trials = build_trial_table(events_df)
+    trials = build_trial_table(pd.read_csv(events_file, sep="\t"))
 
     if require_stimulus:
         trials = trials[trials["stimulus_onset"].notna()].copy()

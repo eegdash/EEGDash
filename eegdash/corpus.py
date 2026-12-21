@@ -661,10 +661,7 @@ class EEGDashCorpus:
         if LOCAL_DATASET_ID.fullmatch(dsid):
             return self._from_disk(dsid), None
         rep = DatasetReport(dsid, state="problem")
-        if self.client is None:
-            from .api import EEGDash  # noqa: PLC0415
-
-            self.client = EEGDash()
+        self._get_client()
         try:
             doc = self.client.get_dataset(dsid)
             query = {"subject": [str(s) for s in subjects]} if subjects else {}

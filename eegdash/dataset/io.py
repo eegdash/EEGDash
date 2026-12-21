@@ -945,8 +945,6 @@ def _read_bids_channels_tsv(
 
     Returns (ch_names, ch_types) or None if no channels.tsv found.
     """
-    import csv
-
     tsv_files = list(data_dir.glob("*_channels.tsv"))
     if not tsv_files:
         return None
@@ -962,18 +960,13 @@ def _read_bids_channels_tsv(
         "REF": "eeg",
     }
 
-    ch_names = []
-    ch_types = []
-    with open(tsv_path, newline="", encoding=tsv_encoding(tsv_path)) as f:
-        reader = csv.DictReader(f, delimiter="\t")
-        for row in reader:
-            name = row.get("name", "").strip()
-            if name:
-                ch_names.append(name)
-                bids_type = row.get("type", "EEG").strip().upper()
-                ch_types.append(bids_to_mne.get(bids_type, "eeg"))
-
-    return (ch_names, ch_types) if ch_names else None
+    columns = _from_tsv(tsv_path)  # cells stripped, file in its own encoding
+    names = columns.get("name", [])
+    types = columns.get("type", ["EEG"] * len(names))
+    channels = [
+        (n, bids_to_mne.get(t.upper(), "eeg")) for n, t in zip(names, types) if n
+    ]
+    return tuple(map(list, zip(*channels))) if channels else None
 
 
 def _load_raw_eeglab_fallback(set_path: Path, bids_root: Path | None = None):

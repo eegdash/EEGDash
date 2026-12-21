@@ -13,7 +13,6 @@ from _parser_utils import (
     is_broken_symlink,
     path_is_within_root,
     read_with_encoding_fallback,
-    validate_file_path,
 )
 
 # ─── is_broken_symlink ─────────────────────────────────────────────────────
@@ -176,32 +175,6 @@ def test_path_within_root(tmp_path: Path, setup: str, expected: bool):
         assert path_is_within_root(str(path), str(tmp_path)) is expected
     else:
         assert path_is_within_root(tmp_path, tmp_path) is expected
-
-
-# ─── validate_file_path ───────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize(
-    ("setup", "expected"),
-    [
-        pytest.param("real_file", True, id="real"),
-        pytest.param("missing", False, id="missing"),
-        pytest.param("broken_symlink", False, id="broken-symlink"),
-        pytest.param("directory", True, id="dir"),
-    ],
-)
-def test_validate_file_path(tmp_path: Path, setup: str, expected: bool):
-    if setup == "real_file":
-        path = tmp_path / "real.txt"
-        path.write_text("hi")
-    elif setup == "missing":
-        path = tmp_path / "missing.txt"
-    elif setup == "broken_symlink":
-        path = tmp_path / "broken"
-        path.symlink_to(tmp_path / ".no_such_target")
-    else:  # directory
-        path = tmp_path
-    assert validate_file_path(path) is expected
 
 
 # ─── read_with_encoding_fallback ──────────────────────────────────────────

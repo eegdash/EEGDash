@@ -22,8 +22,6 @@ try:
 except ImportError:  # pragma: no cover - optional dependency
     read_raw_snirf = None  # type: ignore[assignment]
 
-from _parser_utils import validate_file_path
-
 logger = logging.getLogger(__name__)
 
 
@@ -58,8 +56,8 @@ def parse_snirf_metadata(snirf_path: Path | str) -> dict[str, Any] | None:
     """
     snirf_path = Path(snirf_path)
 
-    # Validate file path (handles broken symlinks from git-annex)
-    if not validate_file_path(snirf_path):
+    # exists() follows the symlink: False for a broken git-annex link.
+    if not snirf_path.exists():
         return None
 
     if read_raw_snirf is None:

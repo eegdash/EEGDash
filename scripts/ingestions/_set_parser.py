@@ -17,8 +17,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from _parser_utils import validate_file_path
-
 logger = logging.getLogger(__name__)
 
 # Above this size, an embedded-data .set (no .fdt) is NOT loadmat-ed: scipy
@@ -200,11 +198,8 @@ def parse_set_metadata(set_path: Path | str) -> dict[str, Any] | None:
     """
     set_path = Path(set_path)
 
-    # Use the shared validate_file_path so .set files behind broken
-    # git-annex symlinks are handled consistently
-    # with the other parsers (previously this just called .exists()
-    # which returns True for broken symlinks pointing into git-annex).
-    if not validate_file_path(set_path):
+    # exists() follows the symlink: False for a broken git-annex link.
+    if not set_path.exists():
         return None
 
     result: dict[str, Any] = {}

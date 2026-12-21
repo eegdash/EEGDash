@@ -436,43 +436,6 @@ def path_is_within_root(path: Path | str, root: Path | str) -> bool:
         return False
 
 
-def validate_file_path(path: Path) -> bool:
-    """Check if a file path exists and is readable.
-
-    Handles broken symlinks (e.g., git-annex) by resolving the path
-    and checking if the target exists.
-
-    Parameters
-    ----------
-    path : Path
-        Path to validate.
-
-    Returns
-    -------
-    bool
-        True if the file exists and is readable, False otherwise.
-
-    Notes
-    -----
-    For broken git-annex symlinks, this returns False. Use
-    `read_with_encoding_fallback` which will attempt S3 fallback
-    for OpenNeuro datasets.
-
-    """
-    if not path.exists():
-        return False
-
-    # Handle broken symlinks (git-annex)
-    try:
-        resolved = path.resolve()
-        if not resolved.exists():
-            return False
-    except (OSError, RuntimeError):
-        return False
-
-    return True
-
-
 def read_with_encoding_fallback(
     path: Path,
     encodings: tuple[str, ...] = ("utf-8", "latin-1", "cp1252"),

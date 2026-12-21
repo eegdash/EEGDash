@@ -9,11 +9,11 @@ import configparser
 import json
 import os
 import re
-from contextlib import contextmanager
 from functools import partial, partialmethod
 from pathlib import Path
 from time import strptime
 from typing import Any
+from unittest import mock
 
 import mne
 import numpy as np
@@ -756,7 +756,6 @@ def _clamping_crop(self, *args, orig_crop, **kwargs):
     return orig_crop(self, *args, **kwargs)
 
 
-@contextmanager
 def _fix_negative_annotation_durations():
     """Context manager that patches ``mne.Annotations.crop`` to clamp
     negative durations to zero before the internal assertion.
@@ -773,14 +772,10 @@ def _fix_negative_annotation_durations():
        **not thread-safe**.  It is safe with ``multiprocessing`` (separate
        interpreters) but must never be used from concurrent threads.
     """
-    _orig_crop = mne.Annotations.crop
     # partialmethod, not partial: a partial is no descriptor, so
     # ``annot.crop(0, t)`` got ``self=0`` ("'int' has no len()", on006923).
-    mne.Annotations.crop = partialmethod(_clamping_crop, orig_crop=_orig_crop)
-    try:
-        yield
-    finally:
-        mne.Annotations.crop = _orig_crop
+    crop = partialmethod(_clamping_crop, orig_crop=mne.Annotations.crop)
+    return mock.patch.object(mne.Annotations, "crop", crop)
 
 
 def _load_raw_direct(filepath: Path):  # -> mne.io.BaseRaw

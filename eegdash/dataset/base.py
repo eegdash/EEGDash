@@ -22,8 +22,10 @@ import uuid
 from functools import lru_cache, partial
 from pathlib import Path, PurePosixPath
 from typing import Any
+from unittest import mock
 
 import mne
+import mne.io.ctf.ctf as ctf_reader
 import mne.io.ctf.info as ctf_info
 import mne_bids
 import mne_bids.read as mne_bids_read  # _handle_channels_reading (0.19-0.21)
@@ -2381,13 +2383,10 @@ class EEGDashRaw(RawDataset):
         raise first_error
 
     def _retry_with_ctf_date_patch(self, first_error: Exception) -> BaseRaw:
-        """Retry CTF read after patching MNE to accept numeric dash dates (e.g. 14-10-1925)."""
-        orig = ctf_info._convert_time
-        try:
-            ctf_info._convert_time = partial(_convert_time_with_numeric_dash, orig=orig)
+        """Retry CTF read with MNE's date parser extended (month-first, ISO, localized months)."""
+        convert = partial(_convert_time_with_numeric_dash, orig=ctf_info._convert_time)
+        with mock.patch.object(ctf_info, "_convert_time", convert):
             return self._read_raw_bids()
-        finally:
-            ctf_info._convert_time = orig
 
     def _retry_with_ctf_truncated_fix(self, first_error: Exception) -> BaseRaw:
         """Retry CTF read with a tolerant sample-info parser.
@@ -2397,22 +2396,14 @@ class EEGDashRaw(RawDataset):
         the trial size")``. This method patches
         ``mne.io.ctf.ctf._get_sample_info`` to read the whole trials only.
         """
-        import mne.io.ctf.ctf as _ctf_mod
-
-        _orig_fn = _ctf_mod._get_sample_info
-        tolerant = _make_tolerant_get_sample_info(_orig_fn)
-        _ctf_mod._get_sample_info = tolerant
-        try:
-            import mne
-
+        sample_info = _make_tolerant_get_sample_info(ctf_reader._get_sample_info)
+        with mock.patch.object(ctf_reader, "_get_sample_info", sample_info):
             return mne.io.read_raw_ctf(
                 str(self.filecache),
                 system_clock="ignore",
                 preload=False,
                 verbose="ERROR",
             )
-        finally:
-            _ctf_mod._get_sample_info = _orig_fn
 
     def _retry_without_projectors(self, first_error: Exception) -> BaseRaw:
         """Fall back to a direct reader and strip projectors.

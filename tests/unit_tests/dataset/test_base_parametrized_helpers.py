@@ -171,6 +171,30 @@ def test_make_tolerant_get_sample_info(
     assert bool(calls) is orig_called
 
 
+def test_ctf_retries_patch_mne_only_while_reading(monkeypatch):
+    """The date and sample-info patches apply to the retried read, then MNE's own return."""
+    import mne.io.ctf.ctf as ctf_reader
+    import mne.io.ctf.info as ctf_info
+
+    from eegdash.dataset.base import EEGDashRaw
+
+    convert, sample_info = ctf_info._convert_time, ctf_reader._get_sample_info
+    fake = types.SimpleNamespace(
+        _read_raw_bids=lambda: ctf_info._convert_time("14-Okt-1925", "12:00:00"),
+        filecache=Path("x.ds"),
+    )
+    assert EEGDashRaw._retry_with_ctf_date_patch(fake, None) == convert(
+        "14/10/1925", "12:00:00"
+    )
+    monkeypatch.setattr(
+        "mne.io.read_raw_ctf", lambda *a, **k: ctf_reader._get_sample_info
+    )
+    used = EEGDashRaw._retry_with_ctf_truncated_fix(fake, None)
+    assert used.__name__ == "_tolerant_get_sample_info"
+    assert ctf_info._convert_time is convert
+    assert ctf_reader._get_sample_info is sample_info
+
+
 def _no_original(*_args):
     raise AssertionError("original _get_sample_info must not run")
 

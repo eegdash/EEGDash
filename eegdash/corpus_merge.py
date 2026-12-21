@@ -57,10 +57,12 @@ BUCKET_FIELDS = ["bucket", "dataset", "shard", "n_samples", "n_sessions", "n_cha
 META = "zarr.json"
 
 
-def write_csv(path: Path, rows: list[dict], fields: list[str]) -> None:
+def write_csv(
+    path: Path, rows: list[dict], fields: list[str], delimiter: str = ","
+) -> None:
     """Write the given rows in the requested column order."""
     with path.open("w", newline="") as file:
-        writer = csv.DictWriter(file, fields)
+        writer = csv.DictWriter(file, fields, delimiter=delimiter)
         writer.writeheader()
         writer.writerows(rows)
 

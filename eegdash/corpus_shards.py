@@ -24,7 +24,6 @@ Subjects are packed greedily in sorted order until a shard would exceed --max-gb
 
 from __future__ import annotations
 
-import csv
 import json
 import re
 from collections import Counter, defaultdict
@@ -303,20 +302,7 @@ def plan_shards(
         shards += shard_rows(dsid, "online", [], [["all"]])
         summary[dsid] = {"status": "online", "n_shards": 1}
     shards.sort(key=lambda r: (-r["est_hours"], r["shard_id"]))
-    with open(out / "shards.tsv", "w", newline="") as f:
-        w = csv.DictWriter(
-            f,
-            fieldnames=[
-                "shard_id",
-                "dataset",
-                "mode",
-                "subjects",
-                "n_records",
-                "est_hours",
-            ],
-            delimiter="\t",
-        )
-        w.writeheader()
-        w.writerows(shards)
+    fields = ["shard_id", "dataset", "mode", "subjects", "n_records", "est_hours"]
+    write_csv(out / "shards.tsv", shards, fields, delimiter="\t")
     (out / "plan_summary.json").write_text(json.dumps(summary, indent=1))
     return shards, summary

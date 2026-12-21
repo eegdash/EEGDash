@@ -12,10 +12,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-try:
-    import h5py
-except ImportError:  # pragma: no cover - optional dependency
-    h5py = None  # type: ignore[assignment]
+import h5py
 
 from mne.io import read_raw_snirf
 
@@ -128,9 +125,6 @@ def snirf_n_times_from_fileobj(fileobj: Any) -> int | None:
         The time-axis length, or ``None`` on any failure (never raises).
 
     """
-    if h5py is None:
-        return None
-
     h5 = None
     try:
         h5 = h5py.File(fileobj, "r")
@@ -198,7 +192,7 @@ def snirf_rate_and_n_times_from_fileobj(
     vector is unusable; never raises.
     """
     n_times = snirf_n_times_from_fileobj(fileobj)
-    if h5py is None or not n_times:
+    if not n_times:
         return None, n_times
     try:
         with h5py.File(fileobj, "r") as h5:
@@ -230,9 +224,6 @@ def _parse_snirf_with_h5py(snirf_path: Path) -> dict[str, Any] | None:
         Parsed metadata or None.
 
     """
-    if h5py is None:
-        return None
-
     result: dict[str, Any] = {}
 
     try:

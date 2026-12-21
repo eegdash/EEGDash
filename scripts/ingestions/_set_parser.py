@@ -17,6 +17,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import h5py
+import scipy.io
+from scipy.io.matlab import MatReadError
+
 logger = logging.getLogger(__name__)
 
 # Above this size, an embedded-data .set (no .fdt) is NOT loadmat-ed: scipy
@@ -34,18 +38,6 @@ def _set_exceeds_embedded_ceiling(set_path: Path) -> bool:
         return set_path.stat().st_size > _SET_EMBEDDED_LOADMAT_CEILING
     except OSError:
         return False
-
-
-# scipy's MatReadError isn't in the public io namespace, but it's the
-# canonical class raised for truncated/corrupt MAT files. Importing it
-# lazily so an environment without scipy still loads this module —
-# falling back to a no-op base class so the `except` below is harmless.
-try:
-    from scipy.io.matlab._miobase import MatReadError as _MatReadError
-except ImportError:  # pragma: no cover — scipy unavailable
-
-    class _MatReadError(Exception):
-        pass
 
 
 def _fdt_n_times(fdt_path: Path, nchans: int | None) -> int | None:
@@ -109,8 +101,6 @@ def _loadmat(set_path: Path, **kwargs: Any) -> dict[str, Any]:
     than stored ("buffer is too small for requested array", on004166). The
     runtime reader retries the same way (``eegdash/dataset/base.py``).
     """
-    import scipy.io
-
     try:
         return scipy.io.loadmat(str(set_path), **kwargs)
     except TypeError as e:
@@ -339,8 +329,6 @@ def parse_set_metadata(set_path: Path | str) -> dict[str, Any] | None:
                 )
                 return _continuous_only(result)
 
-    except ImportError:
-        logger.debug("scipy not available for .set parsing")
     except (
         OSError,
         ValueError,
@@ -355,15 +343,11 @@ def parse_set_metadata(set_path: Path | str) -> dict[str, Any] | None:
         # ValueError (truncated or wrong magic), KeyError (missing 'EEG'
         # struct in the .set), TypeError (unexpected MATLAB field shape).
         logger.debug("scipy.io.loadmat failed: %s", e)
-    except _MatReadError as e:
-        # MatReadError is scipy's own class. Imported lazily below the
-        # try so the import isn't required when scipy is missing.
+    except MatReadError as e:
         logger.debug("scipy.io.loadmat: corrupted MAT file: %s", e)
 
     # Try h5py for HDF5-based .set files (newer EEGLAB format)
     try:
-        import h5py
-
         with h5py.File(str(set_path), "r") as f:
             fields = set_fields_from_h5(f)
             if fields:
@@ -374,8 +358,6 @@ def parse_set_metadata(set_path: Path | str) -> dict[str, Any] | None:
                 if result:
                     return _continuous_only(result)
 
-    except ImportError:
-        logger.debug("h5py not available for .set parsing")
     except (OSError, ValueError, KeyError) as e:
         # h5py raises OSError for "not an HDF5 file" (which happens on
         # every MAT-v5 .set), ValueError for malformed datasets, and

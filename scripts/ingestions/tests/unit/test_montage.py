@@ -792,32 +792,46 @@ def test_meg_layout_of_kit_annex_pointer_is_none(tmp_path: Path) -> None:
     assert extract_meg_layout(con, tmp_path) is None
 
 
-def test_meg_layout_keeps_reference_sensors(tmp_path: Path) -> None:
-    """CTF/KIT reference coils have kind FIFFV_REF_MEG_CH (301); they belong to the
-    layout as REF_MEG, next to the MEG sensors (kind 1)."""
+def _meg_layout(tmp_path: Path, name: str, names: list[str], types: list[str]):
+    """Layout of a FIF with these channels; the last one's position is unset."""
     import numpy as np  # noqa: PLC0415
 
     import mne  # noqa: PLC0415
     from _montage import extract_meg_layout  # noqa: PLC0415
 
-    info = mne.create_info(
-        ["MEG1", "MEG2", "MEG3", "MEG4", "REF1", "REF2", "EEG1"],
-        1000.0,
-        ["mag"] * 4 + ["ref_meg"] * 2 + ["eeg"],
-    )
+    info = mne.create_info(names, 1000.0, types)
     for i, ch in enumerate(info["chs"]):
         ch["loc"][:3] = [0.01 * (i + 1), 0.02, 0.03]
-    fif = tmp_path / "sub-01_task-x_meg.fif"
-    mne.io.RawArray(np.zeros((7, 10)), info, verbose="error").save(fif, verbose="error")
+    info["chs"][-1]["loc"][:3] = 0.0
+    fif = tmp_path / name
+    mne.io.RawArray(np.zeros((len(names), 10)), info, verbose="error").save(
+        fif, verbose="error"
+    )
+    return extract_meg_layout(fif, tmp_path)
 
-    _, layout = extract_meg_layout(fif, tmp_path)
 
-    assert layout["n_sensors"] == 6
-    assert [(s["name"], s["type"]) for s in layout["sensors"]] == [
-        ("MEG1", "MEG"),
-        ("MEG2", "MEG"),
-        ("MEG3", "MEG"),
-        ("MEG4", "MEG"),
+def test_meg_layout_keeps_reference_sensors_apart(tmp_path: Path) -> None:
+    """CTF/KIT reference coils (FIFFV_REF_MEG_CH, 301) are listed in
+    ``reference_sensors``; ``sensors`` and the hash stay the helmet's only.
+    A reference coil at the origin (unset position) is skipped."""
+    meg = ["MEG1", "MEG2", "MEG3", "MEG4"]
+    h, layout = _meg_layout(
+        tmp_path,
+        "a_meg.fif",
+        [*meg, "REF1", "REF2", "EEG1", "REF0"],
+        ["mag"] * 4 + ["ref_meg"] * 2 + ["eeg", "ref_meg"],
+    )
+    h_plain, plain = _meg_layout(
+        tmp_path, "b_meg.fif", [*meg, "EEG1"], ["mag"] * 4 + ["eeg"]
+    )
+
+    assert (h, layout["n_sensors"], layout["sensors"]) == (
+        h_plain,
+        4,
+        plain["sensors"],
+    )
+    assert [(s["name"], s["type"]) for s in layout["reference_sensors"]] == [
         ("REF1", "REF_MEG"),
         ("REF2", "REF_MEG"),
     ]
+    assert "reference_sensors" not in plain

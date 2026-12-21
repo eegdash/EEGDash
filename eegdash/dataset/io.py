@@ -21,12 +21,13 @@ import pandas as pd
 from dateutil.parser import parse as _dateutil_parse
 from dateutil.parser import parserinfo
 from mne.io.eeglab import _eeglab as mne_eeglab
+from mne_bids import get_entities_from_fname
 from mne_bids.tsv_handler import _from_tsv
 from scipy.io import loadmat
 
 from ..io import READERS, get_reader, tolerant
 from ..io import eeglab as eeglab_io
-from ..io.bids import tsv_encoding
+from ..io.bids import _find_matching_sidecar, tsv_encoding
 from ..logging import logger
 
 
@@ -146,9 +147,7 @@ def _warn_no_coordsystem(bids_path, dataset) -> None:
     coordinate system and the units (ds004770, on005007, on006107). All-n/a
     electrodes (ds004944, on004819) have nothing to skip, so no warning.
     """
-    from ..io.bids import _find_matching_sidecar  # the space-aware lookup
-
-    try:
+    try:  # the space-aware lookup
         find = partial(_find_matching_sidecar, bids_path, on_error="ignore")
         if find("coordsystem", ".json") is not None:
             return
@@ -206,9 +205,8 @@ def _generate_coordsystem_json(electrodes_tsv: Path, datatype: str = "eeg") -> b
     """
     try:
         name = electrodes_tsv.stem  # e.g. sub-01_ses-01_space-CapTrak_electrodes
-        # Extract space entity
-        match = re.search(r"space-([A-Za-z0-9]+)", name)
-        coord_system = match.group(1) if match else "Other"
+        space = get_entities_from_fname(name, on_error="ignore")["space"]
+        coord_system = space or "Other"
 
         # Build the coordsystem.json filename by replacing _electrodes with
         # _coordsystem and keeping the rest of the BIDS entities
@@ -238,7 +236,7 @@ def _generate_coordsystem_json(electrodes_tsv: Path, datatype: str = "eeg") -> b
             electrodes_tsv.name,
             coordsystem_path.name,
             coord_system,
-            "its space- label" if match else "the deposit gives none",
+            "its space- label" if space else "the deposit gives none",
         )
         return True
     except Exception as e:
@@ -467,10 +465,8 @@ def _repair_snirf_bids_metadata(snirf_path: Path, record: dict[str, Any]) -> boo
 
     # ==== Fix 1: Regenerate channels.tsv from SNIRF channel names ====
     try:
-        from mne.io import read_raw_snirf
-
         # Load SNIRF to get actual channel names
-        raw = read_raw_snirf(str(snirf_path), preload=False)
+        raw = mne.io.read_raw_snirf(str(snirf_path), preload=False)
         ch_names = raw.ch_names
         ch_types = raw.get_channel_types()
 
@@ -514,8 +510,6 @@ def _repair_snirf_bids_metadata(snirf_path: Path, record: dict[str, Any]) -> boo
                 except Exception as e:
                     logger.warning("Could not repair channels.tsv: %s", e)
 
-    except ImportError:
-        logger.warning("Cannot repair SNIRF metadata: mne not available")
     except Exception as e:
         logger.warning("Error reading SNIRF for channel repair: %s", e)
 
@@ -908,40 +902,30 @@ def _parse_set_metadata(set_path: Path) -> dict:
 
         return result
 
-    except ImportError:
-        pass
     except ValueError:
         raise
     except Exception:
         pass
 
-    # Try h5py for HDF5-based .set files
-    try:
-        import h5py
+    # HDF5-based (v7.3) .set files
+    import h5py
 
-        with h5py.File(str(set_path), "r") as f:
-            if "EEG" not in f:
-                raise ValueError("No EEG structure found in .set file (HDF5)")
+    with h5py.File(str(set_path), "r") as f:
+        if "EEG" not in f:
+            raise ValueError("No EEG structure found in .set file (HDF5)")
 
-            eeg = f["EEG"]
-            result = {}
+        eeg = f["EEG"]
+        result = {}
 
-            for key in ("srate", "nbchan", "pnts"):
-                if key not in eeg:
-                    raise ValueError(f"Missing required field '{key}' in .set")
-                result[key] = (
-                    float(eeg[key][0, 0]) if key == "srate" else int(eeg[key][0, 0])
-                )
+        for key in ("srate", "nbchan", "pnts"):
+            if key not in eeg:
+                raise ValueError(f"Missing required field '{key}' in .set")
+            result[key] = (
+                float(eeg[key][0, 0]) if key == "srate" else int(eeg[key][0, 0])
+            )
 
-            result["ch_names"] = []
-            return result
-
-    except ImportError:
-        pass
-    except ValueError:
-        raise
-
-    raise ValueError("Cannot parse .set file: neither scipy nor h5py succeeded")
+        result["ch_names"] = []
+        return result
 
 
 def _read_bids_channels_tsv(
@@ -1140,11 +1124,9 @@ def _load_raw_from_eeglab_epochs(set_path: Path):
 
     else:
         # --- Manual path: read raw data via scipy from .set/.fdt ---
-        from scipy.io import loadmat as _loadmat
-
         # Use struct_as_record=False for attribute-style access,
         # and squeeze_me=True to collapse singleton dimensions.
-        mat = _loadmat(str(set_path), squeeze_me=True, struct_as_record=False)
+        mat = loadmat(str(set_path), squeeze_me=True, struct_as_record=False)
 
         # Handle both nested (mat["EEG"].field) and flat (mat["field"]) layouts.
         if "EEG" in mat:

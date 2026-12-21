@@ -23,6 +23,7 @@ from functools import lru_cache, partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+import mne
 import mne.io.ctf.info as ctf_info
 import mne_bids
 import mne_bids.read as mne_bids_read  # _handle_channels_reading (0.19-0.21)
@@ -30,6 +31,7 @@ import nemar
 import numpy as np
 import pandas as pd
 from mne.io import BaseRaw
+from mne.io.ctf.constants import CTF
 from mne_bids import BIDSPath, get_entities_from_fname
 
 from braindecode.datasets.base import RawDataset
@@ -166,15 +168,12 @@ def _make_tolerant_get_sample_info(orig_fn):
     read; the partial trial is dropped. With no whole trial the original
     function runs and raises: a partial trial holds only some channels.
     """
-    import os
-
-    _CTF_HEADER = 8  # "MEG41CP\x00"
 
     def _tolerant_get_sample_info(fname, res4, system_clock):
         st_size = os.path.getsize(fname)
         nchan = res4["nchan"]
         nsamp = res4["nsamp"]
-        data_bytes = st_size - _CTF_HEADER
+        data_bytes = st_size - CTF.HEADER_SIZE
         trial_bytes = 4 * nsamp * nchan
         n_trial = data_bytes // trial_bytes if trial_bytes > 0 else 0
         if n_trial > 0 and data_bytes % trial_bytes != 0:
@@ -1420,10 +1419,7 @@ class EEGDashRaw(RawDataset):
                 continue
 
             # Other backends (OpenNeuro etc.) store under BIDS-named keys.
-            base_uri = self._raw_uri
-            if _ANNEX_KEY_RE.match(PurePosixPath(self._raw_uri).name):
-                bids_filename = PurePosixPath(self.record["bids_relpath"]).name
-                base_uri = self._raw_uri.rsplit("/", 1)[0] + "/" + bids_filename
+            base_uri = self._resolve_annex_key_uri(self._raw_uri) or self._raw_uri
             companion_uri = base_uri.rsplit(".", 1)[0] + ext
 
             try:
@@ -1653,9 +1649,7 @@ class EEGDashRaw(RawDataset):
             # placeholder (content never fetched), no header repair can
             # help — the binary data is simply not available.
             eeg_path = self.filecache.with_suffix(".eeg")
-            if _is_annex_placeholder(eeg_path) or (
-                eeg_path.exists() and eeg_path.stat().st_size == 0
-            ):
+            if _is_annex_placeholder(eeg_path):  # an empty file counts
                 raise DataIntegrityError(
                     message=(
                         f"BrainVision data file is a git-annex placeholder "
@@ -2086,8 +2080,6 @@ class EEGDashRaw(RawDataset):
                     and self.filecache
                     and self.filecache.suffix.lower() == ".ds"
                 ):
-                    import mne
-
                     logger.warning(
                         "CTF no valid samples — retrying with system_clock='ignore'."
                     )
@@ -2477,8 +2469,6 @@ class EEGDashRaw(RawDataset):
         """
         if self._raw is not None:
             return self._raw.info
-        import mne
-
         ch_names = list(self.record.get("channel_names") or []) or [
             f"ch{i}" for i in range(int(self.record.get("nchans") or 1))
         ]

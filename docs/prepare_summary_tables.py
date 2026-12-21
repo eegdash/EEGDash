@@ -365,8 +365,7 @@ def _nemar_measured_hours() -> dict[str, float]:
     (nm000276: 850 h measured by NEMAR, 6,672 h in the raw headers).
     """
     try:
-        # ponytail: the client caps listings at 1000 datasets; any beyond keep EEGDash hours.
-        rows = NemarMetadataClient().find_datasets(limit=1000)
+        rows = NemarMetadataClient().find_datasets()
     except Exception as exc:  # never fail the docs build over a counter
         print(f"  NEMAR catalog unavailable ({exc}); using EEGDash hours")
         return {}
@@ -986,7 +985,9 @@ def _load_local_dataset_summary() -> pd.DataFrame:
         return pd.DataFrame()
 
 
-def main_from_api(target_dir: str, database: str = DEFAULT_DATABASE, limit: int = 1000):
+def main_from_api(
+    target_dir: str, database: str = DEFAULT_DATABASE, limit: int | None = None
+):
     """Generate summary tables and charts from API data."""
     target_dir = Path(target_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -1171,6 +1172,6 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    limit = int(os.environ.get("EEGDASH_DOC_LIMIT", 1000))
-    main_from_api(args.target_dir, args.database, limit=limit)
+    limit = os.environ.get("EEGDASH_DOC_LIMIT")
+    main_from_api(args.target_dir, args.database, limit=limit and int(limit))
     print(f"Output directory: {args.target_dir}")

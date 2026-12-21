@@ -83,7 +83,7 @@ def test_filters_reject_before_network(query):
     client._get.assert_not_called()
 
 
-@pytest.mark.parametrize("limit", [0, -1, 1001, None, True, 1.2])
+@pytest.mark.parametrize("limit", [0, -1, True, 1.2])
 def test_limit(limit):
     with pytest.raises(ValueError):
         NemarMetadataClient().find_datasets(limit=limit)
@@ -498,3 +498,15 @@ def test_unsupported_keyword_surfaces_do_not_query():
         with pytest.raises(AttributeError):
             getattr(api, method)()
     api._client._get.assert_not_called()
+
+
+def test_lists_the_whole_catalog_past_1000():
+    """NEMAR listed 1,385 datasets in 2026-12; the default lists them all."""
+    total = 1385
+    client = NemarMetadataClient()
+    client._get = MagicMock(
+        side_effect=[page(start, 200, total) for start in range(0, total, 200)]
+    )
+    docs = client.find_datasets()
+    assert len(docs) == total
+    assert docs[-1]["dataset_id"] == "nm001384"

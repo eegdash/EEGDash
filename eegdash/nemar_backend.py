@@ -152,14 +152,14 @@ class NemarMetadataClient:
         except (AttributeError, TypeError) as exc:
             raise NemarContractError("Malformed NEMAR rich metadata") from exc
 
-    def find_datasets(self, query=None, limit=1000):
-        """List up to limit datasets, or fetch one exact canonical dataset ID.
+    def find_datasets(self, query=None, limit=None):
+        """List all datasets (or up to limit), or fetch one exact canonical dataset ID.
 
         Only {} / None / {'dataset_id': 'nmNNNNNN' or 'onNNNNNN'} is supported.
         No Mongo filters, source aliases, fuzzy search, record counts or writes.
         """
-        if type(limit) is not int or not 1 <= limit <= 1000:
-            raise ValueError("NEMAR dataset limit must be an integer from 1 to 1000")
+        if limit is not None and (type(limit) is not int or limit < 1):
+            raise ValueError("NEMAR dataset limit must be a positive integer or None")
         if query is not None and not isinstance(query, dict):
             raise NemarUnsupportedOperation("NEMAR query must be a dictionary")
         if query:
@@ -169,8 +169,8 @@ class NemarMetadataClient:
             return [] if doc is None else [doc]
         result, seen = [], set()
         total = None
-        while len(result) < limit:
-            size = min(200, limit - len(result))
+        while limit is None or len(result) < limit:
+            size = 200 if limit is None else min(200, limit - len(result))
             page = self._get(
                 f"{self.API_URL}/datasets",
                 params={"limit": size, "offset": len(result)},

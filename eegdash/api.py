@@ -74,7 +74,7 @@ class EEGDash:
         self._client = get_client(api_url, database, auth_token, backend=backend)
 
     def find_datasets(
-        self, query: dict[str, Any] | None = None, limit: int = 1000
+        self, query: dict[str, Any] | None = None, limit: int | None = None
     ) -> list[Mapping[str, Any]]:
         """Find datasets matching query.
 
@@ -82,8 +82,9 @@ class EEGDash:
         ----------
         query : dict
             Filter query.
-        limit : int
-            Max number of datasets to return.
+        limit : int | None
+            Max number of datasets to return. ``None`` (default) returns every
+            matching dataset.
 
         Returns
         -------

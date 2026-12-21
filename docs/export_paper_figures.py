@@ -72,9 +72,7 @@ def _load_local_csv() -> pd.DataFrame:
 def load_data() -> pd.DataFrame:
     """Fetch dataset data from the EEGDash API."""
     print("Fetching data from API...")
-    snapshot = DatasetSnapshot.build(
-        api_base=API_BASE_URL, database=DEFAULT_DATABASE, limit=1000
-    )
+    snapshot = DatasetSnapshot.build(api_base=API_BASE_URL, database=DEFAULT_DATABASE)
     print(
         f"  DatasetSnapshot source={snapshot.source} "
         f"dataset_count={snapshot.dataset_count}"

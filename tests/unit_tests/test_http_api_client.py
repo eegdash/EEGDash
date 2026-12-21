@@ -396,3 +396,18 @@ def test_get_dataset_without_an_id_asks_nothing(client_and_session):
 
     assert client.get_dataset("") is None
     session.get.assert_not_called()
+
+
+def test_find_datasets_pages_through_the_whole_catalog(client_and_session):
+    """1,354 datasets in 2026-12; the server pages at 1000, so without a limit
+    find_datasets follows skip until a short page.
+    """
+    client, session = client_and_session
+    page_1 = [{"dataset": f"ds{i}"} for i in range(1000)]
+    page_2 = [{"dataset": f"ds{i}"} for i in range(1000, 1354)]
+    session.get.side_effect = [_resp({"data": page_1}), _resp({"data": page_2})]
+
+    result = client.find_datasets()
+
+    assert len(result) == 1354
+    assert session.get.call_args.kwargs["params"] == {"limit": 1000, "skip": 1000}

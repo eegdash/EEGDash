@@ -139,22 +139,23 @@ class EEGDashAPIClient:
     ) -> list[dict[str, Any]]:
         """Query records. Auto-paginates if no limit specified."""
         return _with_twin(
-            lambda q: self._find_records(q, limit, skip), query, "dataset"
+            lambda q: self._paged("records", q, limit, skip), query, "dataset"
         )
 
-    def _find_records(self, query, limit, skip) -> list[dict[str, Any]]:
+    def _paged(self, path, query, limit, skip=None, timeout=30) -> list[dict]:
+        """One page of *limit* rows, or every row in pages of 1000 (the server's cap)."""
         if limit is not None:
             params = {"skip": skip, "limit": limit} if skip else {"limit": limit}
-            return _payload(self._get("records", query, **params))
-        all_records: list[dict] = []
+            return _payload(self._get(path, query, timeout=timeout, **params))
+        rows: list[dict] = []
         page_skip = skip or 0
         while True:
-            records = _payload(
-                self._get("records", query, timeout=60, limit=1000, skip=page_skip)
+            page = _payload(
+                self._get(path, query, timeout=60, limit=1000, skip=page_skip)
             )
-            all_records.extend(records)
-            if len(records) < 1000:
-                return all_records
+            rows.extend(page)
+            if len(page) < 1000:
+                return rows
             page_skip += 1000
 
     def find_one(
@@ -177,11 +178,11 @@ class EEGDashAPIClient:
         return None
 
     def find_datasets(
-        self, query: dict[str, Any] | None = None, limit: int = 1000
+        self, query: dict[str, Any] | None = None, limit: int | None = None
     ) -> list[dict[str, Any]]:
-        """Find datasets matching query."""
+        """Find datasets matching query: all of them, or at most *limit*."""
         return _with_twin(
-            lambda q: _payload(self._get("datasets", q, timeout=60, limit=limit)),
+            lambda q: self._paged("datasets", q, limit, timeout=60),
             query,
             "dataset_id",
         )

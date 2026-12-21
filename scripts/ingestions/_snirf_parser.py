@@ -17,10 +17,7 @@ try:
 except ImportError:  # pragma: no cover - optional dependency
     h5py = None  # type: ignore[assignment]
 
-try:
-    from mne.io import read_raw_snirf
-except ImportError:  # pragma: no cover - optional dependency
-    read_raw_snirf = None  # type: ignore[assignment]
+from mne.io import read_raw_snirf
 
 logger = logging.getLogger(__name__)
 
@@ -59,9 +56,6 @@ def parse_snirf_metadata(snirf_path: Path | str) -> dict[str, Any] | None:
     # exists() follows the symlink: False for a broken git-annex link.
     if not snirf_path.exists():
         return None
-
-    if read_raw_snirf is None:
-        return _parse_snirf_with_h5py(snirf_path)
 
     try:
         # Read SNIRF file with MNE (preload=False to avoid loading data)

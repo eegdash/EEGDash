@@ -165,21 +165,12 @@ def update_wrapper(
     function (defaults to functools.WRAPPER_UPDATES)
     """
     wrapped_f = get_underlying_func(wrapped)
-    for attr in assigned:
-        try:
-            value = getattr(wrapped_f, attr)
-        except AttributeError:
-            pass
-        else:
-            setattr(wrapper, attr, value)
-    for attr in updated:
-        getattr(wrapper, attr).update(getattr(wrapped_f, attr, {}))
+    functools.update_wrapper(wrapper, wrapped_f, assigned, updated)
     if new_args:
         wrapper = _add_params(wrapper, wrapped_f, new_args)
     else:
         wrapper.__signature__ = inspect.signature(wrapped_f)
-    # Issue #17482: set __wrapped__ last so we don't inadvertently copy it
-    # from the wrapped function when updating __dict__
+    # functools points __wrapped__ at wrapped_f; keep the partial/Dispatcher
     wrapper.__wrapped__ = wrapped
     # Return the wrapper so this can be used as a decorator via partial()
     return wrapper

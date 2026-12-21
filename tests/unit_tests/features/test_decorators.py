@@ -42,3 +42,27 @@ def test_feature_kind_decorator():
     from eegdash.features.base_utils import get_underlying_func
 
     assert get_underlying_func(my_feature).feature_kind is kind_instance
+
+
+def test_wraps_copies_metadata_from_underlying_function():
+    """``wraps`` copies from the unwrapped function but keeps ``__wrapped__``."""
+    import inspect
+    from functools import partial
+
+    from eegdash.features.decorators import univariate_feature, wraps
+
+    @univariate_feature
+    def feat(x, /, k=1):
+        """Doc."""
+        return x
+
+    p = partial(feat, k=2)
+
+    @wraps(p)
+    def wrapper(*args, **kwargs):
+        return p(*args, **kwargs)
+
+    assert wrapper.__name__ == "feat" and wrapper.__doc__ == "Doc."
+    assert wrapper.feature_kind is feat.feature_kind
+    assert wrapper.__wrapped__ is p
+    assert str(inspect.signature(wrapper)) == "(x, /, k=1)"

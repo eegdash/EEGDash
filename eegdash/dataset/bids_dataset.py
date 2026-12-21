@@ -482,18 +482,15 @@ class EEGBIDSDataset:
 
         """
         entities = self._get_bids_entities_from_file(data_filepath)
-
-        direct_attrs = {
-            "subject": entities.get("subject"),
-            "session": entities.get("session"),
-            "task": entities.get("task"),
-            "run": entities.get("run"),
-            "acquisition": entities.get("acquisition"),
-            "modality": entities.get("modality"),
-        }
-
-        if attribute in direct_attrs:
-            return direct_attrs[attribute]
+        if attribute in (
+            "subject",
+            "session",
+            "task",
+            "run",
+            "acquisition",
+            "modality",
+        ):
+            return entities.get(attribute)
 
         # For JSON-based attributes, read the modality-specific JSON file
         # (eeg.json for EEG, meg.json for MEG, ieeg.json for iEEG, nirs.json for NIRS)

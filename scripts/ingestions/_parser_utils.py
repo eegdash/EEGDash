@@ -193,15 +193,6 @@ def extract_dataset_info(path: Path) -> tuple[str, str, str] | None:
     return None
 
 
-def extract_openneuro_info(path: Path) -> tuple[str, str] | None:
-    """Backwards-compatible OpenNeuro-only wrapper around ``extract_dataset_info``."""
-    info = extract_dataset_info(path)
-    if info is None or info[0] != "openneuro":
-        return None
-    _, dataset_id, relative_path = info
-    return dataset_id, relative_path
-
-
 def build_s3_url(dataset_id: str, relative_path: str, source: str = "openneuro") -> str:
     """Build S3 URL for a file in a dataset.
 
@@ -427,13 +418,7 @@ def path_is_within_root(path: Path | str, root: Path | str) -> bool:
         r = Path(root).resolve()
     except (OSError, RuntimeError):
         return False
-    try:
-        # is_relative_to landed in 3.9 — we target 3.10+ per pyproject.
-        return p.is_relative_to(r)
-    except (AttributeError, ValueError):
-        # AttributeError: not reachable under py3.9+; defensive.
-        # ValueError: shouldn't fire here but matches the docs contract.
-        return False
+    return p.is_relative_to(r)
 
 
 def read_with_encoding_fallback(
@@ -472,9 +457,9 @@ def read_with_encoding_fallback(
 
     # If direct read failed and S3 fallback is enabled, check if it's a broken symlink
     if s3_fallback and is_broken_symlink(path):
-        info = extract_openneuro_info(path)
-        if info:
-            dataset_id, relative_path = info
+        info = extract_dataset_info(path)
+        if info and info[0] == "openneuro":
+            _, dataset_id, relative_path = info
             s3_url = build_s3_url(dataset_id, relative_path)
             logger.info(
                 "Using S3 fallback for git-annex symlink: %s -> %s",

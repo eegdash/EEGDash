@@ -382,13 +382,8 @@ class ZarrCorpusMetadata:
     """
 
     def __init__(self, store_path: str | Path):
-        try:
-            import zarr  # noqa: PLC0415
-        except ImportError as exc:
-            raise ImportError(
-                "Opening a Zarr corpus store requires zarr>=3 "
-                "(install with `pip install 'zarr>=3'`)."
-            ) from exc
+        import zarr  # noqa: PLC0415
+
         self.path = Path(store_path)
         self._attrs = dict(zarr.open_group(str(self.path), mode="r").attrs)
 

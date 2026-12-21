@@ -383,7 +383,7 @@ def merge_parts(
 
     *link* is ``hard``, ``symlink`` or ``copy``. Choose a new name for each release.
     """
-    import zarr  # noqa: PLC0415 (optional dependency)
+    import zarr  # noqa: PLC0415
 
     t0 = time.monotonic()
     if link not in LINK_MODES:
@@ -550,7 +550,7 @@ def merge_parts(
 
 def zarr_problems(store: Path) -> list[str]:
     """Validate a published store for check_layout.py."""
-    import zarr  # noqa: PLC0415 (optional dependency)
+    import zarr  # noqa: PLC0415
 
     root = zarr.open_group(store, mode="r")
     return [

@@ -1245,6 +1245,7 @@ def test_read_raw_bids_raises_on_missing_fif_split(tmp_path):
     """MNE-BIDS reads only the splits present (on_split_missing="warn"); EEGDash
     must see the error that makes _load_raw download the continuation.
     """
+    import mne
     import numpy as np
 
     from eegdash.dataset.base import EEGDashRaw

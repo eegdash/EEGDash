@@ -1,6 +1,5 @@
 """Tests for VHDR metadata parser."""
 
-import json
 import sys
 from pathlib import Path
 
@@ -9,7 +8,7 @@ import pytest
 # Add scripts/ingestions to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "scripts" / "ingestions"))
 
-from _vhdr_parser import find_datasets_needing_redigestion, parse_vhdr_metadata
+from _vhdr_parser import parse_vhdr_metadata
 
 
 class TestParseVhdrMetadata:
@@ -307,121 +306,3 @@ SamplingInterval=1000
 
         assert result is not None
         assert result["nchans"] == 8
-
-
-class TestFindDatasetsNeedingRedigestion:
-    """Tests for find_datasets_needing_redigestion function."""
-
-    def test_finds_datasets_with_missing_metadata(self, tmp_path: Path):
-        """Test finding datasets with VHDR files missing metadata."""
-        # Create a dataset directory with missing metadata
-        dataset_dir = tmp_path / "ds000001"
-        dataset_dir.mkdir()
-
-        records_data = {
-            "records": [
-                {
-                    "bids_relpath": "sub-01/eeg/sub-01_eeg.vhdr",
-                    "sampling_frequency": None,
-                    "nchans": None,
-                }
-            ]
-        }
-        records_file = dataset_dir / "ds000001_records.json"
-        with open(records_file, "w") as f:
-            json.dump(records_data, f)
-
-        result = find_datasets_needing_redigestion(tmp_path)
-
-        assert result == ["ds000001"]
-
-    def test_skips_datasets_with_complete_metadata(self, tmp_path: Path):
-        """Test that datasets with complete metadata are not flagged."""
-        dataset_dir = tmp_path / "ds000002"
-        dataset_dir.mkdir()
-
-        records_data = {
-            "records": [
-                {
-                    "bids_relpath": "sub-01/eeg/sub-01_eeg.vhdr",
-                    "sampling_frequency": 500.0,
-                    "nchans": 31,
-                }
-            ]
-        }
-        records_file = dataset_dir / "ds000002_records.json"
-        with open(records_file, "w") as f:
-            json.dump(records_data, f)
-
-        result = find_datasets_needing_redigestion(tmp_path)
-
-        assert result == []
-
-    def test_skips_non_vhdr_files(self, tmp_path: Path):
-        """Test that non-VHDR files with missing metadata are skipped."""
-        dataset_dir = tmp_path / "ds000003"
-        dataset_dir.mkdir()
-
-        records_data = {
-            "records": [
-                {
-                    "bids_relpath": "sub-01/eeg/sub-01_eeg.set",
-                    "sampling_frequency": None,
-                    "nchans": None,
-                }
-            ]
-        }
-        records_file = dataset_dir / "ds000003_records.json"
-        with open(records_file, "w") as f:
-            json.dump(records_data, f)
-
-        result = find_datasets_needing_redigestion(tmp_path)
-
-        assert result == []
-
-    def test_handles_missing_records_file(self, tmp_path: Path):
-        """Test that directories without records files are skipped."""
-        dataset_dir = tmp_path / "ds000004"
-        dataset_dir.mkdir()
-
-        result = find_datasets_needing_redigestion(tmp_path)
-
-        assert result == []
-
-    def test_handles_malformed_json(self, tmp_path: Path):
-        """Test that malformed JSON files are skipped."""
-        dataset_dir = tmp_path / "ds000005"
-        dataset_dir.mkdir()
-
-        records_file = dataset_dir / "ds000005_records.json"
-        records_file.write_text("{ invalid json }")
-
-        result = find_datasets_needing_redigestion(tmp_path)
-
-        assert result == []
-
-    def test_returns_unique_sorted_list(self, tmp_path: Path):
-        """Test that result is unique and sorted."""
-        # Create multiple datasets, some needing redigestion
-        for ds_id in ["ds000003", "ds000001", "ds000002"]:
-            dataset_dir = tmp_path / ds_id
-            dataset_dir.mkdir()
-
-            needs_redigestion = ds_id in ["ds000003", "ds000001"]
-            records_data = {
-                "records": [
-                    {
-                        "bids_relpath": "sub-01/eeg/sub-01_eeg.vhdr",
-                        "sampling_frequency": None if needs_redigestion else 500.0,
-                        "nchans": None if needs_redigestion else 31,
-                    }
-                ]
-            }
-            records_file = dataset_dir / f"{ds_id}_records.json"
-            with open(records_file, "w") as f:
-                json.dump(records_data, f)
-
-        result = find_datasets_needing_redigestion(tmp_path)
-
-        # Should be sorted
-        assert result == ["ds000001", "ds000003"]

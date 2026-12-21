@@ -15,7 +15,7 @@ scipy_io = pytest.importorskip("scipy.io")
 import numpy as np
 from _helpers.builders import build_synthetic_set_v5
 
-from _set_parser import diagnose_set_issues, parse_set_metadata
+from _set_parser import parse_set_metadata
 
 SET_FIXTURE = data_file("eeg/sub-001_task-AuditoryVisualShift_run-01_eeg.set")
 
@@ -35,20 +35,6 @@ def test_parse_set_truncated_fixture_reports_has_fdt_false():
     """The fixture is a header-only truncation; parser returns ``{'has_fdt': False}``."""
     result = parse_set_metadata(SET_FIXTURE)
     assert result == {"has_fdt": False}
-
-
-def test_diagnose_set_truncated_fixture_status_ok():
-    """A parseable header (even without .fdt) diagnoses as 'ok'."""
-    diag = diagnose_set_issues(SET_FIXTURE)
-    assert diag["status"] == "ok"
-    assert diag["issues"] == []
-
-
-def test_diagnose_set_embeds_metadata():
-    """The diagnose output must include the parsed metadata for callers."""
-    diag = diagnose_set_issues(SET_FIXTURE)
-    assert diag["can_extract_metadata"] is True
-    assert diag["metadata"] == {"has_fdt": False}
 
 
 def test_parse_set_nonexistent_path_returns_none_or_raises():

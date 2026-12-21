@@ -73,7 +73,6 @@ from _record_extractor import (  # noqa: F401 — re-export (canary + tests + ba
     _extract_bids_sidecar_fields,
     _extract_channel_status_counts,
     _extract_technical_metadata,
-    _file_exists_or_symlink,
     extract_record,
     validate_companion_files,
 )

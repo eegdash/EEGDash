@@ -1,211 +1,46 @@
 r"""Feature Extraction Module.
 
 This module provides tools for feature extraction from :mode:`braindecode`
-datasets, as well as a bank of predefined features.
+datasets, as well as a bank of predefined features. It re-exports the public
+names of its submodules; each submodule's ``__all__`` is the single list of
+those names.
 
 """
 
+from . import (
+    datasets,
+    decorators,
+    extractors,
+    feature_bank,
+    inspect,
+    kinds,
+    output_types,
+    serialization,
+    trainable,
+    utils,
+)
 from .base_utils import BivariateIterator
-from .datasets import FeaturesConcatDataset, FeaturesDataset
-from .decorators import (
-    bivariate_feature,
-    channel_pairer,
-    channel_pairer_directed,
-    channel_pairer_undirected,
-    feature_kind,
-    feature_predecessor,
-    metadata_preprocessor,
-    multivariate_feature,
-    preprocessor_output_type,
-    univariate_feature,
-)
-from .extractors import FeatureExtractor
-from .feature_bank import (  # Complexity; Connectivity; CSP; Dimensionality; Signal; Spectral
-    CommonSpatialPattern,
-    complexity_approx_entropy,
-    complexity_detrended_fluctuation_analysis,
-    complexity_entropy_preprocessor,
-    complexity_hurst_exp,
-    complexity_lempel_ziv,
-    complexity_multiscale_entropy,
-    complexity_sample_entropy,
-    complexity_svd_entropy,
-    connectivity_coherency_preprocessor,
-    connectivity_corrected_imaginary_phase_locking_value,
-    connectivity_directed_phase_lag_index,
-    connectivity_imaginary_coherence,
-    connectivity_lagged_coherence,
-    connectivity_magnitude_square_coherence,
-    connectivity_max_cross_correlation,
-    connectivity_phase_diff_preprocessor,
-    connectivity_phase_lag_index,
-    connectivity_phase_locking_value,
-    connectivity_spectral_correlation,
-    connectivity_temporal_correlation,
-    connectivity_weighted_phase_lag_index,
-    dimensionality_higuchi_fractal_dim,
-    dimensionality_katz_fractal_dim,
-    dimensionality_petrosian_fractal_dim,
-    pick_channel_pairs_preprocessor,
-    pick_channels_preprocessor,
-    preprocessor_as_feature,
-    signal_bandpass_filter_preprocessor,
-    signal_decorrelation_time,
-    signal_envelope_preprocessor,
-    signal_hjorth_activity,
-    signal_hjorth_complexity,
-    signal_hjorth_mobility,
-    signal_kurtosis,
-    signal_line_length,
-    signal_mean,
-    signal_peak_to_peak,
-    signal_quantile,
-    signal_root_mean_square,
-    signal_skewness,
-    signal_std,
-    signal_variance,
-    signal_zero_crossings,
-    spectral_bands_power,
-    spectral_db_preprocessor,
-    spectral_edge,
-    spectral_entropy,
-    spectral_hjorth_activity,
-    spectral_hjorth_complexity,
-    spectral_hjorth_mobility,
-    spectral_moment,
-    spectral_normalized_preprocessor,
-    spectral_peak_frequency,
-    spectral_preprocessor,
-    spectral_root_total_power,
-    spectral_slope,
-)
-from .inspect import (
-    get_all_feature_kinds,
-    get_all_feature_preprocessors,
-    get_all_features,
-    get_all_preprocessor_output_types,
-    get_feature_kind,
-    get_feature_predecessors,
-)
-from .kinds import (
-    BivariateFeature,
-    MultivariateFeature,
-    UnivariateFeature,
-)
-from .output_types import (
-    AsInputOutputType,
-    BasePreprocessorOutputType,
-    SignalOutputType,
-)
-from .serialization import (
-    feature_extractor_from_dict,
-    load_feature_extractor_from_hocon,
-    load_feature_extractor_from_json,
-    load_feature_extractor_from_yaml,
-    load_features_concat_dataset,
-)
-from .trainable import TrainableFeature
-from .utils import extract_features, fit_feature_extractors
+from .datasets import *
+from .decorators import *
+from .extractors import *
+from .feature_bank import *
+from .inspect import *
+from .kinds import *
+from .output_types import *
+from .serialization import *
+from .trainable import *
+from .utils import *
 
 __all__ = [
     "BivariateIterator",
-    "FeaturesConcatDataset",
-    "FeaturesDataset",
-    "bivariate_feature",
-    "channel_pairer",
-    "channel_pairer_directed",
-    "channel_pairer_undirected",
-    "feature_kind",
-    "feature_predecessor",
-    "metadata_preprocessor",
-    "multivariate_feature",
-    "preprocessor_output_type",
-    "univariate_feature",
-    "FeatureExtractor",
-    "get_all_feature_preprocessors",
-    "get_all_feature_kinds",
-    "get_all_features",
-    "get_all_preprocessor_output_types",
-    "get_feature_kind",
-    "get_feature_predecessors",
-    "BivariateFeature",
-    "MultivariateFeature",
-    "UnivariateFeature",
-    "AsInputOutputType",
-    "BasePreprocessorOutputType",
-    "SignalOutputType",
-    "feature_extractor_from_dict",
-    "load_feature_extractor_from_hocon",
-    "load_feature_extractor_from_json",
-    "load_feature_extractor_from_yaml",
-    "load_features_concat_dataset",
-    "TrainableFeature",
-    "extract_features",
-    "fit_feature_extractors",
-    # Feature part
-    # Complexity
-    "complexity_entropy_preprocessor",
-    "complexity_approx_entropy",
-    "complexity_multiscale_entropy",
-    "complexity_sample_entropy",
-    "complexity_svd_entropy",
-    "complexity_lempel_ziv",
-    "complexity_hurst_exp",
-    "complexity_detrended_fluctuation_analysis",
-    # Connectivity
-    "connectivity_coherency_preprocessor",
-    "connectivity_phase_diff_preprocessor",
-    "connectivity_temporal_correlation",
-    "connectivity_spectral_correlation",
-    "connectivity_max_cross_correlation",
-    "connectivity_magnitude_square_coherence",
-    "connectivity_imaginary_coherence",
-    "connectivity_lagged_coherence",
-    "connectivity_phase_locking_value",
-    "connectivity_corrected_imaginary_phase_locking_value",
-    "connectivity_phase_lag_index",
-    "connectivity_weighted_phase_lag_index",
-    "connectivity_directed_phase_lag_index",
-    # CSP
-    "CommonSpatialPattern",
-    # Dimensionality
-    "dimensionality_higuchi_fractal_dim",
-    "dimensionality_petrosian_fractal_dim",
-    "dimensionality_katz_fractal_dim",
-    # Pick
-    "pick_channel_pairs_preprocessor",
-    "pick_channels_preprocessor",
-    # Signal
-    "signal_bandpass_filter_preprocessor",
-    "signal_envelope_preprocessor",
-    "signal_mean",
-    "signal_variance",
-    "signal_skewness",
-    "signal_kurtosis",
-    "signal_std",
-    "signal_root_mean_square",
-    "signal_peak_to_peak",
-    "signal_quantile",
-    "signal_zero_crossings",
-    "signal_line_length",
-    "signal_hjorth_activity",
-    "signal_hjorth_mobility",
-    "signal_hjorth_complexity",
-    "signal_decorrelation_time",
-    # Spectral
-    "spectral_preprocessor",
-    "spectral_normalized_preprocessor",
-    "spectral_db_preprocessor",
-    "spectral_root_total_power",
-    "spectral_moment",
-    "spectral_entropy",
-    "spectral_peak_frequency",
-    "spectral_edge",
-    "spectral_slope",
-    "spectral_bands_power",
-    "spectral_hjorth_activity",
-    "spectral_hjorth_mobility",
-    "spectral_hjorth_complexity",
-    # Utils
-    "preprocessor_as_feature",
+    *datasets.__all__,
+    *decorators.__all__,
+    *extractors.__all__,
+    *inspect.__all__,
+    *kinds.__all__,
+    *output_types.__all__,
+    *serialization.__all__,
+    *trainable.__all__,
+    *utils.__all__,
+    *feature_bank.__all__,
 ]

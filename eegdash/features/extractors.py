@@ -451,13 +451,12 @@ class FeatureExtractor(TrainableFeature):
             True if any child function or nested extractor is trainable.
 
         """
-        for fname, f in self.feature_extractors_dict.items():
-            if isinstance(f, FeatureExtractor):
-                if f._is_trainable:
-                    return True
-            elif isinstance(get_underlying_func(f), TrainableFeature):
-                return True
-        return False
+        return any(
+            f._is_trainable
+            if isinstance(f, FeatureExtractor)
+            else isinstance(get_underlying_func(f), TrainableFeature)
+            for f in self.feature_extractors_dict.values()
+        )
 
     def preprocess(self, *x, _metadata: dict) -> tuple:
         r"""Apply the shared preprocessor to the input data.
@@ -614,11 +613,9 @@ class FeatureExtractor(TrainableFeature):
 
     def __len__(self) -> int:
         """Get the number of children features/extractors."""
-        return np.sum(
-            [
-                len(f) if isinstance(f, FeatureExtractor) else 1
-                for f in self.feature_extractors_dict.values()
-            ]
+        return sum(
+            len(f) if isinstance(f, FeatureExtractor) else 1
+            for f in self.feature_extractors_dict.values()
         )
 
     def _concat_preprocessor_to_child_func(self, func: Callable) -> Callable:
@@ -822,11 +819,7 @@ class FeatureExtractor(TrainableFeature):
             if isinstance(v, FeatureExtractor):
                 v = v._repr()
             d[k] = v
-        if self.preprocessor is not None:
-            s = self.preprocessor
-        else:
-            s = None
-        return d, s
+        return d, self.preprocessor
 
     def __repr__(self) -> str:
         return _tree_to_str(*self._repr())

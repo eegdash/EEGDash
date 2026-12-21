@@ -113,10 +113,7 @@ def get_feature_predecessors(feature_or_extractor: Callable | None) -> list:
         return [current, *get_feature_predecessors(predecessor[0])]
     else:
         predecessors = [get_feature_predecessors(pred) for pred in predecessor]
-        for i in range(len(predecessors)):
-            if isinstance(predecessors[i], list) and len(predecessors[i]) == 1:
-                predecessors[i] = predecessors[i][0]
-        return [current, tuple(predecessors)]
+        return [current, tuple(p[0] if len(p) == 1 else p for p in predecessors)]
 
 
 def get_feature_kind(feature: Callable) -> MultivariateFeature:

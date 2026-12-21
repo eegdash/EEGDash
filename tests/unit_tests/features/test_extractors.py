@@ -150,6 +150,8 @@ def test_feature_extractor_basic():
             },
         )
         assert "mean" in feats
+        nested = FeatureExtractor({"a": ext, "b": ext, "c": np.mean})
+        assert [len(FeatureExtractor({})), len(nested)] == [0, 3]
     except Exception as e:
         print(f"Error in test_feature_extractor_basic: {e}")
         # If it fails, we want to know why

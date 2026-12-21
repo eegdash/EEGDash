@@ -211,3 +211,17 @@ def test_palette_constants_match_design_contract():
     assert EEGDASH_PALETTE[1] == "#F7941D"
     assert "#4F8CFF" in EEGDASH_PALETTE
     assert "#22D3EE" in EEGDASH_PALETTE
+
+
+def test_palette_cycles_and_subject_colors_follow_first_seen_order():
+    """Past its length the palette repeats; a subject keeps its first-seen slot."""
+    from eegdash.viz import get_eegdash_palette
+    from eegdash.viz._tutorial_panels import subject_color_map
+
+    n = len(EEGDASH_PALETTE)
+    assert get_eegdash_palette(2) == EEGDASH_PALETTE[:2]
+    assert get_eegdash_palette(n + 1) == [*EEGDASH_PALETTE, EEGDASH_PALETTE[0]]
+    assert subject_color_map([3, "1", "3"]) == {
+        "3": EEGDASH_PALETTE[0],
+        "1": EEGDASH_PALETTE[1],
+    }

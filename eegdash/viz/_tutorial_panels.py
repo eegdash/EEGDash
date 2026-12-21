@@ -228,13 +228,7 @@ def subject_color_map(
         first-seen order of ``subjects``.
 
     """
-    seen: list[str] = []
-    seen_set: set[str] = set()
-    for s in subjects:
-        key = str(s)
-        if key not in seen_set:
-            seen_set.add(key)
-            seen.append(key)
+    seen = list(dict.fromkeys(map(str, subjects)))
     palette = get_eegdash_palette(max(len(seen), 1))
     return {s: palette[i % len(palette)] for i, s in enumerate(seen)}
 

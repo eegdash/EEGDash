@@ -14,7 +14,7 @@ every axes.
 
 from __future__ import annotations
 
-from itertools import cycle
+from itertools import cycle, islice
 
 EEGDASH_BLUE = "#006CA3"
 EEGDASH_BLUE_DARK = "#004A76"
@@ -70,9 +70,7 @@ _RC = {
 
 def get_eegdash_palette(n: int) -> list[str]:
     """Return ``n`` colors from the EEGDash data-viz palette."""
-    if n <= len(EEGDASH_PALETTE):
-        return EEGDASH_PALETTE[:n]
-    return [color for _, color in zip(range(n), cycle(EEGDASH_PALETTE))]
+    return list(islice(cycle(EEGDASH_PALETTE), n))
 
 
 def use_eegdash_style() -> None:

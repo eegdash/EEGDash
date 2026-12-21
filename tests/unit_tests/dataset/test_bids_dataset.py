@@ -1403,3 +1403,20 @@ def test_glob_dir_lists_a_directory_once_until_it_changes(tmp_path, monkeypatch)
     (tmp_path / "sub-9_eeg.json").write_text("{}")
     assert bd.glob_dir(tmp_path, "*_eeg.json")[-1].name == "sub-9_eeg.json"
     assert bd.glob_dir(tmp_path / "missing", "*") == []
+
+
+@pytest.mark.parametrize("allow_symlinks", [False, True])
+def test_recordings_found_in_find_matching_paths_order(tmp_path, allow_symlinks):
+    """One glob per modality folder, sorted as mne_bids.find_matching_paths sorts."""
+    from mne_bids import find_matching_paths  # noqa: PLC0415
+
+    root = tmp_path / "ds_order"
+    for rel in ("sub-10", "sub-2", "sub-01/ses-1", "sub-01"):
+        for run in (2, 1):
+            name = rel.replace("/", "_") + f"_task-a_run-{run}_eeg.set"
+            path = root / rel / "eeg" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+    found = EEGBIDSDataset(str(root), "ds_order", allow_symlinks=allow_symlinks).files
+    expected = find_matching_paths(root, datatypes="eeg", extensions=".set")
+    assert found == [str(p.fpath) for p in expected]

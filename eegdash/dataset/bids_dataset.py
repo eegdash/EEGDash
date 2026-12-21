@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pandas as pd
-from mne_bids import BIDSPath, find_matching_paths, get_entities_from_fname
+from mne_bids import BIDSPath, get_entities_from_fname
 from mne_bids.config import ALLOWED_DATATYPE_EXTENSIONS, EPHY_ALLOWED_DATATYPES, reader
 from mne_bids.path import _find_best_candidates
 
@@ -258,10 +258,7 @@ class EEGBIDSDataset:
         return self.detected_modality == "eeg"
 
     def _init_bids_paths(self) -> None:
-        """Initialize BIDS file paths using mne_bids for fast discovery.
-
-        Uses mne_bids.find_matching_paths() for efficient pattern-based file
-        discovery. Falls back to manual glob search if needed.
+        """Find the recordings of ``self.modalities`` under the dataset root.
 
         When allow_symlinks=True, includes broken symlinks (e.g., git-annex)
         for metadata extraction without requiring actual data files.
@@ -926,50 +923,22 @@ def _find_bids_files(
     all_files = []
 
     for modality in modalities:
-        # First try mne_bids (fast, but skips broken symlinks)
-        if not allow_symlinks:
-            try:
-                paths = find_matching_paths(
-                    bidsdir, datatypes=modality, extensions=extension
-                )
-                if paths:
-                    all_files.extend(
-                        [
-                            str(p.fpath)
-                            for p in paths
-                            if Path(str(p.fpath)).exists()
-                            and "derivatives" not in Path(str(p.fpath)).parts
-                        ]
-                    )
-            except Exception:
-                pass  # Continue to fallback search
-
-        # Fallback: manual glob search (finds symlinks too)
-        # Search for both the modality name and its aliases (e.g., nirs and fnirs)
-        dir_names = _MODALITY_DIR_ALIASES.get(modality, [modality])
-        found = []
-        for dir_name in dir_names:
-            pattern = f"**/{dir_name}/*{extension}"
-            found.extend(bidsdir.glob(pattern))
-
-        # Filter based on validation mode and exclude derivatives
-        valid_files = [
+        # Glob, not find_matching_paths: it also finds broken (git-annex)
+        # symlinks and the fnirs/ alias folders, and everything the latter
+        # finds. Sorted as find_matching_paths sorts, folder name by folder name.
+        found = [
+            f
+            for d in _MODALITY_DIR_ALIASES.get(modality, [modality])
+            for f in sorted(bidsdir.glob(f"**/{d}/*{extension}"), key=str)
+        ]
+        all_files.extend(
             str(f)
             for f in found
             if _is_valid_eeg_file(f, allow_symlinks=allow_symlinks)
             and "derivatives" not in f.parts
-        ]
-        all_files.extend(valid_files)
+        )
 
-    # Remove duplicates while preserving order
-    seen = set()
-    unique_files = []
-    for f in all_files:
-        if f not in seen:
-            seen.add(f)
-            unique_files.append(f)
-
-    return unique_files
+    return list(dict.fromkeys(all_files))  # nirs and fnirs share folders
 
 
 __all__ = ["EEGBIDSDataset"]

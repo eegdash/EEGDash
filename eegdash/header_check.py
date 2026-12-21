@@ -20,15 +20,14 @@ import argparse
 import csv
 import io
 import re
+import urllib.request
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-import boto3
-from botocore import UNSIGNED
-from botocore.config import Config
+import nemar
 
 # Unit as written -> (SI unit, factor to SI).
 UNITS = {
@@ -192,46 +191,39 @@ def read_local(root: Path, max_per_subject: int | None = None):
     return recordings
 
 
-def nemar_files(dataset_id: str) -> list[str]:
-    """Every file path of a NEMAR dataset's latest published version."""
-    from eegdash.dataset.base import _fetch_nemar_manifest  # noqa: PLC0415
-
-    manifest = _fetch_nemar_manifest(dataset_id)
-    if manifest is None:
-        raise RuntimeError(f"No NEMAR manifest for {dataset_id}")
-    return [f.path for f in manifest.files]
+def nemar_manifest(dataset_id: str):
+    """nemar-py's manifest of the dataset's latest published version."""
+    with nemar.NEMARClient() as client:
+        index = client.fetch_index(dataset_id)
+        return client.fetch_manifest(index, index.resolve_version("latest"))
 
 
-def _fetch(s3, dataset_id: str, key: str, start: int, stop: int) -> bytes:
-    rng = f"bytes={start}-{stop - 1}"
-    return s3.get_object(Bucket="nemar", Key=f"{dataset_id}/objects/{key}", Range=rng)[
-        "Body"
-    ].read()
+def _get(url: str, start: int = 0, stop: int | None = None) -> bytes:
+    """Bytes ``[start, stop)`` of ``url`` (a ranged GET; the whole file without stop)."""
+    rng = {"Range": f"bytes={start}-{stop - 1}"} if stop is not None else {}
+    with urllib.request.urlopen(urllib.request.Request(url, headers=rng)) as r:
+        return r.read()
 
 
-def _read_one(s3, dataset_id: str, path: str):
+def _read_one(urls: dict[str, str], path: str):
     """``path -> (header channels, channels.tsv units)`` from header byte ranges."""
-    # Lazy: the local check does not need eegdash's reader stack.
-    from eegdash.dataset.base import _resolve_nemar_pointer  # noqa: PLC0415
-
-    key, _ = _resolve_nemar_pointer(dataset_id, path)
-    main = _fetch(s3, dataset_id, key, 0, 256)
-    buf = main + _fetch(s3, dataset_id, key, 256, header_size(main))
-    annex, raw = _resolve_nemar_pointer(dataset_id, _sidecar_path(path))
-    sidecar = {} if annex else sidecar_units(raw.decode("utf-8"))
+    main = _get(urls[path], 0, 256)
+    buf = main + _get(urls[path], 256, header_size(main))
+    tsv = urls.get(_sidecar_path(path))
+    sidecar = sidecar_units(_get(tsv).decode("utf-8")) if tsv else {}
     return path, (parse_header(buf), sidecar)
 
 
 def read_nemar(dataset_id: str, max_per_subject: int | None = None, workers: int = 32):
-    """Same as :func:`read_local` for a NEMAR dataset, from header byte ranges."""
-    s3 = boto3.client(
-        "s3", config=Config(signature_version=UNSIGNED, max_pool_connections=workers)
-    )
-    files = nemar_files(dataset_id)
-    paths = _pick([p for p in files if p.endswith(EXTENSIONS)], max_per_subject)
+    """Same as :func:`read_local` for a NEMAR dataset's latest published version.
 
+    Paths, header byte ranges and ``channels.tsv`` all come from that version's
+    manifest URLs, so a dataset is checked without downloading its signals.
+    """
+    urls = {f.path: f.url for f in nemar_manifest(dataset_id).files}
+    paths = [p for p in urls if p.startswith("sub-") and p.endswith(EXTENSIONS)]
     with ThreadPoolExecutor(workers) as pool:
-        return dict(pool.map(partial(_read_one, s3, dataset_id), paths))
+        return dict(pool.map(partial(_read_one, urls), _pick(paths, max_per_subject)))
 
 
 def main(argv=None):

@@ -22,8 +22,6 @@ from ..logging import logger
 class EEGDashError(Exception):
     """Base exception for all EEGDash errors."""
 
-    pass
-
 
 class DataIntegrityError(EEGDashError):
     """Raised when a dataset record has known data integrity issues.
@@ -136,6 +134,20 @@ class DataIntegrityError(EEGDashError):
             console = Console(stderr=True)
         console.print(self._build_rich_output())
 
+    def _log_contact(self) -> None:
+        """Log the dataset authors, contact email and report URL, when known."""
+        if self.authors:
+            logger.info("[dim]Dataset authors: %s[/dim]", ", ".join(self.authors))
+        if self.contact_info:
+            contact_str = (
+                ", ".join(self.contact_info)
+                if isinstance(self.contact_info, list)
+                else self.contact_info
+            )
+            logger.info("[green]\u2709 Contact email: %s[/green]", contact_str)
+        if self.source_url:
+            logger.info("[blue]\u21b3 Report issue at: %s[/blue]", self.source_url)
+
     def log_error(self) -> None:
         """Log the error using the EEGDash logger with rich formatting."""
         bids_relpath = self.record.get("bids_relpath", "unknown")
@@ -150,29 +162,7 @@ class DataIntegrityError(EEGDashError):
         for issue in self.issues:
             logger.error("  [red]\u2717[/red] %s", issue)
 
-        # Log contact info
-        if self.authors:
-            logger.info(
-                "[dim]Dataset authors: %s[/dim]",
-                ", ".join(self.authors),
-            )
-
-        if self.contact_info:
-            contact_str = (
-                ", ".join(self.contact_info)
-                if isinstance(self.contact_info, list)
-                else self.contact_info
-            )
-            logger.info(
-                "[green]\u2709 Contact email: %s[/green]",
-                contact_str,
-            )
-
-        if self.source_url:
-            logger.info(
-                "[blue]\u21b3 Report issue at: %s[/blue]",
-                self.source_url,
-            )
+        self._log_contact()
 
     def log_warning(self) -> None:
         """Log the integrity issues as warnings (non-blocking)."""
@@ -189,29 +179,7 @@ class DataIntegrityError(EEGDashError):
         for issue in self.issues:
             logger.warning("  [yellow]\u26a0[/yellow] %s", issue)  # ⚠
 
-        # Log contact info
-        if self.authors:
-            logger.info(
-                "[dim]Dataset authors: %s[/dim]",
-                ", ".join(self.authors),
-            )
-
-        if self.contact_info:
-            contact_str = (
-                ", ".join(self.contact_info)
-                if isinstance(self.contact_info, list)
-                else self.contact_info
-            )
-            logger.info(
-                "[green]\u2709 Contact email: %s[/green]",
-                contact_str,
-            )
-
-        if self.source_url:
-            logger.info(
-                "[blue]\u21b3 Report issue at: %s[/blue]",
-                self.source_url,
-            )
+        self._log_contact()
 
     @classmethod
     def warn_from_record(cls, record: dict[str, Any]) -> None:

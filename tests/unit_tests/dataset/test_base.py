@@ -1097,8 +1097,8 @@ def test_load_raw_set_buffer_error_retry_fails_propagates(tmp_path):
         "extension_mismatch",
     ],
 )
-def test_load_raw_eeglab_errors_try_fallback_then_raise(tmp_path, exc_type, error_msg):
-    """EEGLAB reader errors try fallback; if fallback fails, raise DataIntegrityError."""
+def test_load_raw_eeglab_errors_try_readers_then_raise(tmp_path, exc_type, error_msg):
+    """EEGLAB reader errors try the direct reader; if it fails, DataIntegrityError."""
     from eegdash.dataset.exceptions import DataIntegrityError
 
     ds = _make_local_eegdashraw(
@@ -1107,52 +1107,12 @@ def test_load_raw_eeglab_errors_try_fallback_then_raise(tmp_path, exc_type, erro
 
     with patch("mne_bids.read_raw_bids", side_effect=exc_type(error_msg)):
         with patch(
-            "eegdash.dataset.base._load_raw_eeglab_fallback",
-            side_effect=ValueError("fallback failed"),
-        ):
+            "eegdash.dataset.base._load_raw_direct",
+            side_effect=ValueError("direct reader failed"),
+        ) as direct:
             with pytest.raises(DataIntegrityError, match="Cannot read data file"):
                 ds._load_raw()
-
-
-def test_load_raw_eeglab_fallback_success(tmp_path):
-    """When MNE reader fails but EEGLAB fallback succeeds, return fallback result."""
-    ds = _make_local_eegdashraw(
-        tmp_path, "ds_ok", "sub-01/eeg/sub-01_task-rest_eeg.set"
-    )
-
-    mock_raw = MagicMock()
-    with patch(
-        "mne_bids.read_raw_bids",
-        side_effect=TypeError("argument of type 'NoneType' is not iterable"),
-    ):
-        with patch(
-            "eegdash.dataset.base._load_raw_eeglab_fallback",
-            return_value=mock_raw,
-        ) as mock_fallback:
-            result = ds._load_raw()
-
-    assert result is mock_raw
-    mock_fallback.assert_called_once()
-
-
-def test_load_raw_eeglab_fallback_failure_raises_data_integrity(tmp_path):
-    """When both MNE reader and EEGLAB fallback fail, raise DataIntegrityError."""
-    from eegdash.dataset.exceptions import DataIntegrityError
-
-    ds = _make_local_eegdashraw(
-        tmp_path, "ds_bad", "sub-01/eeg/sub-01_task-rest_eeg.set"
-    )
-
-    with patch(
-        "mne_bids.read_raw_bids",
-        side_effect=AttributeError("'Bunch' object has no attribute 'chanlocs'"),
-    ):
-        with patch(
-            "eegdash.dataset.base._load_raw_eeglab_fallback",
-            side_effect=ValueError("Cannot parse .set file"),
-        ):
-            with pytest.raises(DataIntegrityError, match="Cannot read data file"):
-                ds._load_raw()
+    direct.assert_called_once_with(ds.filecache)
 
 
 # ── Error 5: Unallowed BIDS entity → direct reader fallback ──
@@ -2258,26 +2218,6 @@ def test_raw_property_skipped_does_not_retry(tmp_path):
 
 
 # ── Fallback tests ──
-
-
-def test_load_raw_runtime_unrecoverable_set_tries_eeglab_fallback(tmp_path):
-    """Unrecoverable RuntimeError on .set file tries EEGLAB fallback first."""
-    ds = _make_local_eegdashraw(
-        tmp_path, "ds_set", "sub-01/eeg/sub-01_task-rest_eeg.set", ext=".set"
-    )
-
-    mock_raw = MagicMock()
-    with patch(
-        "mne_bids.read_raw_bids",
-        side_effect=RuntimeError("Allowed values for the Extension"),
-    ):
-        with patch(
-            "eegdash.dataset.base._load_raw_eeglab_fallback",
-            return_value=mock_raw,
-        ):
-            result = ds._load_raw()
-
-    assert result is mock_raw
 
 
 def test_load_raw_runtime_unrecoverable_tries_direct_reader(tmp_path):

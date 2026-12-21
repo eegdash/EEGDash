@@ -65,7 +65,6 @@ from .io import (
     _is_annex_placeholder,
     _load_raw_direct,
     _load_raw_eeglab_alleeg,
-    _load_raw_eeglab_fallback,
     _load_raw_from_eeglab_epochs,
     _repair_channels_tsv,
     _repair_participants_tsv_ids,
@@ -1894,8 +1893,8 @@ class EEGDashRaw(RawDataset):
           ``scipy.io.loadmat`` raises ``TypeError: buffer is too small``.
           Retries with ``uint16_codec='latin-1'`` via ``extra_params``.
         - **Unrecoverable corruption** (Bad EDF, empty MEG data, corrupt
-          MAT/EEGLAB files with array errors, etc.): attempts EEGLAB fallback
-          for ``.set`` files and direct MNE reader before raising
+          MAT/EEGLAB files with array errors, etc.): attempts the epoch loader
+          for ``.set`` files and the direct MNE reader before raising
           ``DataIntegrityError``.
         - **participants.tsv subject mismatches**: repairs ``participant_id``
           values to match ``sub-*`` folder names and retries.
@@ -1998,15 +1997,6 @@ class EEGDashRaw(RawDataset):
 
                 # Unrecoverable patterns in RuntimeError
                 if any(p in msg for p in _UNRECOVERABLE_PATTERNS):
-                    # For .set files, try manual EEGLAB parser before giving up
-                    if self.filecache and self.filecache.suffix.lower() == ".set":
-                        try:
-                            return _load_raw_eeglab_fallback(
-                                self.filecache, bids_root=self.bids_root
-                            )
-                        except Exception as eeglab_err:
-                            logger.debug("EEGLAB fallback also failed: %s", eeglab_err)
-
                     # For supported formats, try direct MNE reader (bypasses BIDS)
                     if self.filecache:
                         try:
@@ -2181,13 +2171,6 @@ class EEGDashRaw(RawDataset):
                     first_error, (TypeError, AttributeError)
                 ):
                     if self.filecache and self.filecache.suffix.lower() == ".set":
-                        # Try EEGLAB fallback (manual parser)
-                        try:
-                            return _load_raw_eeglab_fallback(
-                                self.filecache, bids_root=self.bids_root
-                            )
-                        except Exception as eeglab_err:
-                            logger.debug("EEGLAB fallback failed: %s", eeglab_err)
                         # Try epoch loader (file may be epoched but MNE-BIDS
                         # failed before detecting trials, e.g. missing chanlocs)
                         try:

@@ -22,6 +22,7 @@ import pandas as pd
 from mne_bids import get_entities_from_fname
 from mne_bids.config import ALLOWED_DATATYPE_EXTENSIONS, EPHY_ALLOWED_DATATYPES, reader
 from mne_bids.path import _find_best_candidates
+from mne_bids.tsv_handler import _detect_file_encoding
 
 # Known companion/sidecar files for specific formats (BIDS spec requirement)
 # These files must be downloaded together with the primary file
@@ -36,8 +37,6 @@ _MODALITY_DIR_ALIASES = {
     "nirs": ["nirs", "fnirs"],
     "fnirs": ["nirs", "fnirs"],
 }
-
-_TSV_ENCODINGS = ("utf-8", "cp1252", "latin-1")
 
 
 def position_sidecars(bids_relpath: str, relpaths: Iterable[str]) -> list[str]:
@@ -74,15 +73,12 @@ def position_sidecars(bids_relpath: str, relpaths: Iterable[str]) -> list[str]:
 
 
 def _read_tsv_column(tsv_path: Path, column: str) -> list[str]:
-    """Read a column from a TSV file, trying multiple encodings."""
-    for encoding in _TSV_ENCODINGS:
-        try:
-            return pd.read_csv(tsv_path, sep="\t", encoding=encoding)[column].tolist()
-        except UnicodeDecodeError:
-            continue
-        except Exception:
-            return []
-    return []
+    """Read a column from a TSV file in its detected encoding, or ``[]``."""
+    try:
+        encoding = _detect_file_encoding(tsv_path, chunk_size=None)
+        return pd.read_csv(tsv_path, sep="\t", encoding=encoding)[column].tolist()
+    except Exception:
+        return []
 
 
 def _read_participants_tsv(tsv_path: Path) -> pd.DataFrame | None:

@@ -7,12 +7,14 @@ This module provides unified functions for:
 Uses fsspec for unified filesystem access where possible.
 """
 
+import io
 import json
 import logging
 import os
 import re
 import struct
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlparse
 
@@ -235,13 +237,10 @@ def peek_zip_contents(url: str, timeout: int = 30) -> list[dict] | None:
         if eocd_pos == -1:
             return None
 
-        # Parse EOCD
         eocd = data[eocd_pos : eocd_pos + 22]
         if len(eocd) < 22:
             return None
-
-        cd_size = struct.unpack("<I", eocd[12:16])[0]
-        cd_offset = struct.unpack("<I", eocd[16:20])[0]
+        cd_size, cd_offset = struct.unpack("<II", eocd[12:20])
 
         # Read Central Directory
         resp = request_response(
@@ -253,47 +252,26 @@ def peek_zip_contents(url: str, timeout: int = 30) -> list[dict] | None:
         if not resp or resp.status_code not in (200, 206):
             return None
 
-        cd_data = resp.content
-        files = []
-        pos = 0
-        cd_sig = b"\x50\x4b\x01\x02"
-
-        while pos < len(cd_data) - 46:
-            if cd_data[pos : pos + 4] != cd_sig:
-                break
-
-            compressed_size = struct.unpack("<I", cd_data[pos + 20 : pos + 24])[0]
-            uncompressed_size = struct.unpack("<I", cd_data[pos + 24 : pos + 28])[0]
-            name_len = struct.unpack("<H", cd_data[pos + 28 : pos + 30])[0]
-            extra_len = struct.unpack("<H", cd_data[pos + 30 : pos + 32])[0]
-            comment_len = struct.unpack("<H", cd_data[pos + 32 : pos + 34])[0]
-
-            name_start = pos + 46
-            name_end = name_start + name_len
-            if name_end > len(cd_data):
-                break
-
-            filename = cd_data[name_start:name_end].decode("utf-8", errors="replace")
-
-            # Skip directories
-            if not filename.endswith("/"):
-                files.append(
-                    {
-                        "name": filename,
-                        "size": uncompressed_size,
-                        "compressed_size": compressed_size,
-                    }
-                )
-
-            pos = name_end + extra_len + comment_len
-
+        # The central directory followed by the EOCD is a ZIP that zipfile reads
+        # (it rebases the offsets); names without the UTF-8 flag decode as UTF-8.
+        with zipfile.ZipFile(
+            io.BytesIO(resp.content + data[eocd_pos:]), metadata_encoding="utf-8"
+        ) as zf:
+            files = [
+                {
+                    "name": info.filename,
+                    "size": info.file_size,
+                    "compressed_size": info.compress_size,
+                }
+                for info in zf.infolist()
+                if not info.is_dir()
+            ]
         return files if files else None
 
-    except (struct.error, UnicodeDecodeError, ValueError, IndexError) as e:
-        # ZIP central-directory parser. struct.error fires on truncated /
-        # garbage bytes; UnicodeDecodeError on filenames in unexpected
-        # encodings; IndexError on offsets past EOF. All recoverable —
-        # caller treats "no peek possible" as "skip the optimisation".
+    except (struct.error, UnicodeDecodeError, ValueError, zipfile.BadZipFile) as e:
+        # struct.error fires on a truncated EOCD; BadZipFile on a garbage
+        # central directory; UnicodeDecodeError on non-UTF-8 names. All
+        # recoverable — caller treats "no peek possible" as "skip the optimisation".
         logger.debug("peek_zip_contents failed: %s", e)
         return None
 

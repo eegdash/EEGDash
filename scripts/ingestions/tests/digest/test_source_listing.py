@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+import zipfile
 from pathlib import Path
 
 import httpx
@@ -149,6 +151,56 @@ def test_zenodo_falls_back_to_bucket_url_when_no_links_self():
         .get("download_url", "")
         .startswith("https://zenodo.org/api/files/bucket-12345")
     )
+
+
+_ZIP_URL = "https://zenodo.org/api/records/777/files/data.zip"
+
+
+def _zip_bytes() -> bytes:
+    """A stored ZIP with a directory entry, a UTF-8 name and an archive comment."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("sub-01/", b"")
+        zf.writestr("sub-01/eeg/sub-01_eeg.edf", b"x" * 1000)
+        zf.writestr("dataset_description.json", b"{}")
+        zf.writestr("sub-02/é.tsv", b"a\tb\n")
+        zf.comment = b"archive comment"
+    return buf.getvalue()
+
+
+def _serve_range(request: httpx.Request) -> httpx.Response:
+    data = _zip_bytes()
+    start, end = request.headers["Range"].removeprefix("bytes=").split("-")
+    return httpx.Response(206, content=data[int(start) : int(end) + 1])
+
+
+@respx.mock
+def test_zenodo_peeks_zip_central_directory_with_range_reads():
+    """A .zip is listed from its central directory only (HEAD + two Range GETs)."""
+    respx.get("https://zenodo.org/api/records/777").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "files": [{"key": "data.zip", "size": 1, "links": {"self": _ZIP_URL}}]
+            },
+        )
+    )
+    respx.head(_ZIP_URL).mock(
+        return_value=httpx.Response(
+            200,
+            headers={
+                "Content-Length": str(len(_zip_bytes())),
+                "Accept-Ranges": "bytes",
+            },
+        )
+    )
+    respx.get(_ZIP_URL).mock(side_effect=_serve_range)
+    files = list_zenodo_files(777)
+    assert files[0]["zip_contents"] == [
+        {"name": "sub-01/eeg/sub-01_eeg.edf", "size": 1000, "compressed_size": 1000},
+        {"name": "dataset_description.json", "size": 2, "compressed_size": 2},
+        {"name": "sub-02/é.tsv", "size": 4, "compressed_size": 4},
+    ]
 
 
 @respx.mock

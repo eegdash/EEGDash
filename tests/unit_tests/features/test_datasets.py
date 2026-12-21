@@ -284,6 +284,30 @@ def test_features_concat_inplace_methods(concat_dataset, method, args, kwargs):
         pd.testing.assert_frame_equal(ds.features, exp)
 
 
+def test_to_dataframe_suffixes_metadata_columns_that_clash_with_features():
+    # pandas 3.1 deprecates join(lsuffix=, rsuffix=); the output must not change.
+    metadata = pd.DataFrame(
+        {
+            "i_window_in_trial": [0, 1],
+            "i_start_in_trial": [0, 100],
+            "i_stop_in_trial": [100, 200],
+            "target": [0, 1],
+            "subject": ["a", "a"],
+        }
+    )
+    features = pd.DataFrame({"target": [1.0, 2.0], "subject": [3.0, 4.0]})
+    concat = FeaturesConcatDataset([FeaturesDataset(features, metadata, {})])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with_target = concat.to_dataframe(include_target=True)
+        with_subject = concat.to_dataframe(include_metadata=["subject"])
+    pd.testing.assert_frame_equal(with_target, features.assign(target_metadata=[0, 1]))
+    pd.testing.assert_frame_equal(
+        with_subject,
+        pd.DataFrame({"subject_metadata": ["a", "a"]}).join(features),
+    )
+
+
 def test_features_concat_join(features_dataset):
     ds1 = FeaturesConcatDataset([features_dataset])
     ds2 = FeaturesConcatDataset(

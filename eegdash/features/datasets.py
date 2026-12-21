@@ -420,9 +420,17 @@ class FeaturesConcatDataset(BaseConcatDataset):
         >>> df = concat_ds.to_dataframe(include_metadata=["subject_id"], include_target=True)
 
         """
+        # merge on the index, as DataFrame.join does: join's lsuffix/rsuffix
+        # are deprecated in pandas 3.1 and its replacement needs pandas 3.1
         if include_metadata is False and not include_crop_inds:
             dataframes = [
-                ds.features.join(ds.metadata["target"], rsuffix="_metadata")
+                ds.features.merge(
+                    ds.metadata[["target"]],
+                    how="left",
+                    left_index=True,
+                    right_index=True,
+                    suffixes=("", "_metadata"),
+                )
                 if include_target
                 else ds.features
                 for ds in self.datasets
@@ -451,7 +459,13 @@ class FeaturesConcatDataset(BaseConcatDataset):
             if include_dataset:
                 cols.remove("i_dataset")
         dataframes = [
-            ds.metadata[cols].join(ds.features, how="right", lsuffix="_metadata")
+            ds.metadata[cols].merge(
+                ds.features,
+                how="right",
+                left_index=True,
+                right_index=True,
+                suffixes=("_metadata", ""),
+            )
             for ds in self.datasets
         ]
         if include_dataset:

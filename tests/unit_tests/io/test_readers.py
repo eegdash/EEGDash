@@ -19,18 +19,7 @@ def test_table_covers_mne_bids_and_feeds_the_client():
         "mne",
         "options",
         "tolerant",
-        "vendored",
     }
-
-
-def test_vendored_reader_yields_to_mne(monkeypatch):
-    import mne
-
-    from eegdash.io import get_reader, nwb
-
-    assert get_reader(".nwb") is nwb.read_raw_nwb
-    monkeypatch.setattr(mne.io, "read_raw_nwb", len, raising=False)
-    assert get_reader(".nwb") is len
 
 
 def test_direct_reader_unknown_extension():

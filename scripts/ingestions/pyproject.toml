@@ -53,7 +53,7 @@ dependencies = [
     "pydantic>=2.5",
     "pydantic-settings>=2",
     "pandas",
-    "mne-bids>=0.20",
+    "mne-bids>=0.21",
     "python-dotenv>=1",
     "pooch>=1.7",  # eegdash.testing.data_path() lazy-fetches test corpus
 ]

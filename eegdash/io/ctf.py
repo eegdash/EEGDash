@@ -1,6 +1,6 @@
 """MNE's CTF reader, tolerant of an EEG position file that only says ``n/a``.
 
-Wraps ``_read_eeg`` of ``mne/io/ctf/eeg.py`` (MNE 1.13):
+Wraps ``_read_eeg`` of ``mne/io/ctf/eeg.py`` (MNE 1.14):
 
 - ``<name>.eeg`` inside the ``.ds`` holds just ``n/a`` (on004278: every run; the
   OpenNeuro deposit file is those 3 bytes). It is BIDS's "not available" where

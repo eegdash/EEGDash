@@ -55,9 +55,11 @@ classifiers = [
 dependencies = [
   "braindecode[hub]>=2.1.0",
   "eeglabio",
-  # 1.13: read_raw_mef with session reuse (mne-python#13610, #14254);
-  # mne_bids maps .mefd to it. Floors = the versions tested.
-  "mne>=1.13.2",
+  # 1.14: read_raw_nwb (mne-python#14526), single-chromophore and processed
+  # SNIRF (#14562, #14608). Floors = the versions tested.
+  # ponytail: MNE main until 1.14.0 is on PyPI (due 2027-01-07); PyPI refuses a
+  # git dependency, so this line becomes "mne>=1.14.0" before the release.
+  "mne @ git+https://github.com/mne-tools/mne-python@main",
   "mne_bids>=0.21.0",
   # mne.io.read_raw_mef imports it lazily and mne does not depend on it.
   # Wheels for cp311+ on linux x86_64, macOS universal2 and win_amd64.

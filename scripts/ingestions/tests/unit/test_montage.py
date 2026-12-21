@@ -386,7 +386,7 @@ def test_score_template_match_tiebreaker_prefers_smaller_template():
     """Equal hit count → smaller template wins (more specific fit).
 
     A 64-channel dataset should map to biosemi64 (64 positions) not
-    standard_1005 (343 positions).
+    colin27_1005 (343 positions).
     """
     _montage._MNE_TEMPLATE_KEYSETS = None
     channels = ["CZ", "FZ", "PZ", "OZ"]

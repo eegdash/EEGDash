@@ -64,7 +64,7 @@ def _write_snirf(path, *, meta=None, drop=(), landmark_labels=None, td_moments=F
     return path
 
 
-# Each case is a real deposit's layout; MNE 1.13 raises on all of them.
+# Each case is a real deposit's layout; MNE 1.14 raises on all of them.
 CASES = {
     # on007714, on007719: no TimeUnit, no SubjectID, units spelled out
     "on007719": dict(
@@ -162,12 +162,10 @@ def _write_processed_snirf(path, *, labels=("HbO", "HbR"), wavelengths=(760.0, 8
 
 
 def test_snirf_single_chromophore(tmp_path):
-    """MNE requires HbO/HbR pairs in Raw constructor; single-chromophore files read under tolerant."""
+    """HbO-only processed data reads as such (MNE 1.14, mne-python#14562)."""
     fname = _write_processed_snirf(
         tmp_path / "single_hbo.snirf", labels=("HbO",), wavelengths=(760.0, 850.0)
     )
-    with pytest.raises(ValueError, match="At least two chromophore"):
-        mne.io.read_raw_snirf(fname)
     raw = read_raw_snirf(fname)
     assert raw.ch_names == ["S1_D1 hbo"]
     assert raw.get_channel_types() == ["hbo"]
@@ -175,15 +173,13 @@ def test_snirf_single_chromophore(tmp_path):
 
 
 def test_snirf_processed_missing_wavelengths(tmp_path):
-    """Processed HbO/HbR files lacking probe wavelengths read cleanly under tolerant."""
+    """Processed HbO/HbR without probe wavelengths reads (MNE 1.14, mne-python#14608)."""
     for case, wl in [("absent", None), ("empty", [])]:
         fname = _write_processed_snirf(
             tmp_path / f"no_wavelengths_{case}.snirf",
             labels=("HbO", "HbR"),
             wavelengths=wl,
         )
-        with pytest.raises((RuntimeError, TypeError)):
-            mne.io.read_raw_snirf(fname)
         raw = read_raw_snirf(fname)
         assert raw.ch_names == ["S1_D1 hbo", "S1_D1 hbr"]
         assert raw.get_channel_types() == ["hbo", "hbr"]

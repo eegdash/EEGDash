@@ -614,7 +614,7 @@ def _score_template_match(
     """Pick the MNE built-in montage whose name set best covers the dataset's
     channels. Ties broken by picking the *smallest* template (most specific
     fit: a 64-channel dataset should map to ``biosemi64``, not to the
-    343-channel ``standard_1005`` superset).
+    343-channel ``colin27_1005`` superset).
     """
     if not channels:
         return None

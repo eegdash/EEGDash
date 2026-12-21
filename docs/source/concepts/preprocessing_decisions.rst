@@ -105,7 +105,7 @@ A montage tells MNE the 3D position of every electrode. Without one,
 topographic plots, source localisation, and certain spatial filters
 (CSP, Laplacian) cannot run. EEGDash datasets ship a montage when the
 underlying BIDS sidecar provides one; otherwise you must set it
-manually with ``raw.set_montage("standard_1020")`` or a vendor-specific
+manually with ``raw.set_montage("colin27_1020")`` or a vendor-specific
 file.
 
 Channel selection is the other side of the same coin. Dropping a flaky

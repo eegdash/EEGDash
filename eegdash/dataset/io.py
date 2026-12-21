@@ -22,12 +22,12 @@ from dateutil.parser import parse as _dateutil_parse
 from dateutil.parser import parserinfo
 from mne.io.eeglab import _eeglab as mne_eeglab
 from mne_bids import get_entities_from_fname
-from mne_bids.tsv_handler import _from_tsv
+from mne_bids.tsv_handler import _detect_file_encoding, _from_tsv
 from scipy.io import loadmat
 
 from ..io import READERS, get_reader, tolerant
 from ..io import eeglab as eeglab_io
-from ..io.bids import _find_matching_sidecar, tsv_encoding
+from ..io.bids import _find_matching_sidecar
 from ..logging import logger
 
 
@@ -485,9 +485,8 @@ def _repair_snirf_bids_metadata(snirf_path: Path, record: dict[str, Any]) -> boo
             if snirf_base.startswith(tsv_base) or tsv_base in snirf_base:
                 # Read existing channels.tsv to preserve structure
                 try:
-                    existing_df = pd.read_csv(
-                        channels_tsv, sep="\t", encoding=tsv_encoding(channels_tsv)
-                    )
+                    encoding = _detect_file_encoding(channels_tsv, chunk_size=None)
+                    existing_df = pd.read_csv(channels_tsv, sep="\t", encoding=encoding)
 
                     # Check if channel names match
                     if list(existing_df["name"]) != ch_names:

@@ -33,13 +33,14 @@ import pandas as pd
 from mne.io import BaseRaw
 from mne.io.ctf.constants import CTF
 from mne_bids import BIDSPath, get_entities_from_fname
+from mne_bids.tsv_handler import _detect_file_encoding
 
 from braindecode.datasets.base import RawDataset
 
 from .. import downloader
 from ..const import MODALITY_ALIASES
 from ..io import brainvision, tolerant
-from ..io.bids import _find_matching_sidecar, tsv_encoding, without_events
+from ..io.bids import _find_matching_sidecar, without_events
 from ..io.fif import crop_unreadable_tail
 from ..logging import logger
 from ..schemas import NEMAR_ROOT_METADATA_FILES, validate_record
@@ -720,7 +721,8 @@ def electrode_labels(path: Path) -> pd.DataFrame:
         if f is None or not Path(f).exists():
             continue
         try:
-            df = pd.read_csv(f, sep="	", dtype=str, encoding=tsv_encoding(Path(f)))
+            encoding = _detect_file_encoding(f, chunk_size=None)
+            df = pd.read_csv(f, sep="\t", dtype=str, encoding=encoding)
         except Exception:
             continue
         if "name" not in df.columns:

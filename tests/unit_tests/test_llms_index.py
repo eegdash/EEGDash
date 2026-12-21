@@ -109,6 +109,14 @@ def test_curated_html_links_have_current_sources(links):
     assert missing == []
 
 
+def test_static_curated_entries_match_the_generator():
+    # each link's label and description in the committed copy are the generator's
+    generated = llms.CURATED_HEADER.format(site="https://eegdash.org").splitlines()
+    curated = STATIC_INDEX.split("## API reference pages", 1)[0].splitlines()
+    entries = [line for line in curated if line.startswith("- [")]
+    assert [line for line in entries if line not in generated] == []
+
+
 def test_sphinx_build_generates_index_after_shells_and_checks_links(tmp_path):
     source = tmp_path / "source"
     source.mkdir()

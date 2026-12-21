@@ -10,13 +10,7 @@ The golden value (59,200) is the verified ``ds004577`` recording:
 
 from __future__ import annotations
 
-import pytest
-
-from _edf_header import (
-    edf_bytes_per_sample,
-    edf_n_times_from_main_header,
-    edf_size_arithmetic_n_times,
-)
+from _edf_header import edf_n_times_from_main_header
 
 # ─── Module-level builders / constants (pre-commit forbids nested defs) ──────
 
@@ -123,48 +117,3 @@ def test_non_ascii_count_field_returns_none():
 def test_blank_count_field_returns_none():
     hdr = build_edf_main_header(n_records="", record_duration=8, n_signals=19)
     assert edf_n_times_from_main_header(hdr, sfreq=DS004577_SFREQ) is None
-
-
-# ─── edf_bytes_per_sample ────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize(
-    ("ext", "expected"),
-    [
-        (".edf", 2),
-        (".EDF", 2),
-        (".bdf", 3),
-        (".BDF", 3),
-    ],
-)
-def test_bytes_per_sample(ext: str, expected: int):
-    assert edf_bytes_per_sample(ext) == expected
-
-
-# ─── edf_size_arithmetic_n_times (UNSAFE for EDF+ — completeness/tests only) ──
-
-
-def test_size_arithmetic_matches_verified_ds004577_value():
-    # (2,254,720 − 256×(19+1)) / (19 × 2) = 59,200.
-    assert edf_size_arithmetic_n_times(2254720, 19, ".edf") == DS004577_N_TIMES
-
-
-def test_size_arithmetic_bdf_uses_three_bytes_per_sample():
-    nchans = 8
-    n_times = 1000
-    size = 256 * (nchans + 1) + nchans * 3 * n_times
-    assert edf_size_arithmetic_n_times(size, nchans, ".bdf") == n_times
-
-
-def test_size_arithmetic_non_even_divide_returns_none():
-    # One trailing byte breaks the even divide → None (never a guessed value).
-    assert edf_size_arithmetic_n_times(2254721, 19, ".edf") is None
-
-
-def test_size_arithmetic_zero_or_negative_nchans_returns_none():
-    assert edf_size_arithmetic_n_times(2254720, 0, ".edf") is None
-    assert edf_size_arithmetic_n_times(2254720, -1, ".edf") is None
-
-
-def test_size_arithmetic_size_smaller_than_header_returns_none():
-    assert edf_size_arithmetic_n_times(10, 19, ".edf") is None

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from _bids import (
@@ -12,8 +10,6 @@ from _bids import (
     BIDS_REQUIRED_FILES,
     BIDS_SUBJECT_PATTERN,
     collect_bids_matches,
-    count_bad_channels,
-    find_channels_tsv,
     validate_bids_structure_from_files,
     validate_bids_structure_from_names,
 )
@@ -200,85 +196,6 @@ def test_validate_from_files(files, name_key, checks):
         assert out["is_bids"] is checks["is_bids"]
     if "subject_count" in checks:
         assert out["subject_count"] == checks["subject_count"]
-
-
-# ─── find_channels_tsv ─────────────────────────────────────────────────────
-
-
-def test_find_channels_tsv_returns_parent_default_when_no_match(tmp_path: Path):
-    """When no channels.tsv exists, returns ``parent/channels.tsv`` (path may not exist)."""
-    eeg_file = tmp_path / "sub-01_eeg.edf"
-    eeg_file.touch()
-    out = find_channels_tsv(eeg_file)
-    assert out.name == "channels.tsv"
-    assert out.parent == tmp_path
-
-
-def test_find_channels_tsv_prefers_canonical_filename(tmp_path: Path):
-    """``channels.tsv`` (no prefix) is returned if it exists."""
-    eeg_file = tmp_path / "sub-01_eeg.edf"
-    eeg_file.touch()
-    (tmp_path / "channels.tsv").touch()
-    out = find_channels_tsv(eeg_file)
-    assert out.name == "channels.tsv"
-
-
-def test_find_channels_tsv_falls_back_to_prefix_match(tmp_path: Path):
-    """Falls back to ``<stem>_channels.tsv`` when no bare ``channels.tsv`` exists."""
-    eeg_file = tmp_path / "sub-01_task-rest_eeg.edf"
-    eeg_file.touch()
-    prefix_tsv = tmp_path / "sub-01_task-rest_channels.tsv"
-    prefix_tsv.touch()
-    out = find_channels_tsv(eeg_file)
-    assert out.name == "sub-01_task-rest_channels.tsv"
-
-
-# ─── count_bad_channels ────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize(
-    ("content", "expected"),
-    [
-        pytest.param(
-            "name\ttype\tstatus\nCz\teeg\tgood\nFz\teeg\tgood\n",
-            0,
-            id="test_count_bad_channels_returns_zero_when_no_bad",
-        ),
-        pytest.param(
-            "name\ttype\tstatus\nCz\teeg\tgood\nFz\teeg\tbad\nOz\teeg\tbad\n",
-            2,
-            id="test_count_bad_channels_counts_bad_status",
-        ),
-        pytest.param(
-            "name\tstatus\nCz\tBAD\nFz\tBad\nOz\tbad\nPz\tgood\n",
-            3,
-            id="test_count_bad_channels_case_insensitive",
-        ),
-        pytest.param(
-            "name\ttype\nCz\teeg\nFz\teeg\n",
-            None,
-            id="test_count_bad_channels_returns_none_for_no_status_column",
-        ),
-    ],
-)
-def test_count_bad_channels_tsv_content(tmp_path: Path, content, expected):
-    """count_bad_channels counts bad-status rows; no status column returns None."""
-    tsv = tmp_path / "channels.tsv"
-    tsv.write_text(content, encoding="utf-8")
-    assert count_bad_channels(tsv) == expected
-
-
-def test_count_bad_channels_returns_none_for_missing_file(tmp_path: Path):
-    """Missing file → None (distinct from zero bad channels)."""
-    assert count_bad_channels(tmp_path / "missing.tsv") is None
-
-
-def test_count_bad_channels_tolerates_malformed_tsv(tmp_path: Path):
-    """A garbage file returns None or int, never raises."""
-    tsv = tmp_path / "channels.tsv"
-    tsv.write_bytes(b"\x00\xff\x01 garbage")
-    result = count_bad_channels(tsv)
-    assert result is None or isinstance(result, int)
 
 
 # ─── Constants ─────────────────────────────────────────────────────────────

@@ -302,31 +302,16 @@ class EEGBIDSDataset:
                     modality = "nirs" if part == "fnirs" else part
                     break
 
-            # Use MNE-BIDS to parse all standard entities from the filename.
-            # on_error="warn" tolerates non-standard entity keys that appear
-            # in some real-world datasets.
-            entities = get_entities_from_fname(filepath.name, on_error="warn")
-
-            task_val = entities.get("task")
-            run_val = entities.get("run")
-
-            # Sanitize task if it incorrectly absorbed 'run' due to missing
-            # underscore separator in the original filename.
-            # get_entities_from_fname("task-ECONrun-1_eeg.set") -> task="ECONrun"
-            # We want task="ECON", run="1".
-            if task_val and re.search(r"run\d*$", task_val):
-                task_val = re.split(r"run\d*$", task_val)[0]
-                if run_val is None:
-                    run_match = re.search(r"run-([^_/.]*)", filepath.name)
-                    if run_match:
-                        run_val = run_match.group(1)
+            # "autofix" tolerates non-standard entity keys (with a warning) and
+            # splits a missing separator: "task-ECONrun-1" -> task ECON, run 1.
+            entities = get_entities_from_fname(filepath.name, on_error="autofix")
 
             self._bids_entity_cache[data_filepath] = {
                 "subject": entities.get("subject"),
                 "session": entities.get("session"),
-                "task": task_val,
+                "task": entities.get("task"),
                 "acquisition": entities.get("acquisition"),
-                "run": run_val,
+                "run": entities.get("run"),
                 "processing": entities.get("processing"),
                 "recording": entities.get("recording"),
                 "space": entities.get("space"),

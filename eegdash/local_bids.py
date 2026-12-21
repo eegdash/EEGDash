@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from mne_bids import find_matching_paths, get_entities_from_fname
+from mne_bids import find_matching_paths
 from mne_bids.config import ALLOWED_DATATYPE_EXTENSIONS
 
 from .const import MODALITY_ALIASES
@@ -105,60 +105,13 @@ def discover_local_bids_records(
         else:
             matching_args[finder_key] = [str(entity_val)]
 
-    try:
-        matched_paths = find_matching_paths(
-            root=str(dataset_root),
-            datatypes=modalities,
-            suffixes=modalities,
-            ignore_json=True,
-            **matching_args,
-        )
-    except ValueError as exc:
-        # mne-bids rejects non-numeric BIDS entities (e.g. run-5H).
-        # Fall back to globbing for raw files directly.
-        import logging
-
-        logging.getLogger(__name__).warning(
-            "find_matching_paths failed (%s) — falling back to glob discovery.",
-            exc,
-        )
-        matched_paths = []
-        _valid_exts = {
-            ext
-            for m in modalities
-            for ext in ALLOWED_DATATYPE_EXTENSIONS.get(MODALITY_ALIASES.get(m, m), [])
-        }
-        _glob_records: list[dict[str, Any]] = []
-        dataset_root_path = Path(dataset_root)
-        for ext in _valid_exts:
-            for fpath in dataset_root_path.rglob(f"*{ext}"):
-                entities = get_entities_from_fname(fpath.name, on_error="ignore")
-                try:
-                    bids_relpath = fpath.relative_to(dataset_root_path.resolve())
-                except ValueError:
-                    bids_relpath = Path(fpath.name)
-                datatype = (
-                    fpath.parent.name
-                    if fpath.parent.name in ("eeg", "ieeg", "meg")
-                    else modalities[0]
-                )
-                rec = create_record(
-                    dataset=dataset_id,
-                    storage_base=str(dataset_root_path),
-                    bids_relpath=bids_relpath.as_posix(),
-                    subject=entities["subject"],
-                    session=entities["session"],
-                    task=entities["task"],
-                    run=entities["run"],
-                    acquisition=entities["acquisition"],
-                    dep_keys=[],
-                    datatype=datatype,
-                    suffix=datatype,
-                    storage_backend="local",
-                )
-                _glob_records.append(rec)
-        if _glob_records:
-            return _glob_records
+    matched_paths = find_matching_paths(
+        root=str(dataset_root),
+        datatypes=modalities,
+        suffixes=modalities,
+        ignore_json=True,
+        **matching_args,
+    )
 
     dataset_root_path = Path(dataset_root)
     records_out: list[dict[str, Any]] = []

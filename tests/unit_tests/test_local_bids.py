@@ -184,25 +184,19 @@ def test_discover_filters_missing_derivative_and_invalid_extensions(
     assert outside_record["bids_relpath"] == "outside_task-rest_eeg.vhdr"
 
 
-def test_discover_fallback_glob_after_valueerror(monkeypatch, tmp_path):
+def test_discover_non_numeric_run(tmp_path):
+    """MNE-BIDS lists a non-numeric run (run-5H) instead of raising."""
     root = tmp_path / "ds1"
     eeg_dir = root / "sub-01" / "eeg"
     eeg_dir.mkdir(parents=True)
-    (eeg_dir / "sub-01_task-rest_run-01_eeg.vhdr").touch()
+    (eeg_dir / "sub-01_task-rest_run-5H_eeg.vhdr").touch()
     (eeg_dir / "sub-01_task-rest_eeg.json").touch()
-
-    def fail_find_matching_paths(**_kwargs):
-        raise ValueError("bad entity")
-
-    monkeypatch.setattr(
-        "eegdash.local_bids.find_matching_paths", fail_find_matching_paths
-    )
 
     records = discover_local_bids_records(root, {"dataset": "ds1", "modality": "eeg"})
 
     assert len(records) == 1
     assert records[0]["entities"]["subject"] == "01"
-    assert records[0]["entities"]["run"] == "01"
+    assert records[0]["entities"]["run"] == "5H"
     assert records[0]["storage"]["backend"] == "local"
 
 

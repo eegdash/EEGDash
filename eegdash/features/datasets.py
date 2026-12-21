@@ -127,11 +127,18 @@ class FeaturesDataset(RecordDataset):
     def __getitem__(self, index: int) -> tuple[np.ndarray, int, list]:
         r"""Return the feature vector ``X``, target ``y`` and ``crop_inds`` of a window.
 
-        ``X`` has shape ``(n_features,)``; the ``transform`` given at
-        initialization, if any, is applied to it.
+        ``X`` has shape ``(n_features,)`` and dtype float32; the ``transform``
+        given at initialization, if any, is applied to it. Complex features
+        raise ``TypeError``.
         """
         crop_inds = self.crop_inds[index].tolist()
-        X = self.features.iloc[index].to_numpy(dtype="float32", copy=True)
+        X = self.features.iloc[index].to_numpy()
+        if np.iscomplexobj(X):  # float32 would silently drop the imaginary part
+            raise TypeError(
+                f"Window {index} has complex features; FeaturesDataset returns "
+                f"real float32 vectors. Keep np.abs, np.real or np.angle of them."
+            )
+        X = X.astype("float32")  # a copy: transforms may edit X in place
         if self.transform is not None:
             X = self.transform(X)
         y = self.y[index]

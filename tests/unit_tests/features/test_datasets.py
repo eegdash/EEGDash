@@ -55,6 +55,13 @@ def test_features_dataset_init(sample_feature_dataset):
     assert isinstance(y, int) or isinstance(y, np.integer)
 
 
+def test_features_dataset_getitem_rejects_complex_features(features_dataset):
+    # a float32 cast would silently drop the imaginary part
+    features_dataset.features = features_dataset.features.assign(feat2=[1 + 2j, 3j])
+    with pytest.raises(TypeError, match="complex"):
+        features_dataset[0]
+
+
 def test_features_concat_dataset_stats(sample_feature_dataset):
     # Create valid concat dataset with 2 datasets
     ds1 = sample_feature_dataset

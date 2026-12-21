@@ -6,8 +6,11 @@ Wraps ``_read_nwb_time`` of ``mne/io/nwb/nwb.py`` (MNE 1.14, mne-python#14526):
   period. nm000371 stores 1024 Hz LSL timestamps that jitter, even backwards,
   so MNE refuses the file ("nonuniform timestamps"). The samples are uniform;
   only the clock that stamped them is not. The nominal rate (the median step) is
-  taken when it agrees with the mean rate over the whole recording; a series
-  whose rate really changes is still refused.
+  taken when it agrees with the mean rate over the whole recording and no
+  timestamp strays more than 32 sample periods from that clock (nm000371: 17);
+  the start is the median offset. A series whose rate changes or that has a
+  gap is still refused, and MNE's error is kept when the median step is zero
+  (chunked stamps) or the clock runs backwards.
 """
 
 import logging
@@ -20,6 +23,7 @@ from mne.io.nwb import nwb as _nwb
 
 logger = logging.getLogger("eegdash")
 _orig_read_nwb_time = _nwb._read_nwb_time
+_MAX_STRAY = 32  # sample periods; nm000371's iEEG strays up to 17
 
 
 def _read_nwb_time(series, n_times):
@@ -28,15 +32,21 @@ def _read_nwb_time(series, n_times):
     except ValueError as exc:
         if "nonuniform timestamps" not in str(exc):
             raise
-    ts = series["timestamps"][()]
-    median = 1.0 / float(np.median(np.diff(ts)))
-    mean = (n_times - 1) / float(ts[-1] - ts[0])
-    if not np.isclose(median, mean, rtol=1e-3):
+        ts = series["timestamps"][()]
+        steps = np.array([np.median(np.diff(ts)), (ts[-1] - ts[0]) / (n_times - 1)])
+        if not (np.isfinite(steps).all() and (steps > 0).all()):
+            raise  # chunked (zero median step) or decreasing clock
+    median, mean = 1.0 / steps
+    offsets = ts - np.arange(n_times) / median
+    start = float(np.median(offsets))
+    stray = np.abs(offsets - start).max() * median  # in sample periods
+    if not np.isclose(median, mean, rtol=1e-3) or stray > _MAX_STRAY:
         raise ValueError(
-            f"Irregular timestamps: median rate {median} Hz, mean rate {mean} Hz"
+            f"Irregular timestamps: median rate {median} Hz, mean rate {mean} Hz, "
+            f"{stray:.0f} samples off the median-rate clock"
         )
     logger.warning("NWB timestamps jitter; using the nominal rate %s Hz.", median)
-    return median, float(ts[0])
+    return float(median), start
 
 
 @contextmanager

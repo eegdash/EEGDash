@@ -215,7 +215,6 @@ def request_json(
     retry_set = set(retry_statuses or DEFAULT_RETRY_STATUSES)
     http_client = client or get_client()
 
-    response: httpx.Response | None = None
     try:
         response = _request_with_retry(
             http_client,
@@ -263,10 +262,6 @@ def request_json(
         if raise_for_request:
             raise
         return None, None
-    except httpx.HTTPStatusError:
-        if raise_for_status:
-            raise
-        return None, response
 
 
 def request_text(
@@ -313,10 +308,6 @@ def request_text(
         if raise_for_request:
             raise
         return None, None
-    except httpx.HTTPStatusError:
-        if raise_for_status:
-            raise
-        return None, response
 
 
 def request_response(
@@ -362,9 +353,5 @@ def request_response(
         return response
     except httpx.RequestError:
         if raise_for_request:
-            raise
-        return None
-    except httpx.HTTPStatusError:
-        if raise_for_status:
             raise
         return None

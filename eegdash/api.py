@@ -71,10 +71,7 @@ class EEGDash:
         >>> records = eegdash.find({"dataset": "ds002718"})
 
         """
-        if backend == "eegdash":
-            self._client = get_client(api_url, database, auth_token)
-        else:
-            self._client = get_client(api_url, database, auth_token, backend=backend)
+        self._client = get_client(api_url, database, auth_token, backend=backend)
 
     def find_datasets(
         self, query: dict[str, Any] | None = None, limit: int = 1000

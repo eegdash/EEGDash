@@ -12,7 +12,9 @@ def mocked_client(monkeypatch):
     get_client = MagicMock(return_value=client)
     monkeypatch.setattr("eegdash.api.get_client", get_client)
     eeg = EEGDash(database="db", api_url="https://api.test", auth_token="token")
-    get_client.assert_called_once_with("https://api.test", "db", "token")
+    get_client.assert_called_once_with(
+        "https://api.test", "db", "token", backend="eegdash"
+    )
     return eeg, client
 
 

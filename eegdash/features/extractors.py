@@ -747,9 +747,6 @@ class FeatureExtractor(TrainableFeature):
         """
         import json
 
-        # Verify work with a pathlib.Path
-        path = Path(path)
-
         with open(path, "w") as file:
             json.dump(self.to_dict(), file, sort_keys=False, indent=4)
 
@@ -774,9 +771,6 @@ class FeatureExtractor(TrainableFeature):
         """
         import yaml
 
-        # Verify work with a pathlib.Path
-        path = Path(path)
-
         with open(path, "w") as file:
             yaml.dump(self.to_dict(), file, sort_keys=False)
 
@@ -800,9 +794,6 @@ class FeatureExtractor(TrainableFeature):
 
         """
         from pyhocon import ConfigFactory, HOCONConverter
-
-        # Verify work with a pathlib.Path
-        path = Path(path)
 
         with open(path, "w") as outfile:
             outfile.write(

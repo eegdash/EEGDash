@@ -275,9 +275,6 @@ def load_feature_extractor_from_json(path: str | Path) -> FeatureExtractor:
     """
     import json
 
-    # Verify work with a pathlib.Path
-    path = Path(path)
-
     with open(path, "r") as file:
         fe_dict = json.load(file)
 
@@ -306,9 +303,6 @@ def load_feature_extractor_from_yaml(path: str | Path) -> FeatureExtractor:
 
     """
     import yaml
-
-    # Verify work with a pathlib.Path
-    path = Path(path)
 
     with open(path, "r") as file:
         fe_dict = yaml.safe_load(file)

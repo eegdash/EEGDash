@@ -1,6 +1,6 @@
 """The charts of the corpus pages. Each returns ``(html, caption)``; the caption is computed from the same rows.
 
-Every chart takes the rows it shows (``rows`` already filtered to v0 or the
+Every chart takes the rows it shows (``rows`` already filtered to reve-v0 or the
 universe).
 """
 
@@ -82,14 +82,14 @@ def kpi_html(boxes: list[tuple[str, str, str | None]]) -> str:
 
 
 def kpis_universe(rows: list[dict[str, str]]) -> tuple[str, str]:
-    """The corpus in numbers, over every dataset tracked (REVE's paper and its release card): what v0 holds, then
+    """The corpus in numbers, over every dataset tracked (REVE's paper and its release card): what reve-v0 holds, then
     what cannot be redistributed and what is excluded.
     """
     k = kpis(rows)
     boxes = [
-        (f"{k['v0_datasets']}", "datasets converted and released (v0)", CONVERTED),
-        (f"{k['v0_hours']:,.0f}", "hours (v0)", CONVERTED),
-        (f"{k['v0_subjects']:,}", "subjects (v0)", CONVERTED),
+        (f"{k['v0_datasets']}", "datasets converted and released (reve-v0)", CONVERTED),
+        (f"{k['v0_hours']:,.0f}", "hours (reve-v0)", CONVERTED),
+        (f"{k['v0_subjects']:,}", "subjects (reve-v0)", CONVERTED),
         (f"{k[BLOCKED]}", "blocked (No Derivatives or no licence)", BLOCKED),
         (f"{k[GATED]}", "gated (distribution forbidden)", GATED),
         (f"{k[EXCLUDED]}", "excluded", EXCLUDED),
@@ -98,28 +98,12 @@ def kpis_universe(rows: list[dict[str, str]]) -> tuple[str, str]:
     return kpi_html(boxes), status_summary(rows)
 
 
-def kpis_intro(rows: list[dict[str, str]]) -> tuple[str, str]:
-    """The Introduction's row: what the release holds, in three numbers, against the datasets tracked; the landing
-    page breaks the rest down by status and the v0 page measures the store.
-    """
-    k = kpis(rows)
-    boxes = [
-        (f"{k['v0_datasets']}", "datasets released (v0)", CONVERTED),
-        (f"{k['v0_hours']:,.0f}", "hours", CONVERTED),
-        (f"{k['v0_subjects']:,}", "subjects", CONVERTED),
-        (f"{k['datasets']}", "datasets tracked", None),
-    ]
-    cap = (f"EEGDash Corpus v0: {k['v0_datasets']} datasets, {k['v0_hours']:,.0f} h from {k['v0_subjects']:,} subjects, "
-           f"of the {k['datasets']} datasets tracked.")  # fmt: skip
-    return kpi_html(boxes), cap
-
-
 def store_kpis(
     rows: list[dict[str, str]],
     buckets: list[dict[str, str]],
     electrodes: list[dict],
 ) -> tuple[str, str]:
-    """The v0 store in numbers: ``rows`` are its datasets, ``buckets`` its channel sets."""
+    """The reve-v0 store in numbers: ``rows`` are its datasets, ``buckets`` its channel sets."""
     rates = {round(fnum(r["native_sfreq"])) for r in rows if fnum(r["native_sfreq"])}
     paradigms = {r["paradigm"] for r in rows if r["paradigm"]}
     positions = sum(view(e)[0] > 0 for e in electrodes)
@@ -204,7 +188,7 @@ def takeaways(rows, buckets, electrodes) -> tuple[str, str]:
             f"{k['v0_datasets']}",
             "",
             "public datasets, converted once",
-            f"Of the {k['datasets']} datasets REVE's paper and release card name, {k['v0_datasets']} are in v0; "
+            f"Of the {k['datasets']} datasets REVE's paper and release card name, {k['v0_datasets']} are in reve-v0; "
             f"{k[BLOCKED] + k[GATED]} cannot be redistributed and {k[EXCLUDED]} are excluded, each with its reason.",
             f'<span class="corpus-tk-bar" role="img" aria-label="status mix of tracked datasets">{seg}</span>'
             + '<span class="corpus-tk-legend">'
@@ -222,7 +206,7 @@ def takeaways(rows, buckets, electrodes) -> tuple[str, str]:
             "h",
             "of EEG, ready to train on",
             f"{sessions:,} sessions, {STORE['v0_samples']} samples of 10 s at 200 Hz in one Zarr store "
-            f"({STORE['v0_size']}); no unpacking, no per-dataset collation.",
+            f"({STORE['v0_download']} to download); no unpacking, no per-dataset collation.",
             _mini_bars(
                 sorted(by_paradigm.items(), key=lambda p: -p[1])[:4]
                 + [
@@ -237,15 +221,15 @@ def takeaways(rows, buckets, electrodes) -> tuple[str, str]:
                     )
                 ]
             ),
-            "v0",
+            "reve_v0",
         ),
         (
             "Checked by retraining",
             "0.331",
             "",
-            "linear probe, REVE-Base retrained on the corpus",
+            "linear probe, the paper's REVE-Base retrained on the corpus",
             "Released weights: 0.333, on the same seven OpenEEGBench tasks "
-            "(chance-adjusted balanced accuracy).",
+            "(chance-adjusted balanced accuracy; the paper's two runs).",
             '<span class="corpus-tk-scores">'
             + "".join(
                 f'<span class="corpus-tk-score"><span>{lab}</span>'
@@ -270,7 +254,7 @@ def takeaways(rows, buckets, electrodes) -> tuple[str, str]:
             + "</a>"
         )
     out.append("</div>")
-    cap = (f"EEGDash Corpus v0: {k['v0_datasets']} datasets, {k['v0_hours']:,.0f} h, {positions} electrode "
+    cap = (f"eegdash-corpus-reve-v0: {k['v0_datasets']} datasets, {k['v0_hours']:,.0f} h, {positions} electrode "
            f"positions in {len(buckets):,} channel sets, checked by retraining REVE.")  # fmt: skip
     return "".join(out), cap
 
@@ -312,7 +296,7 @@ def pipeline(rows, buckets) -> tuple[str, str]:
         for i, (t, b, s) in enumerate(steps, 1)
     )
     cap = (f"From {k['datasets']} tracked datasets to one Zarr store of {len(buckets):,} channel sets: "
-           "EEGDash fetches and verifies, one recipe converts, EEGDash merges, REVE trains.")  # fmt: skip
+           "EEGDash fetches and verifies, one recipe converts, the parts merge into one store, REVE trains.")  # fmt: skip
     return f'<ol class="corpus-flow">{items}</ol>', cap
 
 
@@ -388,7 +372,13 @@ def dataset_flow(rows, buckets) -> tuple[str, str]:
             "corpus-sf-band",
         )
         + _sankey_rib(
-            x_trk + 6, top, total * sc, x_fet, top, total * sc, "corpus-sf-band"
+            x_trk + 6,
+            top,
+            k["v0_datasets"] * sc,
+            x_fet,
+            top,
+            k["v0_datasets"] * sc,
+            "corpus-sf-band",
         )
         + _sankey_rib(
             x_fet + 6,
@@ -424,18 +414,18 @@ def dataset_flow(rows, buckets) -> tuple[str, str]:
         + _sankey_node(
             x_fet,
             "Fetched + verified",
-            f"{k['datasets']}",
+            f"{k['v0_datasets']}",
             "EEGDash cache, checksummed",
             top,
-            total * sc,
+            k["v0_datasets"] * sc,
         )
         + _sankey_node(
             x_con,
-            "Converted (v0)",
+            "Converted (reve-v0)",
             f"{k['v0_datasets']}",
             f"{k['v0_hours']:,.0f} h, {STORE['v0_samples']} samples",
             top,
-            total * sc,
+            k["v0_datasets"] * sc,
         )
         + f'<text class="corpus-sf-nt" x="{x_store}" y="16">One Zarr store</text>'
         + f'<text class="corpus-sf-nb" x="{x_store}" y="48">{len(buckets):,}</text>'
@@ -450,10 +440,10 @@ def dataset_flow(rows, buckets) -> tuple[str, str]:
         f"<li><b>{n}</b><span>{v}</span></li>"
         for n, v in [
             ("Tracked", f"{k['datasets']}"),
-            ("Fetched + verified", f"{k['datasets']}"),
-            ("Converted (v0)", f"{k['v0_datasets']}"),
+            ("Fetched + verified", f"{k['v0_datasets']}"),
+            ("Converted (reve-v0)", f"{k['v0_datasets']}"),
             (
-                "not in v0",
+                "not in reve-v0",
                 f"-{out_n} ({k[BLOCKED]} blocked, {k[GATED]} gated, {k[EXCLUDED]} excluded)",
             ),
             ("One Zarr store", f"{len(buckets):,} buckets"),
@@ -544,7 +534,7 @@ def store_arch() -> tuple[str, str]:
             next(_n),
             "REVE",
             "pretrain from scratch",
-            "The tutorial trains REVE-Base on this store, 1 machine or 16 GPUs; scores within the stated gap.",
+            "The tutorial trains REVE-Base on this store, 1 machine or 16 GPUs.",
         )
     )
     body = (
@@ -559,7 +549,7 @@ def store_arch() -> tuple[str, str]:
         'aria-label="Window length in seconds"></label></div>'
     )
     return body, (
-        "From one recording to REVE: EEGDash fetches, verifies and converts; the store carries "
+        "From one recording to REVE: EEGDash fetches and verifies, one recipe converts; the store carries "
         "samples, per-session statistics and positions; normalisation happens at load."
     )
 
@@ -567,7 +557,7 @@ def store_arch() -> tuple[str, str]:
 def hero_wave(traces: dict) -> tuple[str, str]:
     """The hero traces: real EEG from one corpus recording, not a drawn waveform.
 
-    ``traces`` is ``docs/plot_corpus/data/example_traces.json`` (the paper Fig. 2 example: Perceive/imagine,
+    ``traces`` is ``docs/plot_corpus/data/example_traces.json`` (the paper Fig. 3 example: Perceive/imagine,
     participant 1, 70-80 s). Six converted channels are stacked as in an EEG viewer, x is the 10 s window,
     one channel is picked out in the corpus orange; each lane is scaled to its own range, as viewers do.
     """
@@ -605,7 +595,7 @@ def hero_wave(traces: dict) -> tuple[str, str]:
     )
     return body, (
         "Real traces, not a drawing: six channels of one corpus recording (Perceive/imagine, "
-        "participant 1, seconds 70-80), converted at 200 Hz, as in the paper's Fig. 2."
+        "participant 1, seconds 70-80), converted at 200 Hz, as in the paper's Fig. 3."
     )
 
 
@@ -617,16 +607,17 @@ def _reve_block(bid, title, sub, detail, kv):
     )
 
 
-def reve_arch(electrodes) -> tuple[str, str]:
+def reve_arch(electrodes, n_buckets: int) -> tuple[str, str]:
     """The REVE figure (LAION architecture-section level): patches, block masking, encoder, decoder.
 
     Static skeleton; corpus.js owns the state (channels, mask ratio, model size, play) and builds the patch
     grid. Facts: REVE paper appendix tables (patch 1 s, stride 0.9 s, mask 55% in blocks Rs 3 cm / Rt 3 s,
     dropout 10%; Base 22 layers, 8 heads, dim 512, 69 M). Head dots are the corpus's most-used real positions.
     """
-    shown_e = sorted(
+    placed = sorted(
         (e for e in electrodes if view(e)[0] > 0), key=lambda e: -view(e)[0]
-    )[:62]
+    )
+    shown_e, n_pos = placed[:62], len(placed)
     dots = "".join(
         f'<circle class="corpus-reve-dot" cx="{60 + el["xyz"][0] * 520:.1f}" cy="{60 - el["xyz"][1] * 520:.1f}" r="2.6">'
         f"<title>{e(el['names'][0])}</title></circle>"
@@ -672,14 +663,14 @@ def reve_arch(electrodes) -> tuple[str, str]:
    <div class="corpus-reve-row">
     {_reve_block("patch", "Patch embedding", "200 points -> one token", "Each channel is cut into 1 s patches (200 points), a new one every 0.9 s, so neighbours share 0.1 s. Every patch is linearly embedded to one 512-d token; incomplete tail patches are dropped.", "w 1 s | stride 0.9 s | 11 patches/channel")}
     <span class="corpus-reve-arrow">&rarr;</span>
-    {_reve_block("pos", "4D positions", "where + when, no table", "Electrode (x, y, z) from the bucket's positions array plus the patch index become Fourier features (no learned table to outgrow), with a learned correction. Added once, here, to visible tokens only.", "641 positions | 632 channel sets | noise 0.25 cm")}
+    {_reve_block("pos", "4D positions", "where + when, no table", "Electrode (x, y, z) from the bucket's positions array plus the patch index become Fourier features (no learned table to outgrow), with a learned correction. Added once, here, to visible tokens only.", f"{n_pos} positions | {n_buckets} channel sets | noise 0.25 cm")}
     <span class="corpus-reve-arrow">&rarr;</span>
     {_reve_block("enc", "Transformer x22", "reads visible tokens only", "22 pre-norm blocks (RMSNorm, GEGLU, FlashAttention-2) mix all channels and patches at once. The encoder never sees masked patches: at 55% masking it reads 307 of 682 tokens.", "depth 22 | heads 8 | dim 512 | 69 M")}
     <span class="corpus-reve-arrow">&rarr;</span>
-    {_reve_block("emb", "Embeddings", "the reusable output", "Output tokens are pooled into the embedding downstream models use frozen or fine-tuned. The same weights serve all 632 channel sets, because positions, not channel order, carry the geometry.", "one model | any cap | any length")}
+    {_reve_block("emb", "Embeddings", "the reusable output", f"Output tokens are pooled into the embedding downstream models use frozen or fine-tuned. The same weights serve all {n_buckets} channel sets, because positions, not channel order, carry the geometry.", "one model | any cap | any length")}
    </div>
    <svg class="corpus-reve-head" viewBox="0 0 120 120" role="img" aria-label="Top view of the most-used electrode positions">
-     <circle cx="60" cy="60" r="52" class="corpus-reve-head-o"/><path d="M54,10 L66,10 L60,2 Z" class="corpus-reve-head-o"/>{dots}</svg><span class="corpus-reve-headlab">62 most-used of 641 positions (top view)</span>
+     <circle cx="60" cy="60" r="52" class="corpus-reve-head-o"/><path d="M54,10 L66,10 L60,2 Z" class="corpus-reve-head-o"/>{dots}</svg><span class="corpus-reve-headlab">62 most-used of {n_pos} positions (top view)</span>
   </div>
   <div class="corpus-reve-lane"><span class="corpus-reve-lane-t">Decoder &middot; reconstruction (pretraining only)</span>
    <div class="corpus-reve-row">
@@ -689,11 +680,11 @@ def reve_arch(electrodes) -> tuple[str, str]:
     <span class="corpus-reve-arrow">&rarr;</span>
     {_reve_block("glob", "Global token", "one vector per sample", "A single global token, trained by attention pooling alongside, summarises the sample. This is the embedding released for downstream use.", "attention pooling | frozen or fine-tuned")}
    </div>
-   <p class="corpus-reve-loss">Trained on this corpus: 2 seeds &times; 17 epochs, 23.5 h on 16 A40 GPUs; the loss falls
-   3-4&times; in epoch 1, then halves again (paper Fig. 5, below).</p></div>
+   <p class="corpus-reve-loss">The paper's runs: 2 seeds &times; 17 epochs, 23.5 h on 16 A40 GPUs (seed 2) and
+   29.7 h on 16 V100 GPUs (seed 3); the loss falls 3-4&times; in epoch 1, then halves again (paper Fig. 5, below).</p></div>
   <div class="corpus-reve-detail" id="corpus-reve-detail" aria-live="polite">
    <b id="corpus-reve-detail-t">One encoder, any cap</b><span id="corpus-reve-detail-b">Hover or tap a block: positions, not a fixed
-   channel list, let one model read all 632 channel sets of the corpus.</span><span class="corpus-reve-kv" id="corpus-reve-detail-kv"></span></div>
+   channel list, let one model read all {n_buckets} channel sets of the corpus.</span><span class="corpus-reve-kv" id="corpus-reve-detail-kv"></span></div>
  </div>
 </div>"""
     return body, (
@@ -809,10 +800,10 @@ def paradigm_hours(rows, recordings) -> tuple[str, str]:
             f"<td>{100 * tok.get(name, 0) / tot_t:.1f}%</td></tr>"
         )
     body.append(
-        f'<tr class="corpus-results-total"><td>total</td><td>{len(v0)}</td><td>{tot_h:,.1f}</td><td>100</td><td>100</td></tr></tbody></table></div>'
+        f'<tr class="corpus-results-total"><td>total</td><td>{len(v0)}</td><td>{STORE["v0_store_hours"]}</td><td>100</td><td>100</td></tr></tbody></table></div>'
     )
     return "".join(body), (
-        f"Hours and tokens by paradigm over the {len(v0)} datasets of v0; one dataset, PEERS, "
+        f"Hours and tokens by paradigm over the {len(v0)} datasets of reve-v0; one dataset, PEERS, "
         "holds most of both."
     )
 
@@ -841,7 +832,7 @@ def licence_hours(rows) -> tuple[str, str]:
         "in its Zarr attributes; nothing is relicensed.</p></div>"
     )
     return body, (
-        f"Share of the {tot:,.1f} hours by licence; the permissive subset is {pn} datasets, "
+        f"Share of the {STORE['v0_store_hours']} hours by licence; the permissive subset is {pn} datasets, "
         f"{100 * ph / tot:.1f}% of the hours."
     )
 
@@ -960,7 +951,7 @@ def concept() -> tuple[str, str]:
         (
             "retrained",
             "corpus-pours",
-            "the corpus (this page)",
+            "the paper's corpus",
             "REVE's code, two seeds",
             "same",
             "the corpus",
@@ -1168,7 +1159,7 @@ def licences_chart(rows: list[dict[str, str]]) -> tuple[str, str]:
     cond = [r for r in v0 if re.search(r"SA|NC|GPL", r["licence"] or "")]
     blk = sum(r["status"] == BLOCKED for r in rows)
     gat = sum(r["status"] == GATED for r in rows)
-    cap = (f"{top['n']} of the {len(rows)} datasets are {top['key']}; of the {len(v0)} in v0, {len(cond)} carry "
+    cap = (f"{top['n']} of the {len(rows)} datasets are {top['key']}; of the {len(v0)} in reve-v0, {len(cond)} carry "
            f"share-alike, non-commercial or copyleft terms, which a converted copy keeps; {blk} "
            f"dataset{'s are' if blk != 1 else ' is'} blocked by No Derivatives terms or no licence, and {gat} "
            f"{'are' if gat != 1 else 'is'} gated by an access agreement that forbids redistribution.")  # fmt: skip

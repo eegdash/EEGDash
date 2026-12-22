@@ -185,7 +185,7 @@ def main():
 def export_datasets(api_client, output_path: Path):
     """Fetch all datasets and write to CSV."""
     console.print("Fetching all datasets...")
-    datasets = api_client.find_datasets({}, limit=1000)  # Fetch all
+    datasets = api_client.find_datasets({})
     if isinstance(datasets, dict):
         datasets = datasets.get("data", [])
 

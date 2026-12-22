@@ -80,66 +80,6 @@ query ($modality: String!, $first: Int!, $after: String) {
 }
 """
 
-# Rich query to get full metadata for a single dataset
-DATASET_DETAIL_QUERY = """
-query($id: ID!) {
-  dataset(id: $id) {
-    id
-    created
-    publishDate
-    name
-    metadata {
-      studyDomain
-      studyDesign
-      species
-      associatedPaperDOI
-      modalities
-      ages
-      trialCount
-      grantFunderName
-      grantIdentifier
-      openneuroPaperDOI
-      openneuroPaperDOI
-      seniorAuthor
-      adminUsers
-      affirmedDefaced
-      affirmedConsent
-    }
-    latestSnapshot {
-      tag
-      created
-      size
-      readme
-      summary {
-        modalities
-        primaryModality
-        secondaryModalities
-        sessions
-        subjects
-        tasks
-        totalFiles
-        dataProcessed
-        size
-      }
-      description {
-        Name
-        BIDSVersion
-        License
-        Authors
-        Funding
-        DatasetDOI
-        DatasetType
-        Acknowledgements
-        HowToAcknowledge
-        ReferencesAndLinks
-        EthicsApprovals
-      }
-    }
-  }
-}
-"""
-
-
 # Batch query template for fetching details of multiple datasets
 def build_batch_detail_query(dataset_ids: list[str]) -> str:
     """Build a batch query to fetch full details for multiple datasets."""

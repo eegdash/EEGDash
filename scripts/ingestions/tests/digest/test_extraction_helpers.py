@@ -654,3 +654,40 @@ def test_subject_zip_record_rejects_unrelated_zip():
     )
     assert rec is None
     assert errs == []
+
+
+@pytest.mark.parametrize(
+    ("name", "companions", "header", "expected"),
+    [
+        ("x.vhdr", ["x.dat"], "", {"errors": [], "warnings": []}),
+        (
+            "x.vhdr",
+            [],
+            "DataFile=orig.eeg\n",
+            {
+                "errors": [
+                    "Missing data file: need one of ['.eeg', '.dat']",
+                    "VHDR references missing data file: orig.eeg",
+                ],
+                "warnings": [],
+            },
+        ),
+        (
+            "x.set",
+            [],
+            "",
+            {
+                "errors": [],
+                "warnings": ["Optional companion files not found: ['.fdt']"],
+            },
+        ),
+        ("x.set", ["x.fdt"], "", {"errors": [], "warnings": []}),
+    ],
+)
+def test_validate_companion_files(tmp_path: Path, name, companions, header, expected):
+    """The messages land in a record's ``_data_integrity_issues`` and the log."""
+    digest = load_digest()
+    (tmp_path / name).write_text(header)
+    for companion in companions:
+        (tmp_path / companion).write_text("")
+    assert digest.validate_companion_files(tmp_path / name) == expected

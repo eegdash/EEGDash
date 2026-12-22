@@ -53,10 +53,8 @@ helmet in the same hash space.
 MNE dependency
 --------------
 
-EEG / iEEG / fNIRS extractors are pure — stdlib + pandas only. The MEG
-extractor requires ``mne`` because sensor positions are only accessible
-via the FIF reader. Import is done lazily inside the function so the
-rest of the module stays MNE-free.
+The MEG extractor reads sensor positions with ``mne`` (FIF / CTF / KIT
+readers); the EEG template fallback uses MNE's built-in montages.
 """
 
 from __future__ import annotations
@@ -76,14 +74,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from eegdash.dataset.bids_dataset import glob_dir
-from eegdash.dataset.channel_positions import derived_positions, read_electrode_table
-
-try:
-    import mne
-except ImportError:  # pragma: no cover - optional dependency
-    mne = None  # type: ignore[assignment]
-
+import mne
 from _file_utils import _read_annex_pointer_text, parse_annex_size
 from _parser_utils import (
     build_s3_url,
@@ -92,6 +83,8 @@ from _parser_utils import (
     head_content_length,
     is_broken_symlink,
 )
+from eegdash.dataset.bids_dataset import glob_dir
+from eegdash.dataset.channel_positions import derived_positions, read_electrode_table
 
 LOGGER = logging.getLogger("digest.montage")
 
@@ -473,28 +466,18 @@ def _load_mne_templates() -> dict[str, dict[str, tuple[float, float, float]]]:
         cache: dict[str, dict[str, tuple[float, float, float]]] = {}
 
         # Pool 1 — MNE built-ins. These land keyed by MNE's canonical name.
-        if mne is None:
-            LOGGER.warning("[template] mne not installed; pool 1 empty")
-        else:
+        for name in mne.channels.get_builtin_montages():
             try:
-                builtin_names = mne.channels.get_builtin_montages()
-            except AttributeError as exc:
-                # AttributeError: a future MNE refactor removed
-                # get_builtin_montages.
-                LOGGER.warning("[template] MNE API change (%s); pool 1 empty", exc)
-                builtin_names = []
-            for name in builtin_names:
-                try:
-                    m = mne.channels.make_standard_montage(name)
-                    cache[name] = {
-                        k.upper(): (float(v[0]), float(v[1]), float(v[2]))
-                        for k, v in m.get_positions()["ch_pos"].items()
-                    }
-                except (ValueError, KeyError, TypeError, AttributeError):
-                    # MNE can raise on a misnamed standard montage or an
-                    # unexpected positions dict shape. Skip that template;
-                    # the other 50+ will still populate.
-                    continue
+                m = mne.channels.make_standard_montage(name)
+                cache[name] = {
+                    k.upper(): (float(v[0]), float(v[1]), float(v[2]))
+                    for k, v in m.get_positions()["ch_pos"].items()
+                }
+            except (ValueError, KeyError, TypeError, AttributeError):
+                # MNE can raise on a misnamed standard montage or an
+                # unexpected positions dict shape. Skip that template;
+                # the other 50+ will still populate.
+                continue
 
         # Pool 2 — the electrode-explorer extras. montages.json stores each
         # position in meters already (xyz is centred on the fitted head
@@ -614,7 +597,7 @@ def _score_template_match(
     """Pick the MNE built-in montage whose name set best covers the dataset's
     channels. Ties broken by picking the *smallest* template (most specific
     fit: a 64-channel dataset should map to ``biosemi64``, not to the
-    343-channel ``standard_1005`` superset).
+    343-channel ``colin27_1005`` superset).
     """
     if not channels:
         return None
@@ -722,22 +705,6 @@ def _extract_template_from_channels(
 # ---------------------------------------------------------------------------
 # MEG — sensor positions inside the raw file header
 # ---------------------------------------------------------------------------
-
-# Map from MNE channel "kind" integer to human label. Sourced from
-# mne/io/constants.py::FIFF.FIFFV_*_CH.
-_MNE_CH_KIND_LABEL = {
-    1: "MEG",  # FIFFV_MEG_CH
-    2: "EEG",  # FIFFV_EEG_CH
-    3: "MCG",  # FIFFV_MCG_CH
-    101: "REF_MEG",  # FIFFV_REF_MEG_CH
-    202: "EOG",
-    302: "EMG",
-    402: "ECG",
-    502: "MISC",
-    602: "RESP",
-    702: "IAS",
-    1000: "FIFFV_STIM_CH",
-}
 
 # Map from MNE coord_frame integer to human label. Crucial for MEG
 # deduplication: device-frame positions are invariant across subjects
@@ -1017,19 +984,16 @@ def extract_meg_layout(
 
     Supports FIF (``.fif``), CTF (``.ds`` directory), and KIT
     (``.sqd`` / ``.con``). Only the header is read, so this is cheap
-    even for multi-GB recordings. MEG/EEG reference channels and
-    stimulus/misc channels are filtered out — only channels with a
-    valid sensor location are kept.
+    even for multi-GB recordings. MEG sensors with a valid location make
+    ``sensors`` (and the hash); CTF/KIT reference coils (``REF_MEG``) are
+    listed apart in ``reference_sensors``. EEG, stimulus and misc channels
+    are filtered out.
 
     When the FIF file is a broken git-annex symlink (shallow clone),
     attempts a directory-aware S3 Range-fetch via
     ``_fetch_fif_metadata_via_directory``: only metadata tags come
     over the wire (~7 MB for a 2 GB recording).
     """
-    if mne is None:
-        LOGGER.warning("[layout.meg] mne not available; skipping %s", data_file)
-        return None
-
     suffix = data_file.suffix.lower()
     name = data_file.name.lower()
 
@@ -1125,12 +1089,15 @@ def extract_meg_layout(
 
     sensors: list[dict[str, Any]] = []
     coord_frames_seen: set[int] = set()
+    references: list[dict[str, Any]] = []
     for ch in info["chs"]:
         kind = ch.get("kind")
-        # Only MEG channels (and MEG references) carry meaningful sensor
-        # positions. Skip EEG channels on MEG datasets — those are
-        # handled by the EEG extractor via _electrodes.tsv.
-        if kind not in (1, 101):  # MEG, REF_MEG
+        # MEG sensors (FIFFV_MEG_CH = 1) make the layout and its hash. CTF/KIT
+        # reference coils (FIFFV_REF_MEG_CH = 301) sit in the dewar, off the
+        # helmet: they are kept apart in ``reference_sensors``, outside the
+        # hash, so viewers and helmet deduplication see the helmet only. EEG
+        # channels on MEG datasets go through the EEG extractor.
+        if kind not in (1, 301):
             continue
         loc = np.asarray(ch.get("loc", []), dtype=float)
         if loc.size < 3:
@@ -1138,18 +1105,20 @@ def extract_meg_layout(
         x, y, z = float(loc[0]), float(loc[1]), float(loc[2])
         if not all(np.isfinite([x, y, z])):
             continue
-        coord_frame = int(ch.get("coord_frame", 0))
-        coord_frames_seen.add(coord_frame)
-        sensors.append(
-            {
-                "name": str(ch.get("ch_name") or "").strip(),
-                "x": x,
-                "y": y,
-                "z": z,
-                "type": _MNE_CH_KIND_LABEL.get(kind, "MEG"),
-                "coil_type": int(ch.get("coil_type", 0)),
-            }
-        )
+        sensor = {
+            "name": str(ch.get("ch_name") or "").strip(),
+            "x": x,
+            "y": y,
+            "z": z,
+            "type": "MEG" if kind == 1 else "REF_MEG",
+            "coil_type": int(ch.get("coil_type", 0)),
+        }
+        if kind == 301:
+            if any((x, y, z)):  # an unset position is stored as the origin
+                references.append(sensor)
+            continue
+        coord_frames_seen.add(int(ch.get("coord_frame", 0)))
+        sensors.append(sensor)
 
     if len(sensors) < 4:
         return None
@@ -1171,7 +1140,7 @@ def extract_meg_layout(
         )
 
     h = _hash_sensors("meg", sensors)
-    return h, {
+    doc = {
         "hash": h,
         "modality": "meg",
         "n_sensors": len(sensors),
@@ -1183,6 +1152,9 @@ def extract_meg_layout(
         "units_declared": "m",
         "sensors": sensors,
     }
+    if references:
+        doc["reference_sensors"] = references
+    return h, doc
 
 
 # ---------------------------------------------------------------------------

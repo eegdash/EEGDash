@@ -98,22 +98,6 @@
     apply();
   });
 
-  // --- landing layer: copy buttons on code blocks, scrollspy for the chapter subnav ----------------------
-  all(".corpus-quick pre, .corpus-bib pre, .corpus-usage pre").forEach(function (pre) {
-    var btn = document.createElement("button");
-    btn.type = "button"; btn.className = "corpus-copy"; btn.textContent = "Copy";
-    btn.setAttribute("aria-label", "Copy code to clipboard");
-    pre.appendChild(btn);
-    btn.addEventListener("click", function () {
-      var text = (pre.querySelector("code") || pre).innerText.replace(/\nCopy$/, "");
-      function done() {
-        btn.textContent = "Copied \u2713"; btn.classList.add("done");
-        setTimeout(function () { btn.textContent = "Copy"; btn.classList.remove("done"); }, 1600);
-      }
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, done);
-      else { var ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); } catch (err) {} ta.remove(); done(); }
-    });
-  });
   var win = document.getElementById("corpus-win"), winOut = document.getElementById("corpus-win-out");
   if (win && winOut) win.addEventListener("input", function () {
     var s = +win.value;
@@ -125,9 +109,24 @@
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText("https://eegdash.org/corpus/").then(done, done);
     });
   });
+  // --- floating subnav: under the theme's sticky header (measured), dimmed once the page scrolls -----------------
+  (function () {
+    var nav = document.querySelector(".corpus-subnav"), head = document.querySelector(".pst-sticky-header, .bd-header");
+    if (!nav) return;
+    var root = document.documentElement, queued = false;
+    function measure() {
+      if (head) root.style.setProperty("--corpus-header-h", head.getBoundingClientRect().height + "px");
+      root.style.setProperty("--corpus-subnav-h", nav.getBoundingClientRect().height + "px");
+    }
+    function dim() { queued = false; nav.classList.toggle("corpus-subnav-dim", window.scrollY > 24); }
+    measure(); dim();
+    addEventListener("resize", measure, { passive: true });
+    addEventListener("scroll", function () { if (!queued) { queued = true; requestAnimationFrame(dim); } }, { passive: true });
+  })();
   // --- animations: scroll reveal with stagger, count-up numerals, bar growth (reduced-motion safe) --------
   var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var revealEls = all(".corpus-figure, .corpus-tk-card, .corpus-result, .corpus-card, .corpus-punch, .corpus-quick .corpus-qcard");
+  var revealEls = all(".corpus-figure, .corpus-tk-card, .corpus-card, .corpus-punch, .corpus-quick .corpus-qcard, "
+    + ".corpus-c-opener, .corpus-c-stat, .corpus-c-step, .corpus-c-flow-node, .corpus-c-gridwrap");
   revealEls.forEach(function (el, i) {
     el.classList.add("corpus-reveal");
     el.style.transitionDelay = (i % 6) * 60 + "ms";
@@ -150,11 +149,13 @@
     var io = new IntersectionObserver(function (entries) {
       entries.forEach(function (en) {
         if (!en.isIntersecting) return;
-        en.target.classList.add("in");
-        all(".corpus-tk-big", en.target).forEach(countUp);
-        io.unobserve(en.target);
+        var el = en.target;
+        el.classList.add("in");
+        setTimeout(function () { el.style.transitionDelay = ""; }, 700);
+        all(".corpus-tk-big, .corpus-c-num", el).forEach(countUp);
+        io.unobserve(el);
       });
-    }, { threshold: 0.18 });
+    }, { threshold: 0.04 });
     revealEls.forEach(function (el) { io.observe(el); });
     all(".corpus-figure").forEach(function (f) { io.observe(f); });
   } else {
@@ -287,17 +288,4 @@
     });
     render();
   })();
-  var nav = document.querySelector(".corpus-subnav");
-  if (nav && "IntersectionObserver" in window) {
-    var links = all("a[href^='#']", nav), byId = {};
-    links.forEach(function (a) { byId[a.getAttribute("href").slice(1)] = a; });
-    var spy = new IntersectionObserver(function (entries) {
-      entries.forEach(function (en) {
-        if (!en.isIntersecting) return;
-        links.forEach(function (a) { a.removeAttribute("aria-current"); });
-        var a = byId[en.target.id]; if (a) a.setAttribute("aria-current", "true");
-      });
-    }, { rootMargin: "-30% 0px -60% 0px" });
-    Object.keys(byId).forEach(function (id) { var s = document.getElementById(id); if (s) spy.observe(s); });
-  }
 })();

@@ -44,7 +44,7 @@ from eegdash.features import (
 from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_absolute_error
-from sklearn.model_selection import LeaveOneOut
+from sklearn.model_selection import LeaveOneOut, cross_val_predict
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -189,11 +189,9 @@ y = pd.to_numeric(participants["age"], errors="raise").to_numpy(dtype=float)
 # The baseline can outperform the EEG model, and no assertion demands otherwise.
 # The table lets you see whether the average error is driven by one individual;
 # the diagonal in the scatter plot marks perfect prediction, not a fitted line.
-predicted, baseline = np.empty_like(y), np.empty_like(y)
-for train, test in LeaveOneOut().split(X):
-    model = make_pipeline(StandardScaler(), Ridge(alpha=10))
-    predicted[test] = model.fit(X[train], y[train]).predict(X[test])
-    baseline[test] = DummyRegressor().fit(X[train], y[train]).predict(X[test])
+model = make_pipeline(StandardScaler(), Ridge(alpha=10))
+predicted = cross_val_predict(model, X, y, cv=LeaveOneOut())
+baseline = cross_val_predict(DummyRegressor(), X, y, cv=LeaveOneOut())
 print(
     pd.DataFrame(
         {

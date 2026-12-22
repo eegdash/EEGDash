@@ -42,9 +42,9 @@ and helper utilities.
 What's in the registry
 ----------------------
 
-EEGDash exposes **700+ OpenNeuro EEG datasets**, registered dynamically
-from MongoDB. The table below summarizes the breakdown by experimental
-type ({dataset_count} datasets in this build).
+EEGDash exposes **{dataset_count} BIDS neurophysiology datasets**, registered dynamically
+from the EEGDash metadata catalog. The table below summarizes the breakdown by experimental
+type.
 
 Base Dataset API
 ----------------

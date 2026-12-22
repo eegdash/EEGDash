@@ -92,3 +92,38 @@ def test_prefix_only_mismatch_is_minor():
 
 def test_sidecar_units_ignores_a_bom():
     assert sidecar_units("\ufeffname\ttype\tunits\nCz\tEEG\tuV\n") == {"Cz": "uV"}
+
+
+def test_read_nemar_reads_one_published_version(monkeypatch):
+    """Headers and channels.tsv come from the manifest's own URLs (one version).
+    A recording without its own channels.tsv and files outside sub-* are fine.
+    """
+    from types import SimpleNamespace
+
+    import eegdash.header_check as hc
+
+    header = make_header([("Fp1", "uV", -100.0, 100.0)])
+    files = {
+        "sub-01/eeg/sub-01_task-a_eeg.bdf": header,
+        "sub-01/eeg/sub-01_task-a_channels.tsv": b"name\ttype\tunits\nFp1\tEEG\tuV\n",
+        "sub-02/eeg/sub-02_task-a_eeg.bdf": header,  # no channels.tsv of its own
+        "sourcedata/raw.bdf": b"",  # outside sub-*: never read
+    }
+    manifest = SimpleNamespace(
+        files=[SimpleNamespace(path=p, url=f"https://d/{p}") for p in files]
+    )
+    monkeypatch.setattr(hc, "nemar_manifest", lambda dataset_id: manifest)
+    monkeypatch.setattr(
+        hc, "_get", lambda url, start=0, stop=None: files[url[10:]][start:stop]
+    )
+
+    recordings = hc.read_nemar("nm000281", workers=2)
+
+    assert sorted(recordings) == [
+        "sub-01/eeg/sub-01_task-a_eeg.bdf",
+        "sub-02/eeg/sub-02_task-a_eeg.bdf",
+    ]
+    channels, sidecar = recordings["sub-01/eeg/sub-01_task-a_eeg.bdf"]
+    assert [(c.name, c.unit) for c in channels] == [("Fp1", "uV")]
+    assert sidecar == {"Fp1": "uV"}
+    assert recordings["sub-02/eeg/sub-02_task-a_eeg.bdf"][1] == {}

@@ -8,6 +8,7 @@ from joblib import Parallel, delayed
 from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
+from torch.utils.data import ConcatDataset
 
 from braindecode.datasets import BaseConcatDataset
 
@@ -332,7 +333,7 @@ class EEGDashDataset(BaseConcatDataset, metaclass=NumpyDocstringInheritanceInitM
                 raise ValueError(
                     f"Offline mode is enabled, but local data_dir {self.data_dir} does not exist."
                 )
-            records = self._find_local_bids_records(self.data_dir, self.query)
+            records = discover_local_bids_records(self.data_dir, self.query)
             self.records = records
             # Try to enrich from local participants.tsv to restore requested fields
             try:
@@ -510,30 +511,15 @@ class EEGDashDataset(BaseConcatDataset, metaclass=NumpyDocstringInheritanceInitM
             )
         return kept
 
-    @property
-    def cumulative_sizes(self) -> list[int]:
+    def _ensure_cumulative_sizes(self) -> list[int]:
         """Recompute cumulative sizes from current dataset lengths.
 
-        Overrides the cached version from BaseConcatDataset because individual
-        dataset lengths can change after lazy raw loading (estimated ntimes
-        from JSON metadata may differ from actual n_times in the raw file).
+        BaseConcatDataset caches them (behind ``cumulative_sizes`` and
+        ``__len__``), but a recording's length can change after lazy raw
+        loading (estimated ntimes from JSON metadata may differ from the actual
+        n_times in the raw file).
         """
-        from torch.utils.data import ConcatDataset
-
         return ConcatDataset.cumsum(self.datasets)
-
-    @cumulative_sizes.setter
-    def cumulative_sizes(self, value):
-        # Accept writes from ConcatDataset.__init__ but discard; we always recompute.
-        pass
-
-    def _ensure_cumulative_sizes(self) -> list[int]:
-        """Always recompute cumulative sizes.
-
-        Overrides BaseConcatDataset's cached version (used by __len__) to
-        stay consistent with the dynamic cumulative_sizes property.
-        """
-        return self.cumulative_sizes
 
     def _normalize_records(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Apply dataset-level record normalization before building datasets.
@@ -755,39 +741,6 @@ class EEGDashDataset(BaseConcatDataset, metaclass=NumpyDocstringInheritanceInitM
                 skip_existing=True,
                 **({"annex_keys": dest_keys} if dest_keys else {}),
             )
-
-    def _find_local_bids_records(
-        self, dataset_root: Path, filters: dict[str, Any]
-    ) -> list[dict]:
-        """Discover local BIDS EEG files and build v2 records.
-
-        Enumerates EEG recordings under ``dataset_root`` using
-        ``mne_bids.find_matching_paths`` and applies entity filters to produce
-        v2 records suitable for :class:`EEGDashBaseDataset`. No network access is
-        performed, and files are not read.
-
-        Parameters
-        ----------
-        dataset_root : Path
-            Local dataset directory (e.g., ``/path/to/cache/ds005509``).
-        filters : dict
-            Query filters. Must include ``'dataset'`` and may include BIDS
-            entities like ``'subject'``, ``'session'``, etc.
-
-        Returns
-        -------
-        list of dict
-            A list of v2 records, one for each matched EEG file.
-
-        Notes
-        -----
-        Matching is performed via :func:`mne_bids.find_matching_paths` using
-        datatypes/suffixes derived from the ``'modality'`` filter (default:
-        ``'eeg'``). For offline/local mode, storage backend is set to ``'local'``
-        and the storage base points to the local dataset root.
-
-        """
-        return discover_local_bids_records(dataset_root, filters)
 
     def _find_datasets(
         self,

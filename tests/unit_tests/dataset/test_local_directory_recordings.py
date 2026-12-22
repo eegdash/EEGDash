@@ -1,7 +1,7 @@
 """Offline local directory recordings (MEF3 ``.mefd``, CTF ``.ds``) stay local.
 
-mne-bids returns files and ``.ds`` folders only, so a ``.mefd`` session is
-found by the directory scan in ``local_bids``. That scan built its records
+MNE-BIDS 0.20 returned files and ``.ds`` folders only, so a ``.mefd`` session was
+found by a directory scan in ``local_bids`` (0.21 returns ``.mefd`` itself). That scan built its records
 without ``storage_backend="local"``, so they took the ``"s3"`` default: offline
 loading then sent an anonymous S3 LIST for a prefix built from the local path.
 """

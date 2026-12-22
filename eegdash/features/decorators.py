@@ -25,7 +25,6 @@ The module provides the following decorators:
 
 import functools
 import inspect
-import os
 import re
 from collections.abc import Callable
 from functools import partial
@@ -63,7 +62,6 @@ _WRAPPER_ASSIGNMENTS = [
     "output_type",
     "parent_extractor_type",
 ]
-SPHINX_BUILD = bool(os.environ.get("SPHINX_BUILD", ""))
 
 
 def _str_replacer(match: re.Match[str], *, new_entries: str = "") -> str:
@@ -153,91 +151,38 @@ def update_wrapper(
     updated: dict = functools.WRAPPER_UPDATES,
     new_args: List[dict] = [],
 ) -> Callable:
-    """Update a wrapper function to look like the wrapped function
+    """:func:`functools.update_wrapper` from the function underlying ``wrapped``.
 
-    wrapper is the function to be updated
-    wrapped is the original function
-    assigned is a tuple naming the attributes assigned directly
-    from the wrapped function to the wrapper function (defaults to
-    eegdash.features.decorators._WRAPPER_ASSIGNMENTS)
-    updated is a tuple naming the attributes of the wrapper that
-    are updated with the corresponding attribute from the wrapped
-    function (defaults to functools.WRAPPER_UPDATES)
+    Also copies the feature attributes (``feature_kind``, ``output_type``,
+    ...), sets the signature (extended by ``new_args``, see :func:`_add_params`)
+    and keeps ``wrapper.__wrapped__`` pointing at ``wrapped`` itself.
     """
     wrapped_f = get_underlying_func(wrapped)
-    for attr in assigned:
-        try:
-            value = getattr(wrapped_f, attr)
-        except AttributeError:
-            pass
-        else:
-            setattr(wrapper, attr, value)
-    for attr in updated:
-        getattr(wrapper, attr).update(getattr(wrapped_f, attr, {}))
+    functools.update_wrapper(wrapper, wrapped_f, assigned, updated)
     if new_args:
         wrapper = _add_params(wrapper, wrapped_f, new_args)
     else:
         wrapper.__signature__ = inspect.signature(wrapped_f)
-    # Issue #17482: set __wrapped__ last so we don't inadvertently copy it
-    # from the wrapped function when updating __dict__
+    # functools points __wrapped__ at wrapped_f; keep the partial/Dispatcher
     wrapper.__wrapped__ = wrapped
-    # Return the wrapper so this can be used as a decorator via partial()
     return wrapper
 
 
-def wraps(
-    wrapped: Callable,
-    assigned: list = _WRAPPER_ASSIGNMENTS,
-    updated: dict = functools.WRAPPER_UPDATES,
-    new_args: List[dict] = [],
-) -> Callable:
-    """Decorator factory to apply update_wrapper() to a wrapper function
+def wraps(wrapped: Callable, new_args: List[dict] = []) -> Callable:
+    """Decorator form of :func:`update_wrapper`, as :func:`functools.wraps`."""
+    return partial(update_wrapper, wrapped=wrapped, new_args=new_args)
 
-    Returns a decorator that invokes update_wrapper() with the decorated
-    function as the wrapper argument and the arguments to wraps() as the
-    remaining arguments. Default arguments are as for update_wrapper().
-    This is a convenience function to simplify applying partial() to
-    update_wrapper().
+
+def _set_attributes(func: Callable, **attributes) -> Callable:
+    """Set ``attributes`` on the function underlying ``func`` and return ``func``.
+
+    The attributes go on the plain Python function behind a
+    :class:`functools.partial` or a numba dispatcher, where
+    :func:`~eegdash.features.base_utils.get_underlying_func` finds them.
     """
-    return partial(
-        update_wrapper,
-        wrapped=wrapped,
-        assigned=assigned,
-        updated=updated,
-        new_args=new_args,
-    )
-
-
-def _feature_predecessor_update(
-    func: Callable,
-    *,
-    parent_extractor_type: List[Callable | Type],
-) -> Callable:
-    r"""Apply the :func:`feature_predecessor` decorator to a function.
-
-    Parameters
-    ----------
-    func : callable
-        The feature extraction function to decorate.
-    parent_extractor_type : list of callable
-        A list of preprocessing functions that this feature immediately
-        depends on.
-        Default is [:class:`~eegdash.features.output_types.SignalOutputType`].
-
-    Returns
-    -------
-    callable
-        The decorated function with the `parent_extractor_type`
-        attribute attached.
-
-    """
-    parent_func = parent_extractor_type
-    if not parent_func:
-        parent_func = [SignalOutputType]
-    for p_func in parent_func:
-        assert callable(p_func) or issubclass(p_func, BasePreprocessorOutputType)
     f = get_underlying_func(func)
-    f.parent_extractor_type = parent_func
+    for name, value in attributes.items():
+        setattr(f, name, value)
     return func
 
 
@@ -245,7 +190,8 @@ def feature_predecessor(*parent_extractor_type: List[Callable | Type]) -> Callab
     r"""Decorator to specify parent extractors for a feature function.
 
     This decorator attaches a list of immediate parent preprocessing steps to
-    a feature extraction function. This metadata is used by the
+    a feature extraction function, as its ``parent_extractor_type``
+    attribute. This metadata is used by the
     :class:`~eegdash.features.extractors.FeatureExtractor` to validate the
     execution tree.
 
@@ -261,39 +207,18 @@ def feature_predecessor(*parent_extractor_type: List[Callable | Type]) -> Callab
     A feature can have multiple potential predecessors.
 
     """
-    return partial(
-        _feature_predecessor_update, parent_extractor_type=parent_extractor_type
-    )
-
-
-def _feature_kind_update(func: Callable, *, kind: MultivariateFeature) -> Callable:
-    r"""Apply the :func:`feature_kind` decorator to a function.
-
-    Parameters
-    ----------
-    func : callable
-        The feature extraction function to decorate.
-    kind : ~eegdash.features.extractors.MultivariateFeature
-        An instance of a feature kind class, such as
-        :class:`~eegdash.features.extractors.UnivariateFeature` or
-        :class:`~eegdash.features.extractors.BivariateFeature`.
-
-    Returns
-    -------
-    callable
-        The decorated function with the ``feature_kind`` attribute set.
-
-    """
-    f = get_underlying_func(func)
-    f.feature_kind = kind
-    return func
+    parents = parent_extractor_type or [SignalOutputType]
+    for parent in parents:
+        assert callable(parent) or issubclass(parent, BasePreprocessorOutputType)
+    return partial(_set_attributes, parent_extractor_type=parents)
 
 
 def feature_kind(kind: MultivariateFeature) -> Callable:
     r"""Decorator to specify the operational dimensionality of a feature.
 
-    This decorator attaches a "feature kind" instance to a function,
-    determining how the :class:`~eegdash.features.extractors.FeatureExtractor`
+    This decorator attaches a "feature kind" instance to a function, as its
+    ``feature_kind`` attribute, determining how the
+    :class:`~eegdash.features.extractors.FeatureExtractor`
     should map the resulting numerical arrays to channel names.
 
     Parameters
@@ -304,7 +229,7 @@ def feature_kind(kind: MultivariateFeature) -> Callable:
         :class:`~eegdash.features.extractors.BivariateFeature`.
 
     """
-    return partial(_feature_kind_update, kind=kind)
+    return partial(_set_attributes, feature_kind=kind)
 
 
 # Syntax sugar
@@ -360,57 +285,7 @@ def metadata_preprocessor(func: Callable) -> Callable:
             f"argument '_metadata: dict'. Add it to the function signature:\n"
             f"    def {f.__name__}(..., *, _metadata: dict): ..."
         )
-    f.metadata_preprocessor = True
-    return func
-
-
-def _preprocessor_output_type_wrap(
-    preprocessor: Callable, *, output_type: Type
-) -> Callable:
-    r"""Apply the :func:`preprocessor_output_type` decorator to a preprocessor function.
-
-    Parameters
-    ----------
-    preprocessor : callable
-        The preprocessor function to decorate.
-    output_type : Type
-        The expected output type for the preprocessor. Must be a
-        :class:`~eegdash.features.output_types.BasePreprocessorOutputType`.
-
-    Returns
-    -------
-    callable
-        An instance of the class named after the preprocessor, inheriting from
-        the specified `output_type`, with the original preprocessor function as
-        its implementation.
-
-    """
-    if (
-        not inspect.isclass(output_type)
-        or not issubclass(output_type, BasePreprocessorOutputType)
-        or output_type is BasePreprocessorOutputType
-    ):
-        if not inspect.isclass(output_type):
-            detail = (
-                f"got a non-class value: {output_type!r} "
-                f"(type: {type(output_type).__name__})"
-            )
-        elif output_type is BasePreprocessorOutputType:
-            detail = (
-                "got the abstract base class itself; a concrete subclass is required"
-            )
-        else:
-            detail = (
-                f"got {output_type!r}, which is not a subclass of "
-                f"BasePreprocessorOutputType"
-            )
-        raise ValueError(
-            f"`output_type` must be a concrete subclass of "
-            f"`BasePreprocessorOutputType`. {detail}."
-        )
-    f = get_underlying_func(preprocessor)
-    f.output_type = output_type
-    return preprocessor
+    return _set_attributes(func, metadata_preprocessor=True)
 
 
 def preprocessor_output_type(output_type: Type) -> Callable:
@@ -425,11 +300,20 @@ def preprocessor_output_type(output_type: Type) -> Callable:
     Raises
     ------
     ValueError
-        If the provided `output_type` does not inherit from
-        :class:`~eegdash.features.preprocessors.BasePreprocessorOutputType`.
+        If the provided `output_type` is not a concrete subclass of
+        :class:`~eegdash.features.output_types.BasePreprocessorOutputType`.
 
     """
-    return partial(_preprocessor_output_type_wrap, output_type=output_type)
+    if (
+        not inspect.isclass(output_type)
+        or not issubclass(output_type, BasePreprocessorOutputType)
+        or output_type is BasePreprocessorOutputType
+    ):
+        raise ValueError(
+            f"`output_type` must be a concrete subclass of "
+            f"`BasePreprocessorOutputType`, got {output_type!r}."
+        )
+    return partial(_set_attributes, output_type=output_type)
 
 
 def _channel_pairer_wrap(func: Callable, *, directed: bool = False) -> Callable:
@@ -478,7 +362,7 @@ def _channel_pairer_wrap(func: Callable, *, directed: bool = False) -> Callable:
         f = get_underlying_func(func)
         if "_metadata" in inspect.signature(f).parameters:
             kwargs["_metadata"] = _metadata
-        if hasattr(f, "metadata_preprocessor") and f.metadata_preprocessor:
+        if getattr(f, "metadata_preprocessor", False):
             return func(*args, **kwargs)
         else:
             r = func(*args, **kwargs)

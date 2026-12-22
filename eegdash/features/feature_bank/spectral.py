@@ -14,9 +14,9 @@ All functions collapse the last dimension (time), returning an ndarray of
 features corresponding to the leading dimensions (e.g., subjects, channels).
 """
 
-import numba as nb
 import numpy as np
 from scipy.signal import welch
+from scipy.special import entr
 
 from ..decorators import feature_predecessor, univariate_feature
 from . import utils
@@ -285,10 +285,7 @@ def spectral_entropy(f, p, /):
         The entropy values. Shape is ``p.shape[:-1]``.
 
     """
-    idx = p > 0
-    plogp = np.zeros_like(p)
-    plogp[idx] = p[idx] * np.log(p[idx])
-    return -np.sum(plogp, axis=-1)
+    return np.nansum(entr(p), axis=-1)
 
 
 @feature_predecessor(
@@ -322,7 +319,6 @@ def spectral_peak_frequency(f, p, /, *, freq_range: tuple | list | None = None):
 
 @feature_predecessor(spectral_normalized_preprocessor)
 @univariate_feature
-@nb.njit(cache=True, fastmath=True)
 def spectral_edge(f, p, /, edge=0.9):
     r"""Calculate the Spectral Edge Frequency (SEF).
 
@@ -343,15 +339,8 @@ def spectral_edge(f, p, /, edge=0.9):
     ndarray
         The spectral edge frequency. Shape is ``p.shape[:-1]``.
 
-    Notes
-    -----
-    Optimized with Numba ``fastmath`` for rapid scanning of cumulative power.
-
     """
-    se = np.empty(p.shape[:-1])
-    for i in np.ndindex(p.shape[:-1]):
-        se[i] = f[np.searchsorted(np.cumsum(p[i]), edge)]
-    return se
+    return f[np.argmax(np.cumsum(p, axis=-1) >= edge, axis=-1)]
 
 
 @feature_predecessor(spectral_db_preprocessor)

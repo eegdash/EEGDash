@@ -66,7 +66,6 @@ from .signal import (
 )
 
 __all__ = [
-    "StandardizedSignalType",
     "avalanche_standardize_preprocessor",
     "avalanche_standardize_mad_preprocessor",
     "avalanche_events_preprocessor",

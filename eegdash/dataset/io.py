@@ -6,15 +6,15 @@ file system operations.
 """
 
 import configparser
+import csv
 import json
 import os
 import re
-from collections import Counter
-from contextlib import contextmanager
 from functools import partial, partialmethod
 from pathlib import Path
 from time import strptime
 from typing import Any
+from unittest import mock
 
 import mne
 import numpy as np
@@ -22,13 +22,15 @@ import pandas as pd
 from dateutil.parser import parse as _dateutil_parse
 from dateutil.parser import parserinfo
 from mne.io.eeglab import _eeglab as mne_eeglab
-from mne_bids.tsv_handler import _from_tsv
+from mne_bids import get_entities_from_fname
+from mne_bids.tsv_handler import _detect_file_encoding
 from scipy.io import loadmat
 
 from ..io import READERS, get_reader, tolerant
 from ..io import eeglab as eeglab_io
-from ..io.bids import tsv_encoding
+from ..io.bids import _find_matching_sidecar
 from ..logging import logger
+from .channel_positions import read_electrode_table
 
 
 class _MultiLocaleParserInfo(parserinfo):
@@ -147,9 +149,7 @@ def _warn_no_coordsystem(bids_path, dataset) -> None:
     coordinate system and the units (ds004770, on005007, on006107). All-n/a
     electrodes (ds004944, on004819) have nothing to skip, so no warning.
     """
-    from ..io.bids import _find_matching_sidecar  # the space-aware lookup
-
-    try:
+    try:  # the space-aware lookup
         find = partial(_find_matching_sidecar, bids_path, on_error="ignore")
         if find("coordsystem", ".json") is not None:
             return
@@ -166,14 +166,9 @@ def _warn_no_coordsystem(bids_path, dataset) -> None:
 
 def _has_positions(electrodes_tsv: Path) -> bool:
     """Whether a row of electrodes.tsv has numeric x, y, z, not all 0."""
-    columns = _from_tsv(electrodes_tsv)
-    for xyz in zip(*(columns.get(axis, ()) for axis in "xyz")):
-        try:
-            if any(float(v) != 0 for v in xyz):
-                return True
-        except ValueError:  # n/a
-            continue
-    return False
+    encoding = _detect_file_encoding(electrodes_tsv, chunk_size=None)
+    table = read_electrode_table(electrodes_tsv, encoding=encoding)
+    return any(xyz and any(xyz) for xyz in table.values())
 
 
 def _generate_coordsystem_json(electrodes_tsv: Path, datatype: str = "eeg") -> bool:
@@ -207,9 +202,8 @@ def _generate_coordsystem_json(electrodes_tsv: Path, datatype: str = "eeg") -> b
     """
     try:
         name = electrodes_tsv.stem  # e.g. sub-01_ses-01_space-CapTrak_electrodes
-        # Extract space entity
-        match = re.search(r"space-([A-Za-z0-9]+)", name)
-        coord_system = match.group(1) if match else "Other"
+        space = get_entities_from_fname(name, on_error="ignore")["space"]
+        coord_system = space or "Other"
 
         # Build the coordsystem.json filename by replacing _electrodes with
         # _coordsystem and keeping the rest of the BIDS entities
@@ -239,7 +233,7 @@ def _generate_coordsystem_json(electrodes_tsv: Path, datatype: str = "eeg") -> b
             electrodes_tsv.name,
             coordsystem_path.name,
             coord_system,
-            "its space- label" if match else "the deposit gives none",
+            "its space- label" if space else "the deposit gives none",
         )
         return True
     except Exception as e:
@@ -468,10 +462,8 @@ def _repair_snirf_bids_metadata(snirf_path: Path, record: dict[str, Any]) -> boo
 
     # ==== Fix 1: Regenerate channels.tsv from SNIRF channel names ====
     try:
-        from mne.io import read_raw_snirf
-
         # Load SNIRF to get actual channel names
-        raw = read_raw_snirf(str(snirf_path), preload=False)
+        raw = mne.io.read_raw_snirf(str(snirf_path), preload=False)
         ch_names = raw.ch_names
         ch_types = raw.get_channel_types()
 
@@ -490,9 +482,8 @@ def _repair_snirf_bids_metadata(snirf_path: Path, record: dict[str, Any]) -> boo
             if snirf_base.startswith(tsv_base) or tsv_base in snirf_base:
                 # Read existing channels.tsv to preserve structure
                 try:
-                    existing_df = pd.read_csv(
-                        channels_tsv, sep="\t", encoding=tsv_encoding(channels_tsv)
-                    )
+                    encoding = _detect_file_encoding(channels_tsv, chunk_size=None)
+                    existing_df = pd.read_csv(channels_tsv, sep="\t", encoding=encoding)
 
                     # Check if channel names match
                     if list(existing_df["name"]) != ch_names:
@@ -515,8 +506,6 @@ def _repair_snirf_bids_metadata(snirf_path: Path, record: dict[str, Any]) -> boo
                 except Exception as e:
                     logger.warning("Could not repair channels.tsv: %s", e)
 
-    except ImportError:
-        logger.warning("Cannot repair SNIRF metadata: mne not available")
     except Exception as e:
         logger.warning("Error reading SNIRF for channel repair: %s", e)
 
@@ -560,7 +549,9 @@ def _repair_channels_tsv(
         if tsv_path in (protected or set()):
             continue
         try:
-            content = tsv_path.read_text(encoding=tsv_encoding(tsv_path))
+            content = tsv_path.read_text(
+                encoding=_detect_file_encoding(tsv_path, chunk_size=None)
+            )
             stripped = content.strip()
 
             if not stripped:
@@ -592,40 +583,6 @@ def _repair_channels_tsv(
             logger.warning("Failed to repair %s: %s", tsv_path.name, exc)
 
     return repaired_any
-
-
-def _deduplicate_channel_names(ch_names: list[str]) -> list[str]:
-    """Return a list of channel names with duplicates made unique.
-
-    For each duplicate name, appends ``-0``, ``-1``, … so that all names
-    are distinct.  Non-duplicate names are left unchanged.
-
-    Parameters
-    ----------
-    ch_names : list of str
-        Original channel names (may contain duplicates).
-
-    Returns
-    -------
-    list of str
-        Channel names with duplicates disambiguated.
-
-    """
-    counts = Counter(ch_names)
-    duplicates = {name for name, cnt in counts.items() if cnt > 1}
-    if not duplicates:
-        return ch_names
-
-    seen: dict[str, int] = {}
-    result: list[str] = []
-    for name in ch_names:
-        if name in duplicates:
-            idx = seen.get(name, 0)
-            result.append(f"{name}-{idx}")
-            seen[name] = idx + 1
-        else:
-            result.append(name)
-    return result
 
 
 def _repair_participants_tsv_ids(
@@ -778,21 +735,26 @@ def _repair_participants_tsv_ids(
         return False
 
 
+def _clamp_negative_durations(annotations: mne.Annotations) -> None:
+    """Set negative annotation durations to 0 in place.
+
+    Some EEGLAB ``.set`` events get a negative duration, and
+    ``Annotations.crop`` asserts ``(duration >= 0).all()``.
+    """
+    mask = annotations.duration < 0
+    if mask.any():
+        logger.warning(
+            "Clamping %d annotation(s) with negative duration to 0.", mask.sum()
+        )
+        annotations.duration[mask] = 0.0
+
+
 def _clamping_crop(self, *args, orig_crop, **kwargs):
     """Patched ``Annotations.crop`` that clamps negative durations first."""
-    if hasattr(self, "duration") and self.duration is not None:
-        mask = self.duration < 0
-        if np.any(mask):
-            n_neg = int(np.sum(mask))
-            logger.warning(
-                "Clamping %d annotation(s) with negative duration to 0.",
-                n_neg,
-            )
-            self.duration[mask] = 0.0
+    _clamp_negative_durations(self)
     return orig_crop(self, *args, **kwargs)
 
 
-@contextmanager
 def _fix_negative_annotation_durations():
     """Context manager that patches ``mne.Annotations.crop`` to clamp
     negative durations to zero before the internal assertion.
@@ -809,14 +771,10 @@ def _fix_negative_annotation_durations():
        **not thread-safe**.  It is safe with ``multiprocessing`` (separate
        interpreters) but must never be used from concurrent threads.
     """
-    _orig_crop = mne.Annotations.crop
     # partialmethod, not partial: a partial is no descriptor, so
     # ``annot.crop(0, t)`` got ``self=0`` ("'int' has no len()", on006923).
-    mne.Annotations.crop = partialmethod(_clamping_crop, orig_crop=_orig_crop)
-    try:
-        yield
-    finally:
-        mne.Annotations.crop = _orig_crop
+    crop = partialmethod(_clamping_crop, orig_crop=mne.Annotations.crop)
+    return mock.patch.object(mne.Annotations, "crop", crop)
 
 
 def _load_raw_direct(filepath: Path):  # -> mne.io.BaseRaw
@@ -885,94 +843,6 @@ def _load_raw_direct(filepath: Path):  # -> mne.io.BaseRaw
         raise
 
 
-def _parse_set_metadata(set_path: Path) -> dict:
-    """Extract metadata from an EEGLAB .set file.
-
-    Returns dict with keys: srate, nbchan, pnts, ch_names, data (if embedded).
-    Raises ValueError if the file cannot be parsed.
-    """
-    set_path = Path(set_path)
-
-    # Try scipy.io first (MATLAB v5 format)
-    try:
-        import scipy.io
-
-        mat = scipy.io.loadmat(str(set_path), struct_as_record=False, squeeze_me=True)
-        if "EEG" not in mat:
-            raise ValueError("No EEG structure found in .set file")
-
-        eeg = mat["EEG"]
-        result: dict = {}
-
-        for attr in ("srate", "nbchan", "pnts"):
-            val = getattr(eeg, attr, None)
-            if val is None:
-                raise ValueError(f"Missing required field '{attr}' in .set")
-            if hasattr(val, "item"):
-                val = val.item()
-            result[attr] = float(val) if attr == "srate" else int(val)
-
-        # Channel names from chanlocs
-        ch_names = []
-        if hasattr(eeg, "chanlocs") and eeg.chanlocs is not None:
-            chanlocs = eeg.chanlocs
-            if hasattr(chanlocs, "__iter__") and not isinstance(chanlocs, str):
-                for ch in chanlocs:
-                    if hasattr(ch, "labels"):
-                        label = ch.labels
-                        if hasattr(label, "item"):
-                            label = label.item()
-                        ch_names.append(str(label))
-            elif hasattr(chanlocs, "labels"):
-                label = chanlocs.labels
-                if hasattr(label, "item"):
-                    label = label.item()
-                ch_names.append(str(label))
-        result["ch_names"] = ch_names if ch_names else []
-
-        # Check for embedded data
-        if hasattr(eeg, "data") and isinstance(eeg.data, np.ndarray):
-            if eeg.data.ndim >= 2:
-                result["data"] = eeg.data.astype(np.float32)
-
-        return result
-
-    except ImportError:
-        pass
-    except ValueError:
-        raise
-    except Exception:
-        pass
-
-    # Try h5py for HDF5-based .set files
-    try:
-        import h5py
-
-        with h5py.File(str(set_path), "r") as f:
-            if "EEG" not in f:
-                raise ValueError("No EEG structure found in .set file (HDF5)")
-
-            eeg = f["EEG"]
-            result = {}
-
-            for key in ("srate", "nbchan", "pnts"):
-                if key not in eeg:
-                    raise ValueError(f"Missing required field '{key}' in .set")
-                result[key] = (
-                    float(eeg[key][0, 0]) if key == "srate" else int(eeg[key][0, 0])
-                )
-
-            result["ch_names"] = []
-            return result
-
-    except ImportError:
-        pass
-    except ValueError:
-        raise
-
-    raise ValueError("Cannot parse .set file: neither scipy nor h5py succeeded")
-
-
 def _read_bids_channels_tsv(
     data_dir: Path,
 ) -> tuple[list[str], list[str]] | None:
@@ -980,8 +850,6 @@ def _read_bids_channels_tsv(
 
     Returns (ch_names, ch_types) or None if no channels.tsv found.
     """
-    import csv
-
     tsv_files = list(data_dir.glob("*_channels.tsv"))
     if not tsv_files:
         return None
@@ -999,7 +867,10 @@ def _read_bids_channels_tsv(
 
     ch_names = []
     ch_types = []
-    with open(tsv_path, newline="", encoding=tsv_encoding(tsv_path)) as f:
+    encoding = _detect_file_encoding(tsv_path, chunk_size=None)
+    # csv, not _from_tsv: a row with fewer or more cells than the header is
+    # read (np.loadtxt refuses it).
+    with open(tsv_path, newline="", encoding=encoding) as f:
         reader = csv.DictReader(f, delimiter="\t")
         for row in reader:
             name = row.get("name", "").strip()
@@ -1009,91 +880,6 @@ def _read_bids_channels_tsv(
                 ch_types.append(bids_to_mne.get(bids_type, "eeg"))
 
     return (ch_names, ch_types) if ch_names else None
-
-
-def _load_raw_eeglab_fallback(set_path: Path, bids_root: Path | None = None):
-    """Load EEGLAB .set/.fdt bypassing MNE's read_raw_eeglab.
-
-    Fallback for when MNE's reader fails on non-standard .set structures.
-    Extracts metadata from .set, reads raw data from .fdt, returns RawArray.
-    """
-    set_path = Path(set_path)
-    meta = _parse_set_metadata(set_path)
-
-    n_channels = meta["nbchan"]
-    n_samples = meta["pnts"]
-    sfreq = meta["srate"]
-
-    # --- Resolve data array ---
-    data = None
-    fdt_path = set_path.with_suffix(".fdt")
-
-    if fdt_path.exists():
-        expected_size = n_channels * n_samples * 4  # float32
-        actual_size = fdt_path.stat().st_size
-        if actual_size != expected_size:
-            raise ValueError(
-                f"FDT size mismatch: expected {expected_size} bytes "
-                f"({n_channels} ch x {n_samples} pts x 4), got {actual_size}"
-            )
-        data = np.fromfile(str(fdt_path), dtype=np.float32).reshape(
-            (n_channels, n_samples), order="C"
-        )
-    elif "data" in meta:
-        data = meta["data"]
-        # Ensure correct shape
-        if data.shape != (n_channels, n_samples):
-            if data.size == n_channels * n_samples:
-                data = data.reshape((n_channels, n_samples))
-            else:
-                raise ValueError(
-                    f"Embedded data shape {data.shape} does not match "
-                    f"metadata ({n_channels} ch x {n_samples} pts)"
-                )
-    else:
-        raise ValueError(
-            f"No data source: .fdt file not found at {fdt_path} "
-            "and no embedded data in .set"
-        )
-
-    # --- Resolve channel names and types ---
-    ch_names = None
-    ch_types = None
-
-    # Try BIDS sidecar first
-    if bids_root or set_path.parent:
-        bids_info = _read_bids_channels_tsv(set_path.parent)
-        if bids_info and len(bids_info[0]) == n_channels:
-            ch_names, ch_types = bids_info
-
-    # Fall back to .set chanlocs
-    if ch_names is None and meta["ch_names"] and len(meta["ch_names"]) == n_channels:
-        ch_names = meta["ch_names"]
-
-    # Generate defaults
-    if ch_names is None:
-        ch_names = [f"EEG{i + 1:03d}" for i in range(n_channels)]
-
-    if ch_types is None:
-        ch_types = ["eeg"] * n_channels
-
-    # --- Deduplicate channel names if needed ---
-    ch_names = _deduplicate_channel_names(ch_names)
-
-    # --- Scale: EEGLAB stores microvolts, MNE expects volts ---
-    data = data.astype(np.float64) * 1e-6
-
-    info = mne.create_info(ch_names=ch_names, sfreq=sfreq, ch_types=ch_types)
-    raw = mne.io.RawArray(data, info, verbose="ERROR")
-
-    logger.warning(
-        "Loaded %s via EEGLAB fallback (%d ch, %.1f s, %.0f Hz).",
-        set_path.name,
-        n_channels,
-        n_samples / sfreq,
-        sfreq,
-    )
-    return raw
 
 
 def _load_raw_from_eeglab_epochs(set_path: Path):
@@ -1165,9 +951,7 @@ def _load_raw_from_eeglab_epochs(set_path: Path):
         # since read_epochs_eeglab always preloads. We access it directly to
         # avoid the copy that get_data() would create.
         epoch_data = epochs._data  # no copy — direct reference
-        data_concat = np.empty((n_channels, total_samples), dtype=epoch_data.dtype)
-        for i in range(n_epochs):
-            data_concat[:, i * n_times : (i + 1) * n_times] = epoch_data[i]
+        data_concat = np.concatenate(epoch_data, axis=1)  # epoch i, then i + 1
 
         # read_epochs_eeglab already converts µV → V, so no extra scaling.
         info = epochs.info.copy()
@@ -1180,11 +964,9 @@ def _load_raw_from_eeglab_epochs(set_path: Path):
 
     else:
         # --- Manual path: read raw data via scipy from .set/.fdt ---
-        from scipy.io import loadmat as _loadmat
-
         # Use struct_as_record=False for attribute-style access,
         # and squeeze_me=True to collapse singleton dimensions.
-        mat = _loadmat(str(set_path), squeeze_me=True, struct_as_record=False)
+        mat = loadmat(str(set_path), squeeze_me=True, struct_as_record=False)
 
         # Handle both nested (mat["EEG"].field) and flat (mat["field"]) layouts.
         if "EEG" in mat:
@@ -1282,9 +1064,7 @@ def _load_raw_from_eeglab_epochs(set_path: Path):
         if ch_types is None:
             ch_types = ["eeg"] * n_channels
 
-        ch_names = _deduplicate_channel_names(ch_names)
-
-        info = mne.create_info(ch_names=ch_names, sfreq=sfreq, ch_types=ch_types)
+        info = mne.create_info(ch_names, sfreq, ch_types, verbose="ERROR")
         event_id = None
         events = None
         tmin = 0.0
@@ -1485,8 +1265,7 @@ def _load_raw_eeglab_alleeg(filepath: Path):
         elif data.shape[0] != nbchan or data.shape[1] != pnts:
             data = data[:nbchan, :pnts]
 
-    ch_names = _deduplicate_channel_names(ch_names)
-    info = mne.create_info(ch_names, srate, ch_types="eeg")
+    info = mne.create_info(ch_names, srate, "eeg", verbose="ERROR")
     raw = mne.io.RawArray(data * _EEGLAB_UV_TO_V, info, verbose="ERROR")
     logger.warning(
         "Loaded ALLEEG .set using first dataset: %s",

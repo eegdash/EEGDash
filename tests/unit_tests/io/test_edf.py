@@ -1,4 +1,4 @@
-"""eegdash.io.edf: EDF/BDF headers MNE 1.13's reader refuses, read under tolerant().
+"""eegdash.io.edf: EDF/BDF headers MNE 1.14's reader refuses, read under tolerant().
 
 Each file is written byte by byte here, valid except for the start time, the way
 on003555, on003775, on004381 and on004752 store it (``10.47.60``), or for the
@@ -191,7 +191,7 @@ def test_header_size_mismatch_says_why(tmp_path, ext):
 
 def test_nanovolt_header_is_scaled(tmp_path):
     fname = _write(tmp_path / "nv.bdf", unit="nV")
-    as_volts = mne.io.read_raw_bdf(fname).get_data()  # MNE 1.13 reads nV as V
+    as_volts = mne.io.read_raw_bdf(fname).get_data()  # MNE 1.14 reads nV as V
     np.testing.assert_allclose(get_reader(".bdf")(fname).get_data(), as_volts * 1e-9)
 
 

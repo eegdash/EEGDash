@@ -17,7 +17,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from _parser_utils import validate_file_path
+import h5py
+import scipy.io
+from scipy.io.matlab import MatReadError
 
 logger = logging.getLogger(__name__)
 
@@ -36,18 +38,6 @@ def _set_exceeds_embedded_ceiling(set_path: Path) -> bool:
         return set_path.stat().st_size > _SET_EMBEDDED_LOADMAT_CEILING
     except OSError:
         return False
-
-
-# scipy's MatReadError isn't in the public io namespace, but it's the
-# canonical class raised for truncated/corrupt MAT files. Importing it
-# lazily so an environment without scipy still loads this module —
-# falling back to a no-op base class so the `except` below is harmless.
-try:
-    from scipy.io.matlab._miobase import MatReadError as _MatReadError
-except ImportError:  # pragma: no cover — scipy unavailable
-
-    class _MatReadError(Exception):
-        pass
 
 
 def _fdt_n_times(fdt_path: Path, nchans: int | None) -> int | None:
@@ -111,8 +101,6 @@ def _loadmat(set_path: Path, **kwargs: Any) -> dict[str, Any]:
     than stored ("buffer is too small for requested array", on004166). The
     runtime reader retries the same way (``eegdash/dataset/base.py``).
     """
-    import scipy.io
-
     try:
         return scipy.io.loadmat(str(set_path), **kwargs)
     except TypeError as e:
@@ -200,11 +188,8 @@ def parse_set_metadata(set_path: Path | str) -> dict[str, Any] | None:
     """
     set_path = Path(set_path)
 
-    # Use the shared validate_file_path so .set files behind broken
-    # git-annex symlinks are handled consistently
-    # with the other parsers (previously this just called .exists()
-    # which returns True for broken symlinks pointing into git-annex).
-    if not validate_file_path(set_path):
+    # exists() follows the symlink: False for a broken git-annex link.
+    if not set_path.exists():
         return None
 
     result: dict[str, Any] = {}
@@ -344,8 +329,6 @@ def parse_set_metadata(set_path: Path | str) -> dict[str, Any] | None:
                 )
                 return _continuous_only(result)
 
-    except ImportError:
-        logger.debug("scipy not available for .set parsing")
     except (
         OSError,
         ValueError,
@@ -360,15 +343,11 @@ def parse_set_metadata(set_path: Path | str) -> dict[str, Any] | None:
         # ValueError (truncated or wrong magic), KeyError (missing 'EEG'
         # struct in the .set), TypeError (unexpected MATLAB field shape).
         logger.debug("scipy.io.loadmat failed: %s", e)
-    except _MatReadError as e:
-        # MatReadError is scipy's own class. Imported lazily below the
-        # try so the import isn't required when scipy is missing.
+    except MatReadError as e:
         logger.debug("scipy.io.loadmat: corrupted MAT file: %s", e)
 
     # Try h5py for HDF5-based .set files (newer EEGLAB format)
     try:
-        import h5py
-
         with h5py.File(str(set_path), "r") as f:
             fields = set_fields_from_h5(f)
             if fields:
@@ -379,8 +358,6 @@ def parse_set_metadata(set_path: Path | str) -> dict[str, Any] | None:
                 if result:
                     return _continuous_only(result)
 
-    except ImportError:
-        logger.debug("h5py not available for .set parsing")
     except (OSError, ValueError, KeyError) as e:
         # h5py raises OSError for "not an HDF5 file" (which happens on
         # every MAT-v5 .set), ValueError for malformed datasets, and
@@ -390,57 +367,3 @@ def parse_set_metadata(set_path: Path | str) -> dict[str, Any] | None:
         logger.debug("h5py parsing failed: %s", e)
 
     return None if not result else result
-
-
-def diagnose_set_issues(set_path: Path | str) -> dict[str, Any]:
-    """Diagnose issues with an EEGLAB .set file and its companion .fdt.
-
-    Parameters
-    ----------
-    set_path : Path | str
-        Path to the .set file.
-
-    Returns
-    -------
-    dict[str, Any]
-        Diagnosis with keys:
-        - status: "ok" | "missing_fdt" | "error"
-        - issues: list of issue descriptions
-        - metadata: extracted metadata (if available)
-        - can_extract_metadata: bool
-
-    """
-    set_path = Path(set_path)
-    result = {
-        "status": "ok",
-        "issues": [],
-        "metadata": None,
-        "can_extract_metadata": False,
-    }
-
-    if not set_path.exists():
-        result["status"] = "error"
-        result["issues"].append(f".set file not found: {set_path}")
-        return result
-
-    # Try to extract metadata
-    metadata = parse_set_metadata(set_path)
-    if metadata:
-        result["metadata"] = metadata
-        result["can_extract_metadata"] = True
-
-        # Check for missing .fdt
-        if not metadata.get("has_fdt", True):
-            if metadata.get("external_datafile"):
-                result["status"] = "missing_fdt"
-                result["issues"].append(
-                    f"Missing .fdt file: {metadata['external_datafile']}"
-                )
-            else:
-                # Data might be embedded, which is fine
-                pass
-    else:
-        result["status"] = "error"
-        result["issues"].append("Could not parse .set file")
-
-    return result

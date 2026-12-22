@@ -29,6 +29,7 @@ TABLES = Path(__file__).parent / "tables"  # <name>-<version>.json, .channels.cs
 # The channel types channels.tsv may carry, upper case.
 CHANNEL_TYPES = ("EEG", "ECG", "EOG", "EMG", "MISC", "TRIG", "RESP")
 EXCLUSION_FIELDS = ["key", "match", "reason", "hashed"]
+MAX_README_WARNINGS = 100  # the README lists these; the report holds them all
 
 
 @dataclass(frozen=True)
@@ -142,6 +143,18 @@ def read_exclusions(path: str | Path) -> list[Exclusion]:
                 Exclusion(row["key"].strip(), match, row["reason"].strip(), hashed)
             )
     return out
+
+
+def readme_warnings(warnings: Sequence[str]) -> list[str]:
+    """The README's ``## Warnings`` section: the first :data:`MAX_README_WARNINGS`."""
+    more = len(warnings) - MAX_README_WARNINGS
+    return [
+        "",
+        "## Warnings",
+        "",
+        *([f"- {w}" for w in warnings[:MAX_README_WARNINGS]] or ["None."]),
+        *([f"- ... and {more} more (the converter's report)"] if more > 0 else []),
+    ]
 
 
 class ChannelTable:

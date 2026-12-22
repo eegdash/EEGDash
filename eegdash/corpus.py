@@ -8,7 +8,7 @@ A corpus is a shipped name, a list of dataset ids, or a CSV with a
 ``dataset_id`` column. It uses :meth:`EEGDashDataset.download_all` and tracks
 expected files and verification per dataset::
 
-    corpus = EEGDashCorpus("eegdash-corpus-v0")
+    corpus = EEGDashCorpus("eegdash-corpus-reve-v0")
     corpus.download(n_jobs=16, n_datasets=4, time_budget=6 * 3600)
     corpus.verify(level="hash")
 
@@ -48,6 +48,16 @@ import pandas as pd
 
 from . import downloader
 from .const import CORPUS_EEG_EXTENSIONS, LOCAL_DATASET_ID
+from .corpus_merge import MergeReport, merge_parts, write_csv
+from .corpus_store import (
+    LicenceTermsNotAccepted,
+    ZarrCorpusMetadata,
+    ZarrDownloadReport,
+    ZarrFileList,
+    download_zarr_files,
+    fetch_zarr_file_list,
+    licence_terms,
+)
 from .dataset._source_inference import nemar_twin_of
 from .logging import logger
 from .paths import get_default_cache_dir
@@ -226,10 +236,7 @@ def write_file_list(root: str | Path, out: str | Path, *, n_jobs: int = 8) -> in
         if f is not None
     ]
     out.parent.mkdir(parents=True, exist_ok=True)
-    with out.open("w", newline="") as file:
-        writer = csv.DictWriter(file, ["path", "size", "sha256"])
-        writer.writeheader()
-        writer.writerows(rows)
+    write_csv(out, rows, ["path", "size", "sha256"])
     return len(rows)
 
 
@@ -434,14 +441,27 @@ class CorpusReport:
 
 
 class EEGDashCorpus:
-    """Manage datasets in a shared EEGDash cache.
+    """Manage a corpus of EEGDash datasets and pre-converted Zarr stores.
 
-    *source* is a shipped corpus name, one or more dataset ids, or a CSV with a
-    ``dataset_id`` column. Multiple ids can be a sequence or a comma-separated
-    string. An optional ``n_subjects`` column sets the expected
-    minimum subject count. *cache_dir* defaults to
-    :func:`eegdash.paths.get_default_cache_dir`. The optional catalogue client
-    (*eeg_dash_instance*) is created on demand for online operations.
+    *source* is a shipped corpus name, one or more dataset ids, a DataFrame,
+    or a CSV with a ``dataset_id`` column. Multiple ids can be a sequence or a
+    comma-separated string. An optional ``n_subjects`` column sets the expected
+    minimum subject count.
+
+    Parameters
+    ----------
+    source : str, Path, DataFrame, or sequence of str
+        Corpus name (e.g. ``"eegdash-corpus-reve-v0"``), path to a corpus CSV,
+        DataFrame with a ``dataset_id`` column, or sequence of dataset ids.
+    cache_dir : str or Path, optional
+        Local cache root. Defaults to :func:`eegdash.paths.get_default_cache_dir`.
+    eeg_dash_instance : EEGDash, optional
+        Catalogue client created on demand for online operations.
+    name : str, optional
+        Explicit corpus identifier used by :meth:`bundle` and
+        :meth:`zarr_file_list`. Inferred automatically for shipped or server
+        corpora.
+
     """
 
     def __init__(
@@ -450,7 +470,9 @@ class EEGDashCorpus:
         *,
         cache_dir: str | Path | None = None,
         eeg_dash_instance: Any = None,
+        name: str | None = None,
     ):
+        inferred_name: str | None = name
         if isinstance(source, str):
             path, named = Path(source), _CORPORA / f"{source}.csv"
             try:
@@ -459,6 +481,8 @@ class EEGDashCorpus:
                 table_path = None
             dataset_id = source.strip()
             if table_path is not None:
+                if inferred_name is None and table_path == named:
+                    inferred_name = dataset_id
                 source = table_path
             elif (
                 path.name == source
@@ -471,9 +495,15 @@ class EEGDashCorpus:
                 known = sorted(p.stem for p in _CORPORA.glob("*.csv"))
                 raise ValueError(f"{source!r} is neither a file nor a corpus: {known}")
         if isinstance(source, Path):
+            if inferred_name is None:
+                inferred_name = source.stem
             table = pd.read_csv(source, dtype=str, keep_default_na=False)
             if "dataset_id" not in table.columns:
                 raise ValueError(f"{source}: a corpus table needs a dataset_id column")
+        elif isinstance(source, pd.DataFrame):
+            table = source.copy()
+            if "dataset_id" not in table.columns:
+                raise ValueError("a corpus table needs a dataset_id column")
         else:
             table = pd.DataFrame({"dataset_id": list(source)})
         table["dataset_id"] = table["dataset_id"].astype(str).str.strip()
@@ -484,8 +514,67 @@ class EEGDashCorpus:
         if self.table.index.has_duplicates:
             dup = sorted(set(self.table.index[self.table.index.duplicated()]))
             raise ValueError(f"duplicate dataset ids in the corpus: {dup}")
+        self.name: str | None = inferred_name
         self.cache_dir = Path(cache_dir or get_default_cache_dir())
         self.client = eeg_dash_instance
+
+    @classmethod
+    def from_server(
+        cls,
+        corpus_id: str,
+        *,
+        cache_dir: str | Path | None = None,
+        eeg_dash_instance: Any = None,
+    ) -> EEGDashCorpus:
+        """Instantiate a corpus from the EEGDash server (``GET /api/{db}/corpora/{id}``).
+
+        Allows new corpora registered on ``data.eegdash.org`` to be resolved
+        without shipping a new local CSV.
+        """
+        client = eeg_dash_instance
+        if client is None:
+            from .api import EEGDash  # noqa: PLC0415
+
+            client = EEGDash()
+        doc = client.get_corpus(corpus_id)
+        if not doc:
+            raise LookupError(
+                f"Corpus {corpus_id!r} was not found on the EEGDash server"
+            )
+        rows: list[dict[str, str]] = []
+        for entry in doc.get("datasets") or ():
+            if not isinstance(entry, dict):
+                continue
+            dsid = str(entry.get("dataset_id") or "").strip()
+            if not dsid:
+                continue
+            if (
+                entry.get("access") == "private"
+                or entry.get("visibility") == "restricted"
+            ):
+                continue
+            rows.append(
+                {
+                    "dataset_id": dsid,
+                    "eegdash_id": str(entry.get("served_as") or dsid),
+                    "short_name": str(entry.get("short_name") or ""),
+                    "name": str(entry.get("name") or ""),
+                    "paradigm": str(entry.get("paradigm") or ""),
+                    "archive": str(entry.get("archive") or ""),
+                    "n_subjects": str(entry.get("n_subjects") or ""),
+                    "hours": str(entry.get("hours") or ""),
+                    "licence": str(entry.get("licence") or entry.get("license") or ""),
+                    "distribution": str(entry.get("distribution") or ""),
+                }
+            )
+        if not rows:
+            raise ValueError(f"Server corpus {corpus_id!r} contains no public datasets")
+        return cls(
+            pd.DataFrame(rows),
+            cache_dir=cache_dir,
+            eeg_dash_instance=client,
+            name=corpus_id,
+        )
 
     def _root(self, dsid: str) -> Path:
         """The cache folder of *dsid*, offline: its NEMAR twin's when the plan wrote there."""
@@ -569,10 +658,7 @@ class EEGDashCorpus:
         if LOCAL_DATASET_ID.fullmatch(dsid):
             return self._from_disk(dsid), None
         rep = DatasetReport(dsid, state="problem")
-        if self.client is None:
-            from .api import EEGDash  # noqa: PLC0415
-
-            self.client = EEGDash()
+        self._get_client()
         try:
             doc = self.client.get_dataset(dsid)
             query = {"subject": [str(s) for s in subjects]} if subjects else {}
@@ -742,21 +828,26 @@ class EEGDashCorpus:
         self,
         out: str | Path,
         *,
-        max_hours: float = 200.0,
-        max_records: int = 400,
+        max_bytes: int | None = None,
+        max_hours: float | None = None,
+        max_records: int | None = None,
         workers: int = 8,
     ) -> list[dict]:
         """Plan conversion shards for this corpus's datasets (headers only, no data read).
 
+        A shard holds at most *max_bytes* of raw data (20 GiB when None); *max_hours*
+        and *max_records* are further limits, off by default.
+
         Writes ``records_<dsid>.csv``, ``shards.tsv`` and ``plan_summary.json`` under
         *out* (see :func:`eegdash.corpus_shards.plan_shards`) and returns the shard rows.
         """
-        from .corpus_shards import plan_shards  # noqa: PLC0415
+        from .corpus_shards import DEFAULT_SHARD_BYTES, plan_shards  # noqa: PLC0415
 
         rows, _ = plan_shards(
             self.cache_dir,
             out,
             offline_ids=self.ids,
+            max_bytes=max_bytes or DEFAULT_SHARD_BYTES,
             max_hours=max_hours,
             max_records=max_records,
             workers=workers,
@@ -769,35 +860,284 @@ class EEGDashCorpus:
         *,
         shards_tsv: str | Path | None = None,
         n_jobs: int = 1,
+        shard: int | None = None,
+        n_shards: int | None = None,
+        positions: str | Path | None = None,
+        accept_unverified: bool = False,
     ) -> list[dict]:
-        """Convert every planned shard of this corpus into finished Zarr parts under *parts*.
+        """Convert the planned shards of this corpus into finished Zarr parts under *parts*.
 
         With no *shards_tsv*, the plan in ``<parts>/plan`` is used (call :meth:`shards`
-        first, or pass a plan written by it). Each shard converts through
-        :func:`eegdash.corpus_convert.convert_shard`; publish the parts with
-        :func:`eegdash.corpus_merge.merge_parts`. Returns the parts' summaries.
+        first, or pass a plan written by it). Row *shard* of the plan alone, or with
+        *n_shards* every *n_shards*-th row from it, so that ``n_shards`` processes
+        convert the plan between them. *positions* is a ``{name: [x, y, z]}`` JSON bank
+        (default: braindecode's). Each shard converts through
+        :func:`eegdash.corpus_convert.convert_shard`; one that fails does not stop the
+        others and is returned as ``{"shard_id", "dataset", "problem"}``, as is a
+        dataset of the corpus the plan lacks (by the first process only). Publish the
+        parts with :meth:`merge`. Returns the parts' summaries.
         """
-        from .corpus_convert import convert_shard  # noqa: PLC0415
+        from .corpus_convert import Bank, convert_shard  # noqa: PLC0415
 
         parts = Path(parts)
-        plan = Path(shards_tsv) if shards_tsv else parts / "plan" / "shards.tsv"
-        rows = list(csv.DictReader(plan.open(newline=""), delimiter="\t"))
-        summaries = []
+        rows, absent = self._plan_rows(parts, shards_tsv)
+        if shard is not None:
+            if not 0 <= shard < max(n_shards or len(rows), 1):
+                raise ValueError(f"shard {shard} of {n_shards or len(rows)}")
+            rows = rows[shard::n_shards] if n_shards else rows[shard : shard + 1]
+        bank = Bank.from_json(positions) if positions else Bank.from_braindecode()
+        summaries = [
+            dict(
+                shard_id=d,
+                dataset=d,
+                problem="not in the plan (not on disk, or shards not run)",
+            )
+            for d in (absent if not shard else [])
+        ]
         for row in rows:
             subjects = (
                 row["subjects"].split() if row["subjects"] not in ("", "all") else None
             )
-            summaries.append(
-                convert_shard(
-                    row["dataset"],
-                    subjects,
-                    Path(self.cache_dir),
-                    parts / row["shard_id"],
-                    offline=row["mode"] == "offline",
-                    n_jobs=n_jobs,
+            try:
+                summaries.append(
+                    convert_shard(
+                        row["dataset"],
+                        subjects,
+                        Path(self.cache_dir),
+                        parts / row["shard_id"],
+                        offline=row["mode"] == "offline",
+                        n_jobs=n_jobs,
+                        bank=bank,
+                        accept_unverified=accept_unverified,
+                    )
                 )
-            )
+            except (Exception, SystemExit) as exc:  # one shard must not stop the others
+                logger.error("%s: %s", row["shard_id"], exc)
+                summaries.append(
+                    dict(
+                        shard_id=row["shard_id"],
+                        dataset=row["dataset"],
+                        problem=repr(exc)[:300],
+                    )
+                )
         return summaries
+
+    def _plan_rows(
+        self, parts: Path, shards_tsv: str | Path | None
+    ) -> tuple[list[dict], list[str]]:
+        """The plan's rows for this corpus's datasets, in the plan's order, and the datasets it lacks."""
+        plan = Path(shards_tsv) if shards_tsv else parts / "plan" / "shards.tsv"
+        if not plan.is_file():
+            raise ValueError(f"{plan}: no plan, run shards first")
+        with plan.open(newline="") as file:
+            rows = list(csv.DictReader(file, delimiter="\t"))
+        rows = [row for row in rows if row["dataset"] in self.ids]
+        planned = {row["dataset"] for row in rows}
+        return rows, [d for d in self.ids if d not in planned]
+
+    def merge(
+        self,
+        parts: str | Path,
+        dest: str | Path,
+        name: str,
+        *,
+        shards_tsv: str | Path | None = None,
+        base: str | Path | None = None,
+        link: str = "hard",
+    ) -> MergeReport:
+        """Merge the planned parts into ``<dest>/<name>/<name>.zarr``; returns the merge report.
+
+        Buckets follow the corpus's dataset order, then the shard number, whatever
+        the plan's order. The table's ``licence`` column, when there is one, gives
+        each bucket its licence (:func:`eegdash.corpus_merge.merge_parts`). Refused
+        when the plan lacks a dataset of the corpus or a planned part is unfinished.
+        """
+        parts = Path(parts)
+        rows, absent = self._plan_rows(parts, shards_tsv)
+        if absent:
+            raise ValueError(
+                f"not in the plan (not on disk, or shards not run): {', '.join(absent)}"
+            )
+        missing = [
+            r["shard_id"]
+            for r in rows
+            if not (parts / r["shard_id"] / "_DONE").exists()
+        ]
+        if missing:
+            raise ValueError(
+                f"{len(missing)} part(s) without _DONE: {', '.join(missing)}; convert "
+                "them, or remove from shards.tsv a shard that cannot write any session "
+                "(its dataset's only shard: leave the dataset out of the corpus)"
+            )
+        rows.sort(
+            key=lambda r: (
+                self.ids.index(r["dataset"]),
+                int(r["shard_id"].rsplit("_", 1)[1]),
+            )
+        )
+        licences = {
+            d: v.strip() for d, v in self.table.get("licence", {}).items() if v.strip()
+        }
+        return merge_parts(
+            [parts / r["shard_id"] for r in rows],
+            dest,
+            name,
+            base=base,
+            link=link,
+            licences=licences,
+        )
+
+    def _get_client(self) -> Any:
+        if self.client is None:
+            from .api import EEGDash  # noqa: PLC0415
+
+            self.client = EEGDash()
+        return self.client
+
+    def bundle(self) -> dict[str, Any] | None:
+        """Fetch the server-hosted ``CorpusBundle`` lockfile for this corpus.
+
+        Returns counts, licence and paradigm breakdowns, Parquet/Croissant
+        artifact URLs, and ``external_artifacts`` (including AWS S3 Zarr file
+        lists when published on ``data.eegdash.org``).
+        """
+        if not self.name:
+            raise ValueError(
+                "bundle() requires a named corpus (e.g. 'eegdash-corpus-reve-v0')"
+            )
+        return self._get_client().get_corpus_bundle(self.name)
+
+    def zarr_file_list(
+        self,
+        *,
+        licences: Iterable[str] | None = None,
+        datasets: Iterable[str] | None = None,
+        buckets: Iterable[str | int] | None = None,
+        licence_tier: str | None = None,
+    ) -> ZarrFileList:
+        """Fetch and filter the hosted Zarr store file list for this corpus.
+
+        Parameters
+        ----------
+        licences : iterable of str, optional
+            Explicit SPDX licence identifiers to keep.
+        datasets : iterable of str, optional
+            Restrict the file list to specific dataset identifiers.
+        buckets : iterable of str or int, optional
+            Restrict the file list to specific Zarr bucket identifiers.
+        licence_tier : {"commercial"}, optional
+            Keep the licences of ``corpus_store.COMMERCIAL_LICENCES``, in place
+            of ``licences``.
+
+        Returns
+        -------
+        ZarrFileList
+            Filtered file list ready for inspection or :meth:`download_zarr`.
+
+        """
+        if not self.name:
+            raise ValueError(
+                "zarr_file_list() requires a named corpus (e.g. 'eegdash-corpus-reve-v0')"
+            )
+        return fetch_zarr_file_list(
+            self.name,
+            licences=licences,
+            datasets=datasets,
+            buckets=buckets,
+            licence_tier=licence_tier,
+            client=self._get_client(),
+        )
+
+    def download_zarr(
+        self,
+        dest: str | Path | None = None,
+        *,
+        licences: Iterable[str] | None = None,
+        datasets: Iterable[str] | None = None,
+        buckets: Iterable[str | int] | None = None,
+        licence_tier: str | None = None,
+        n_jobs: int = 8,
+        verify: str = "size",
+        accept_licences: bool = False,
+    ) -> ZarrDownloadReport:
+        """Download the pre-converted Zarr v3 store (or a licence/bucket subset).
+
+        The datasets keep their own licences; no file of the store is downloaded
+        until ``accept_licences=True`` accepts them (the terms are in the error).
+
+        Parameters
+        ----------
+        dest : str or Path, optional
+            Destination directory. Defaults to ``<cache_dir>/<corpus_name>``.
+        licences : iterable of str, optional
+            Explicit SPDX licence identifiers to keep.
+        datasets : iterable of str, optional
+            Restrict downloads to specific dataset identifiers.
+        buckets : iterable of str or int, optional
+            Restrict downloads to specific Zarr bucket identifiers.
+        licence_tier : {"commercial"}, optional
+            Keep the licences of ``corpus_store.COMMERCIAL_LICENCES``, in place
+            of ``licences``; read the store with the same tier.
+        n_jobs : int, default 8
+            Number of parallel download worker threads.
+        verify : {"size", "hash"}, default "size"
+            Check of a file already on disk and of each download: its size, or
+            its size and SHA-256.
+        accept_licences : bool, default False
+            Accept the licences of the datasets downloaded. Required.
+
+        Returns
+        -------
+        ZarrDownloadReport
+            Counts of downloaded and skipped files.
+
+        Raises
+        ------
+        LicenceTermsNotAccepted
+            Without ``accept_licences=True``; its message gives the terms.
+        OSError
+            When a file fails, after every file was tried; a rerun resumes.
+
+        """
+        file_list = self.zarr_file_list(
+            licences=licences,
+            datasets=datasets,
+            buckets=buckets,
+            licence_tier=licence_tier,
+        )
+        terms = licence_terms(file_list)
+        if accept_licences is not True:
+            raise LicenceTermsNotAccepted(
+                f"{terms}\nPass accept_licences=True to accept these terms and download."
+            )
+        logger.info("Licences accepted: %s", terms)
+        target = Path(dest) if dest is not None else self.cache_dir / self.name
+        return download_zarr_files(file_list, target, n_jobs=n_jobs, verify=verify)
+
+    def open_zarr(self, store_path: str | Path | None = None) -> ZarrCorpusMetadata:
+        """Read the root metadata of a local pre-converted Zarr v3 store.
+
+        Parameters
+        ----------
+        store_path : str or Path, optional
+            Path to ``<corpus>.zarr``. Defaults to
+            ``<cache_dir>/<corpus_name>/<corpus_name>.zarr``, where
+            :meth:`download_zarr` puts it.
+
+        Returns
+        -------
+        ZarrCorpusMetadata
+            The store's datasets, licences, buckets and sample count.
+
+        """
+        if store_path is None:
+            if not self.name:
+                raise ValueError(
+                    "open_zarr() requires a store_path or a named corpus "
+                    "(e.g. 'eegdash-corpus-reve-v0')"
+                )
+            store_path = self.cache_dir / self.name / f"{self.name}.zarr"
+        return ZarrCorpusMetadata(store_path)
 
     def records(self) -> Iterator[Any]:
         """Every recording (:class:`EEGDashRaw`) of every dataset, offline."""
@@ -826,8 +1166,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             "status",
             "shards",
             "convert",
+            "merge",
             "files",
             "bids",
+            "download-zarr",
         ),
     )
     parser.add_argument(
@@ -842,24 +1184,47 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--time-budget", type=float, help="download: seconds, then no new dataset"
     )
     parser.add_argument(
-        "--level", choices=("size", "hash"), default="size", help="verify"
+        "--level",
+        choices=("size", "hash"),
+        default="size",
+        help="verify, download-zarr",
     )
     parser.add_argument("--json", help="write the report here as JSON")
     parser.add_argument(
         "--out",
-        help="files: the CSV to write",
+        help="files: the CSV to write; shards: the plan directory; "
+        "convert, merge: the parts directory (its plan in <out>/plan)",
     )
-    parser.add_argument("--shard", type=int, help="bids: this process's number")
+    parser.add_argument(
+        "--shard", type=int, help="convert, bids: this process's number"
+    )
     parser.add_argument(
         "--n-shards",
         type=int,
-        help="bids: how many processes share the subjects",
+        help="convert: how many processes share the plan; bids: the subjects",
     )
+    parser.add_argument(
+        "--max-gb", type=float, help="shards: raw GiB per shard (default 20)"
+    )
+    parser.add_argument(
+        "--positions", help="convert: a {name: [x, y, z]} JSON position bank, metres"
+    )
+    parser.add_argument(
+        "--accept-unverified",
+        action="store_true",
+        help="convert: also a dataset whose raw files are not all verified",
+    )
+    parser.add_argument("--name", help="merge: the store's name")
+    parser.add_argument(
+        "--dest",
+        help="merge: the folder the release goes to; "
+        "download-zarr: the folder the store goes to (default <cache-dir>/<corpus>)",
+    )
+    parser.add_argument("--base", help="merge: a finished store to extend")
     parser.add_argument(
         "--link",
         choices=("hard", "symlink", "copy"),
-        default="symlink",
-        help="bids: how to place data files (default symlink)",
+        help="merge (default hard), bids (default symlink): how to place data files",
     )
     parser.add_argument("--src", help="bids: the source tree")
     parser.add_argument(
@@ -876,6 +1241,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="bids: read every header, write only --json",
     )
     parser.add_argument("--adapter", help="bids: another adapter, module:Class")
+    parser.add_argument("--datasets", help="download-zarr: only these, a,b,c")
+    parser.add_argument("--buckets", help="download-zarr: only these, 0,1")
+    parser.add_argument("--licences", help="download-zarr: only these, a,b,c")
+    parser.add_argument(
+        "--licence-tier",
+        choices=("commercial",),
+        help="download-zarr: only the licences that allow commercial use",
+    )
+    parser.add_argument(
+        "--accept-licences",
+        action="store_true",
+        help="download-zarr: accept the datasets' licences; without it, their terms",
+    )
     args = parser.parse_args(argv)
     command = args.command
     dataset_id = args.corpus.strip()
@@ -892,7 +1270,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 dataset_id,
                 args.src,
                 cache_dir=args.cache_dir,
-                link=args.link,
+                link=args.link or "symlink",
                 exclude=args.exclude,
                 keep_held_out=args.keep_held_out,
                 dry_run=args.dry_run,
@@ -923,15 +1301,81 @@ def main(argv: Sequence[str] | None = None) -> int:
     if command == "shards":
         if not args.out:
             parser.error("shards needs --out (the plan directory)")
-        rows = corpus.shards(args.out, workers=args.n_jobs)
+        if args.max_gb is not None and args.max_gb <= 0:
+            parser.error("--max-gb must be positive")
+        rows = corpus.shards(
+            args.out,
+            max_bytes=int(args.max_gb * 1024**3) if args.max_gb else None,
+            workers=args.n_jobs,
+        )
         print(f"shards: {len(rows)} shard(s) -> {args.out}/shards.tsv")
         return 0
     if command == "convert":
         if not args.out:
             parser.error("convert needs --out (the parts directory)")
-        summaries = corpus.convert(args.out, n_jobs=args.n_jobs)
+        try:
+            summaries = corpus.convert(
+                args.out,
+                n_jobs=args.n_jobs,
+                shard=args.shard,
+                n_shards=args.n_shards,
+                positions=args.positions,
+                accept_unverified=args.accept_unverified,
+            )
+        except ValueError as exc:
+            print(f"CONVERT REFUSED: {exc}")
+            return 1
+        failed = [s for s in summaries if "problem" in s]
+        for s in failed:
+            print(f"PROBLEM {s['shard_id']}: {s['problem']}")
         done = sum(s.get("n_sessions", 0) for s in summaries)
-        print(f"convert: {len(summaries)} part(s), {done} sessions -> {args.out}")
+        print(
+            f"convert: {len(summaries) - len(failed)} part(s), {done} sessions, "
+            f"{len(failed)} problem(s) -> {args.out}"
+        )
+        return 1 if failed else 0
+    if command == "merge":
+        if not (args.out and args.name and args.dest):
+            parser.error("merge needs --out (the parts directory), --name and --dest")
+        try:
+            merged = corpus.merge(
+                args.out,
+                args.dest,
+                args.name,
+                base=args.base,
+                link=args.link or "hard",
+            )
+        except ValueError as exc:
+            print(f"MERGE REFUSED: {exc}")
+            return 1
+        print(json.dumps(merged.to_dict(), indent=1))
+        return 0
+    if command == "download-zarr":
+        for option in ("datasets", "buckets", "licences"):
+            if getattr(args, option) == "":
+                parser.error(f"--{option} needs at least one value")
+        try:
+            done = corpus.download_zarr(
+                args.dest,
+                licences=args.licences.split(",") if args.licences else None,
+                licence_tier=args.licence_tier,
+                datasets=args.datasets.split(",") if args.datasets else None,
+                buckets=args.buckets.split(",") if args.buckets else None,
+                n_jobs=args.n_jobs,
+                verify=args.level,
+                accept_licences=args.accept_licences,
+            )
+        except LicenceTermsNotAccepted as exc:
+            print(f"DOWNLOAD REFUSED: {exc}")
+            print("On the command line, pass --accept-licences.")
+            return 1
+        except ValueError as exc:
+            print(f"DOWNLOAD REFUSED: {exc}")
+            return 1
+        print(
+            f"download-zarr: {done.downloaded} downloaded, {done.skipped} skipped, "
+            f"{done.bytes_downloaded / 1e9:.2f} GB -> {done.dest}"
+        )
         return 0
     if command == "plan":
         report = corpus.plan()

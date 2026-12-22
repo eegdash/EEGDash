@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import csv
 import errno
+import functools
 import json
 import os
 import shutil
@@ -56,10 +57,12 @@ BUCKET_FIELDS = ["bucket", "dataset", "shard", "n_samples", "n_sessions", "n_cha
 META = "zarr.json"
 
 
-def write_csv(path: Path, rows: list[dict], fields: list[str]) -> None:
+def write_csv(
+    path: Path, rows: list[dict], fields: list[str], delimiter: str = ","
+) -> None:
     """Write the given rows in the requested column order."""
     with path.open("w", newline="") as file:
-        writer = csv.DictWriter(file, fields)
+        writer = csv.DictWriter(file, fields, delimiter=delimiter)
         writer.writeheader()
         writer.writerows(rows)
 
@@ -260,35 +263,28 @@ def _check_datasets(
 # -------------------------------------------------------------------- writing
 
 
+def _place_file(source: str, dest: str, *, link: str) -> None:
+    """Copy metadata and link or copy a chunk without changing the source."""
+    if Path(source).name == META:  # metadata is updated in the new store
+        shutil.copyfile(source, dest)
+    elif link == "copy":
+        shutil.copy2(source, dest)
+    elif link == "symlink":
+        os.symlink(Path(source).resolve(), dest)
+    else:
+        try:
+            os.link(source, dest)
+        except OSError as exc:
+            if exc.errno not in (errno.EXDEV, errno.ENOTSUP, errno.ENOSYS, errno.EPERM):
+                raise
+            raise ValueError(
+                f"hard links are not possible from {source} to {dest} "
+                f"({exc.strerror or exc}): pass link='symlink' or link='copy'"
+            ) from exc
+
+
 def _place_bucket(src: Path, dst: Path, link: str) -> None:
-    """Copy metadata and link or copy chunks without changing the source."""
-    for dirpath, _, files in os.walk(src):
-        folder = Path(dirpath)
-        target = dst / folder.relative_to(src)
-        target.mkdir(parents=True, exist_ok=True)
-        for name in sorted(files):
-            source, dest = folder / name, target / name
-            if name == META:  # metadata is updated in the new store
-                shutil.copyfile(source, dest)
-            elif link == "copy":
-                shutil.copy2(source, dest)
-            elif link == "symlink":
-                dest.symlink_to(source.resolve())
-            else:
-                try:
-                    os.link(source, dest)
-                except OSError as exc:
-                    if exc.errno not in (
-                        errno.EXDEV,
-                        errno.ENOTSUP,
-                        errno.ENOSYS,
-                        errno.EPERM,
-                    ):
-                        raise
-                    raise ValueError(
-                        f"hard links are not possible from {folder} to {target} "
-                        f"({exc.strerror or exc}): pass link='symlink' or link='copy'"
-                    ) from exc
+    shutil.copytree(src, dst, copy_function=functools.partial(_place_file, link=link))
 
 
 def _manifest_fields(paths: Sequence[Path]) -> list[str]:
@@ -368,6 +364,7 @@ def merge_parts(
     *,
     base: str | Path | None = None,
     link: str = "hard",
+    licences: Mapping[str, str] | None = None,
 ) -> MergeReport:
     """Publish ordered parts in ``<out>/<name>/`` with the Zarr store and both CSVs.
 
@@ -377,10 +374,12 @@ def merge_parts(
     incompatible recipes, benchmark sources, duplicate datasets and
     overlapping input and output paths. Parts of a single dataset must agree
     on their electrode bank. The merged buckets keep their bank fingerprints.
+    *licences* (dataset id -> licence) labels the new buckets and joins the
+    root's ``licences``.
 
     *link* is ``hard``, ``symlink`` or ``copy``. Choose a new name for each release.
     """
-    import zarr  # noqa: PLC0415 (optional dependency)
+    import zarr  # noqa: PLC0415
 
     t0 = time.monotonic()
     if link not in LINK_MODES:
@@ -432,6 +431,7 @@ def merge_parts(
     if base_manifest is not None and not base_manifest.is_file():
         raise ValueError(f"missing base session manifest: {base_manifest}")
 
+    licences = dict(licences or {})
     out.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=out, prefix=".merge-") as staging:
         release = Path(staging) / name
@@ -488,6 +488,8 @@ def merge_parts(
                     g.attrs.update(bucket=number, source_shard=part.name)
                     if bank_hash is not None:
                         g.attrs["position_bank_sha256"] = bank_hash
+                    if dataset in licences:
+                        g.attrs["licence"] = licences[dataset]
                     remap[int(key)] = rows[-1]
                 _write_manifest_rows(part / "manifest_part.csv", remap, manifest)
 
@@ -519,6 +521,9 @@ def merge_parts(
                     if k in base_attrs
                 }
             )
+        known = {d: licences[d] for d in new_datasets if d in licences}
+        if known:
+            attrs["licences"] = {**attrs.get("licences", {}), **known}
         store.attrs.update(attrs)
         write_csv(
             release / f"{name}-buckets.csv",
@@ -541,7 +546,7 @@ def merge_parts(
 
 def zarr_problems(store: Path) -> list[str]:
     """Validate a published store for check_layout.py."""
-    import zarr  # noqa: PLC0415 (optional dependency)
+    import zarr  # noqa: PLC0415
 
     root = zarr.open_group(store, mode="r")
     return [

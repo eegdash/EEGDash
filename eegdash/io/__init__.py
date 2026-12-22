@@ -3,8 +3,6 @@
 - ``"mne"``: MNE's own reader, as is.
 - ``"tolerant"``: MNE's reader run under the fixes in ``eegdash/io/<fmt>.py``, which
   are not in a MNE release yet (PR drafts: ``eegdash-io-2026-10-17/upstream/``).
-- ``"vendored"``: MNE has no reader; ours is written to move to ``mne/io/<fmt>/``.
-  MNE's is used as soon as ``mne.io`` has it.
 - ``"options"``: MNE's reader, called with options EEGDash computes per file
   (``brainvision.py``: ``overrides=``, MNE 1.13). Nothing to upstream.
 
@@ -20,7 +18,7 @@ import mne
 from . import bids, brainvision, ctf, edf, eeglab, mef, nwb, snirf
 
 # extension: (name in mne.io, eegdash reader, upstream status). The extensions are
-# MNE-BIDS 0.20's ``config.reader`` (lower-cased) plus ``.nwb``; the client keeps
+# MNE-BIDS's ``config.reader`` (the same in 0.20 and 0.21) (lower-cased) plus ``.nwb``; the client keeps
 # only records with one of them.
 READERS = {
     ".con": ("read_raw_kit", None, "mne"),
@@ -39,14 +37,14 @@ READERS = {
     ".mefd": ("read_raw_mef", mef.read_raw_mef, "tolerant"),  # mef.py
     ".set": ("read_raw_eeglab", eeglab.read_raw_eeglab, "tolerant"),  # eeglab.md
     ".snirf": ("read_raw_snirf", snirf.read_raw_snirf, "tolerant"),  # snirf.md
-    ".nwb": ("read_raw_nwb", nwb.read_raw_nwb, "vendored"),  # mne-python#10427
+    ".nwb": ("read_raw_nwb", nwb.read_raw_nwb, "tolerant"),  # nwb.py
 }
 
 
 def get_reader(ext):
     """Return the reader for ``ext`` (lower-case, with the dot)."""
-    name, ours, status = READERS[ext]
-    return ours if status in ("tolerant", "options") else getattr(mne.io, name, ours)
+    name, ours, _ = READERS[ext]
+    return ours or getattr(mne.io, name)
 
 
 _lock = threading.Lock()
@@ -67,7 +65,7 @@ def tolerant():
     with _lock:
         if _active == 0:
             _stack = ExitStack()
-            for module in (bids, ctf, edf, eeglab, mef, snirf):
+            for module in (bids, ctf, edf, eeglab, mef, nwb, snirf):
                 _stack.enter_context(module.fixes())
         _active += 1
     try:

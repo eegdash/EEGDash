@@ -16,8 +16,7 @@ from pathlib import Path
 class NestedFunctionChecker(ast.NodeVisitor):
     """AST visitor that detects nested function definitions."""
 
-    def __init__(self, filename: str):
-        self.filename = filename
+    def __init__(self):
         self.errors: list[tuple[int, str, str]] = []
         self._function_stack: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
 
@@ -27,11 +26,7 @@ class NestedFunctionChecker(ast.NodeVisitor):
         self.generic_visit(node)
         self._function_stack.pop()
 
-    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef):
-        self._check_nested(node)
-        self._function_stack.append(node)
-        self.generic_visit(node)
-        self._function_stack.pop()
+    visit_AsyncFunctionDef = visit_FunctionDef
 
     def _check_nested(self, node: ast.FunctionDef | ast.AsyncFunctionDef):
         """Check if this function is nested and report if problematic."""
@@ -44,16 +39,7 @@ class NestedFunctionChecker(ast.NodeVisitor):
         if self._is_returned(outer_func, node.name):
             return
 
-        # Allow closures used in comprehensions or as callbacks
-        # (these are harder to detect, so we check if it's used in a return)
-
-        self.errors.append(
-            (
-                node.lineno,
-                node.name,
-                outer_func.name,
-            )
-        )
+        self.errors.append((node.lineno, node.name, outer_func.name))
 
     def _is_returned(
         self, outer: ast.FunctionDef | ast.AsyncFunctionDef, inner_name: str
@@ -81,7 +67,7 @@ def check_file(filepath: Path) -> list[str]:
     except SyntaxError as e:
         return [f"{filepath}:{e.lineno}: SyntaxError: {e.msg}"]
 
-    checker = NestedFunctionChecker(str(filepath))
+    checker = NestedFunctionChecker()
     checker.visit(tree)
 
     errors = []

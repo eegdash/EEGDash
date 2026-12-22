@@ -299,17 +299,12 @@ def fill_missing_positions(
     """
     import mne
     from mne.io.constants import FIFF
+    from mne_bids.tsv_handler import _detect_file_encoding
 
     missing = [ch["ch_name"] for ch in raw.info["chs"] if not _has_position(ch)]
     if not missing:
         return {}
-    encoding = None
-    try:
-        from ..io.bids import tsv_encoding
-
-        encoding = tsv_encoding(electrodes_tsv)
-    except (OSError, ImportError):
-        pass
+    encoding = _detect_file_encoding(electrodes_tsv, chunk_size=None)
     names = list(read_electrode_table(electrodes_tsv, encoding=encoding))
     if not names:
         return {}

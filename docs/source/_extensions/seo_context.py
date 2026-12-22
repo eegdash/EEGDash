@@ -26,14 +26,15 @@ _HOMEPAGE_JSONLD = {
     "url": "https://eegdash.org/",
     "logo": "https://eegdash.org/_static/eegdash_social_card.png",
     "description": (
-        "EEGDash is a Python library and catalog for 700+ BIDS-first EEG, "
-        "MEG, fNIRS, EMG, and iEEG datasets, providing PyTorch-ready data "
+        "EEGDash is a Python library and catalog for 950+ BIDS-first EEG, "
+        "MEG, iEEG, fNIRS, and EMG datasets, providing PyTorch-ready data "
         "access for machine learning and reproducible neuroscience research."
     ),
     "sameAs": [
         "https://github.com/eegdash/EEGDash",
         "https://pypi.org/project/eegdash/",
         "https://registry.opendata.aws/eegdash/",
+        "https://data.eegdash.org/catalog",
     ],
 }
 
@@ -54,7 +55,7 @@ _SOFTWARE_JSONLD = {
     "downloadUrl": "https://pypi.org/project/eegdash/",
     "installUrl": "https://pypi.org/project/eegdash/",
     "description": (
-        "Python library for discovering, loading, and preprocessing 700+ "
+        "Python library for discovering, loading, and preprocessing 950+ "
         "BIDS-first EEG/MEG datasets. Integrates with MNE-Python, "
         "braindecode, and PyTorch for machine-learning workflows on "
         "open neuroelectromagnetic data."
@@ -100,8 +101,8 @@ _DATACATALOG_JSONLD = {
     "alternateName": "EEG-DaSh catalog",
     "url": "https://eegdash.org/dataset_summary.html",
     "description": (
-        "Searchable catalog of 700+ BIDS-first EEG, MEG, fNIRS, EMG, and "
-        "iEEG datasets aggregated from OpenNeuro, NEMAR, Zenodo, Figshare, "
+        "Searchable catalog of 950+ BIDS-first EEG, MEG, iEEG, fNIRS, and "
+        "EMG datasets aggregated from OpenNeuro, NEMAR, Zenodo, Figshare, "
         "SciDB, OSF, DataRN, and EEGManyLabs. Each row loads in Python via "
         "the EEGDash library (pip install eegdash)."
     ),
@@ -128,7 +129,7 @@ def _install_howto_jsonld(page_title: str, step_names: Sequence[str]) -> dict:
         "@type": "HowTo",
         "name": page_title,
         "description": (
-            "Install the EEGDash Python library to load 700+ BIDS-first "
+            "Install the EEGDash Python library to load 950+ BIDS-first "
             "EEG/MEG datasets with PyTorch."
         ),
         "totalTime": "PT2M",

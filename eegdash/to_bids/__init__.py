@@ -25,13 +25,14 @@ Headers are read, never the signal; data files are linked (symbolic links by
 default), never rewritten when the source format is a BIDS data file; nothing
 is written under the source. Held-out recordings are left out and reported.
 The adapters are in :data:`ADAPTERS`: the TUH EEG Corpus (``tueg``, from
-NEDC). One outside the package is named ``module:Class`` (a subclass of
+NEDC) and I-CARE (``icare``, from BDSP, WFDB records written as EDF; needs
+``wfdb``). One outside the package is named ``module:Class`` (a subclass of
 :class:`Adapter`).
 """
 
 from __future__ import annotations
 
-import importlib
+import pkgutil
 from pathlib import Path
 from typing import Sequence
 
@@ -49,7 +50,10 @@ from .adapter import (
 from .core import LINK_MODES, BidsReport, run
 
 # <name>: "module:Class", imported when used
-ADAPTERS = {"tueg": "eegdash.to_bids.tueg:TUEG"}
+ADAPTERS = {
+    "tueg": "eegdash.to_bids.tueg:TUEG",
+    "icare": "eegdash.to_bids.icare:ICARE",
+}
 
 
 def get_adapter(spec: str | type[Adapter]) -> type[Adapter]:
@@ -60,8 +64,7 @@ def get_adapter(spec: str | type[Adapter]) -> type[Adapter]:
         path = ADAPTERS.get(spec, spec)
         if ":" not in path:
             raise ValueError(f"no adapter for {spec!r}; known: {sorted(ADAPTERS)}")
-        module, _, name = path.partition(":")
-        cls = getattr(importlib.import_module(module), name)
+        cls = pkgutil.resolve_name(path)
     if not (isinstance(cls, type) and issubclass(cls, Adapter)):
         raise ValueError(f"{spec!r} is not an eegdash.to_bids.Adapter")
     return cls

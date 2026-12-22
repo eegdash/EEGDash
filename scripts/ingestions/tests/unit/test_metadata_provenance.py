@@ -11,16 +11,14 @@ import json as json_mod
 
 from _helpers import load_digest
 
+from _metadata_cascade import CascadeResult
 from eegdash.testing import data_file
 
-# ─── _empty_provenance / _stamp_provenance ────────────────────────────────
+# ─── CascadeResult provenance ─────────────────────────────────────────────
 
 
 def test_empty_provenance_has_all_metadata_fields():
-    digest = load_digest()
-    p = digest._empty_provenance()
-    # _METADATA_FIELDS is the single source of truth (imported from the cascade);
-    # it includes duration_seconds, so this can never diverge again.
+    p = CascadeResult().provenance
     assert set(p.keys()) == {
         "sampling_frequency",
         "nchans",
@@ -29,70 +27,6 @@ def test_empty_provenance_has_all_metadata_fields():
         "duration_seconds",
     }
     assert all(v is None for v in p.values())
-
-
-def test_stamp_provenance_records_source_when_value_filled():
-    """None → not-None at a step records the step's source name."""
-    digest = load_digest()
-    p = digest._empty_provenance()
-    digest._stamp_provenance(
-        p,
-        "modality_sidecar",
-        field="sampling_frequency",
-        old_value=None,
-        new_value=250.0,
-    )
-    assert p["sampling_frequency"] == "modality_sidecar"
-
-
-def test_stamp_provenance_first_writer_wins():
-    """When two steps would fill the same field, the first one stamped wins."""
-    digest = load_digest()
-    p = digest._empty_provenance()
-    digest._stamp_provenance(
-        p,
-        "mne_bids",
-        field="nchans",
-        old_value=None,
-        new_value=64,
-    )
-    digest._stamp_provenance(
-        p,
-        "binary_parser",
-        field="nchans",
-        old_value=64,
-        new_value=64,
-    )
-    assert p["nchans"] == "mne_bids"
-
-
-def test_stamp_provenance_skips_when_value_unchanged():
-    """A step that found the field already set leaves provenance untouched."""
-    digest = load_digest()
-    p = digest._empty_provenance()
-    p["ntimes"] = "channels_tsv"
-    digest._stamp_provenance(
-        p,
-        "binary_parser",
-        field="ntimes",
-        old_value=5000,
-        new_value=5000,
-    )
-    assert p["ntimes"] == "channels_tsv"
-
-
-def test_stamp_provenance_skips_when_new_value_still_none():
-    """A step that returned None for the field doesn't record provenance."""
-    digest = load_digest()
-    p = digest._empty_provenance()
-    digest._stamp_provenance(
-        p,
-        "binary_parser",
-        field="ch_names",
-        old_value=None,
-        new_value=None,
-    )
-    assert p["ch_names"] is None
 
 
 # ─── _clamp_metadata_extremes: clears provenance on reject ───────────────

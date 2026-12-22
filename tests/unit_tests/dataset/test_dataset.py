@@ -187,9 +187,7 @@ def test_dataset_init_exception_gap(tmp_path):
     cache = tmp_path
     (cache / "ds001").mkdir()
 
-    with patch(
-        "eegdash.dataset.dataset.EEGDashDataset._find_local_bids_records"
-    ) as mock_find:
+    with patch("eegdash.dataset.dataset.discover_local_bids_records") as mock_find:
         # Mock records
         mock_find.return_value = [
             {"path": "s1", "bidspath": "foo/bar", "dataset": "ds001"},
@@ -761,7 +759,7 @@ def test_dataset_recursive_search(tmp_path):
     (ds_dir / "sub-01" / "eeg").mkdir(parents=True)
     (ds_dir / "sub-01" / "eeg" / "sub-01_task-rest_eeg.set").touch()
 
-    # In download=False mode, it calls _find_local_bids_records which calls discover_local_bids_records
+    # In download=False mode, it calls discover_local_bids_records
     EEGDashDataset(
         dataset="ds",
         download=False,
@@ -816,8 +814,9 @@ def test_dataset_init_cache_defaults(tmp_path):
                 "storage": {"base": "s3", "backend": "s3"},
                 "schema_version": 2,
             }
-            with patch.object(
-                EEGDashDataset, "_find_local_bids_records", return_value=[record]
+            with patch(
+                "eegdash.dataset.dataset.discover_local_bids_records",
+                return_value=[record],
             ):
                 EEGDashDataset(dataset="ds", cache_dir=None, download=False)
                 assert (tmp_path / "def_cache").exists()  # 192 hit
@@ -1036,9 +1035,7 @@ def test_download_all_no_op(tmp_path):
     (tmp_path / "ds1").mkdir()
     with patch("eegdash.dataset.dataset.EEGDashRaw"):
         # Mocking find records to insure non-empty dataset
-        with patch(
-            "eegdash.dataset.dataset.EEGDashDataset._find_local_bids_records"
-        ) as mock_find:
+        with patch("eegdash.dataset.dataset.discover_local_bids_records") as mock_find:
             mock_find.return_value = [
                 {
                     "dataset": "ds1",

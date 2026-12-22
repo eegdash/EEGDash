@@ -93,7 +93,7 @@ class BivariateIterator:
             The row and column indices for the unique pairs.
 
         """
-        return tuple([np.array(x) for x in zip(*self.pairs)])
+        return tuple(map(np.array, zip(*self.pairs)))
 
 
 def channel_names_to_indices(channels: List[str], ch_names: List[str]) -> List[int]:

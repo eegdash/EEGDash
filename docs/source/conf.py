@@ -240,6 +240,7 @@ html_sidebars = {
     "dataset_summary": [],
     "api": [],
     "installation": [],
+    "corpus/*": [],  # Corpus pages use the horizontal corpus-subnav bar
     # sphinx-gallery pages render a large code preview; the sidebar adds
     # ~15 KB of chrome above the fold for no navigation gain (gallery
     # pages already have their own previous/next nav injected).
@@ -366,7 +367,9 @@ sphinx_gallery_conf = {
     "plot_gallery": True,
     # Don't fail the build when examples error (e.g. missing cache, API down).
     # Failed examples show a traceback in the gallery instead of crashing CI.
-    "abort_on_example_error": True,
+    # abort_on_example_error must stay False for that: with True, one example
+    # whose API is down aborts generate_gallery_rst and kills the docs build.
+    "abort_on_example_error": False,
     "only_warn_on_example_error": True,
     "binder": {
         "org": "eegdash",

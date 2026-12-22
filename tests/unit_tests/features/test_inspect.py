@@ -133,6 +133,24 @@ def test_get_all_features():
     assert len(result) > 0
 
 
+def test_get_feature_predecessors_of_extractor_is_its_preprocessor_lineage():
+    from eegdash.features import feature_bank as fb
+    from eegdash.features.extractors import FeatureExtractor
+    from eegdash.features.inspect import get_feature_predecessors
+
+    fe = FeatureExtractor(
+        {"e": fb.spectral_entropy}, preprocessor=fb.spectral_normalized_preprocessor
+    )
+    assert get_feature_predecessors(fe) == get_feature_predecessors(
+        fb.spectral_normalized_preprocessor
+    )
+    # no preprocessor: the extractor reads the raw signal, as its features do
+    assert (
+        get_feature_predecessors(FeatureExtractor({"m": fb.signal_mean}))
+        == (get_feature_predecessors(fb.signal_mean)[1:])
+    )
+
+
 def test_get_feature_predecessors_with_extractor():
     """Test get_feature_predecessors with FeatureExtractor instance."""
     from eegdash.features.extractors import FeatureExtractor

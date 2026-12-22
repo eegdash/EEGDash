@@ -3,7 +3,7 @@
 Metadata and BIDS entities
 ==========================
 
-EEG-BIDS is the contract that lets EEGDash advertise 700+ datasets as a single
+EEG-BIDS is the contract that lets EEGDash advertise 950+ datasets as a single
 queryable catalogue. Every recording the library knows about has been
 described using the same vocabulary — *subject*, *session*, *task*, *run*,
 acquisition system, electrode montage, units, sampling frequency — so that
@@ -127,7 +127,7 @@ layer:
 1. **Cross-dataset queries are cheap.** Asking "every resting-state
    recording with at least 64 channels and a sampling rate above 250 Hz"
    is a single MongoDB query because every dataset is indexed by the
-   same fields. Without BIDS this would require writing 700+ ad hoc
+   same fields. Without BIDS this would require writing 950+ ad hoc
    loaders.
 
 2. **Splits are honest.** The leakage and evaluation pages

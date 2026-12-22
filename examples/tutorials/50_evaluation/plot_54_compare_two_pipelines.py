@@ -168,7 +168,7 @@ print("Paired differences (LDA minus Logistic):", difference.to_dict())
 # %%
 # 6. Connect the two scores for each participant
 # ----------------------------------------------
-fig, ax = plt.subplots(figsize=(6, 4))
+plt.figure(figsize=(6, 4))
 for subject, row in results.iterrows():
     plt.plot(["Logistic", "LDA"], row, "o-", label=f"Subject {subject}")
 plt.axhline(1 / len(mapping), color="black", linestyle="--", label="Chance")

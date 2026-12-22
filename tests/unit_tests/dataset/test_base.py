@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
+import mne
 import pytest
 
 from eegdash.dataset.base import EEGDashRaw
@@ -504,8 +505,7 @@ def test_ensure_raw_vhdr_handling(
     before = {p.name: p.read_bytes() for p in eeg_dir.iterdir()}
 
     dataset = EEGDashRaw(record, cache_dir=str(tmp_path))
-    mock_raw = MagicMock()
-    mock_raw.n_times = 100
+    mock_raw = MagicMock(n_times=100, annotations=mne.Annotations([], [], []))
     dataset._load_raw = MagicMock(return_value=mock_raw)
     dataset._ensure_raw()
 
@@ -1097,8 +1097,8 @@ def test_load_raw_set_buffer_error_retry_fails_propagates(tmp_path):
         "extension_mismatch",
     ],
 )
-def test_load_raw_eeglab_errors_try_fallback_then_raise(tmp_path, exc_type, error_msg):
-    """EEGLAB reader errors try fallback; if fallback fails, raise DataIntegrityError."""
+def test_load_raw_eeglab_errors_try_readers_then_raise(tmp_path, exc_type, error_msg):
+    """EEGLAB reader errors try the direct reader; if it fails, DataIntegrityError."""
     from eegdash.dataset.exceptions import DataIntegrityError
 
     ds = _make_local_eegdashraw(
@@ -1107,52 +1107,12 @@ def test_load_raw_eeglab_errors_try_fallback_then_raise(tmp_path, exc_type, erro
 
     with patch("mne_bids.read_raw_bids", side_effect=exc_type(error_msg)):
         with patch(
-            "eegdash.dataset.base._load_raw_eeglab_fallback",
-            side_effect=ValueError("fallback failed"),
-        ):
+            "eegdash.dataset.base._load_raw_direct",
+            side_effect=ValueError("direct reader failed"),
+        ) as direct:
             with pytest.raises(DataIntegrityError, match="Cannot read data file"):
                 ds._load_raw()
-
-
-def test_load_raw_eeglab_fallback_success(tmp_path):
-    """When MNE reader fails but EEGLAB fallback succeeds, return fallback result."""
-    ds = _make_local_eegdashraw(
-        tmp_path, "ds_ok", "sub-01/eeg/sub-01_task-rest_eeg.set"
-    )
-
-    mock_raw = MagicMock()
-    with patch(
-        "mne_bids.read_raw_bids",
-        side_effect=TypeError("argument of type 'NoneType' is not iterable"),
-    ):
-        with patch(
-            "eegdash.dataset.base._load_raw_eeglab_fallback",
-            return_value=mock_raw,
-        ) as mock_fallback:
-            result = ds._load_raw()
-
-    assert result is mock_raw
-    mock_fallback.assert_called_once()
-
-
-def test_load_raw_eeglab_fallback_failure_raises_data_integrity(tmp_path):
-    """When both MNE reader and EEGLAB fallback fail, raise DataIntegrityError."""
-    from eegdash.dataset.exceptions import DataIntegrityError
-
-    ds = _make_local_eegdashraw(
-        tmp_path, "ds_bad", "sub-01/eeg/sub-01_task-rest_eeg.set"
-    )
-
-    with patch(
-        "mne_bids.read_raw_bids",
-        side_effect=AttributeError("'Bunch' object has no attribute 'chanlocs'"),
-    ):
-        with patch(
-            "eegdash.dataset.base._load_raw_eeglab_fallback",
-            side_effect=ValueError("Cannot parse .set file"),
-        ):
-            with pytest.raises(DataIntegrityError, match="Cannot read data file"):
-                ds._load_raw()
+    direct.assert_called_once_with(ds.filecache)
 
 
 # ── Error 5: Unallowed BIDS entity → direct reader fallback ──
@@ -1239,6 +1199,54 @@ def test_load_raw_downloads_split_fif_continuations_until_load_succeeds(tmp_path
             filesystem=mock_fs,
         ),
     ]
+
+
+def test_read_raw_bids_raises_on_missing_fif_split(tmp_path):
+    """MNE-BIDS reads only the splits present (on_split_missing="warn"); EEGDash
+    must see the error that makes _load_raw download the continuation. When the
+    continuation cannot be downloaded (local backend), _load_raw returns the
+    splits present with the sidecars applied, as MNE-BIDS did.
+    """
+    import mne
+    import numpy as np
+
+    from eegdash.dataset.base import EEGDashRaw
+
+    root = tmp_path / "ds_split"
+    meg = root / "sub-01" / "meg"
+    meg.mkdir(parents=True)
+    (root / "dataset_description.json").write_text(
+        '{"Name": "x", "BIDSVersion": "1.9.0"}'
+    )
+    info = mne.create_info(["MEG1", "MEG2"], 1000.0, "mag")
+    raw = mne.io.RawArray(np.zeros((2, 400_000)), info, verbose="ERROR")
+    raw.save(meg / "sub-01_task-rest_meg.fif", split_size="2MB", split_naming="bids")
+    for later in sorted(meg.glob("*_split-0[2-9]_meg.fif")):
+        later.unlink()
+    (meg / "sub-01_task-rest_channels.tsv").write_text(
+        "name\ttype\tunits\nMEG1\tMEGMAG\tT\nMEG2\tMISC\tn/a\n"
+    )
+    (meg / "sub-01_task-rest_events.tsv").write_text(
+        "onset\tduration\ttrial_type\n1.0\t0\tstim\n"
+    )
+    relpath = "sub-01/meg/sub-01_task-rest_split-01_meg.fif"
+    record = {
+        "dataset": "ds_split",
+        "bids_relpath": relpath,
+        "datatype": "meg",
+        "suffix": "meg",
+        "storage": {"backend": "local", "base": str(root), "raw_key": relpath},
+        "entities_mne": {"subject": "01", "task": "rest"},
+    }
+    with patch("eegdash.dataset.base.validate_record", return_value=None):
+        ds = EEGDashRaw(record, cache_dir=str(tmp_path))
+
+    with pytest.raises(ValueError, match="Split raw file detected but next file"):
+        ds._read_raw_bids()
+    loaded = ds._load_raw()
+    assert 0 < loaded.n_times < raw.n_times
+    assert loaded.get_channel_types() == ["mag", "misc"]
+    assert list(loaded.annotations.description) == ["stim"]
 
 
 def test_load_raw_downloads_bids_split_continuation_and_preserves_split_entity(
@@ -1784,23 +1792,6 @@ def test_download_companion_files_skips_existing(tmp_path):
     mock_dl.assert_not_called()
 
 
-def test_download_companion_files_tries_embedded_fdt_on_missing(tmp_path):
-    """When BIDS-named .fdt is missing, _download_embedded_fdt is tried."""
-    ds = _make_s3_raw(tmp_path, ".set")
-    mock_fs = MagicMock()
-
-    with (
-        patch(
-            "eegdash.dataset.base.downloader.download_s3_file",
-            side_effect=FileNotFoundError,
-        ),
-        patch.object(ds, "_download_embedded_fdt") as mock_embedded,
-    ):
-        ds._download_companion_files(mock_fs)
-
-    mock_embedded.assert_called_once_with(mock_fs)
-
-
 def test_download_companion_files_noop_for_unrelated_format(tmp_path):
     """Formats without companions (e.g. .edf) should be a no-op."""
     ds = _make_s3_raw(tmp_path, ".edf")
@@ -1812,57 +1803,26 @@ def test_download_companion_files_noop_for_unrelated_format(tmp_path):
     mock_dl.assert_not_called()
 
 
-def test_download_embedded_fdt_parses_set_header(tmp_path):
-    """_download_embedded_fdt parses the .set header to find .fdt name."""
-    ds = _make_s3_raw(tmp_path, ".set")
-    # Create a minimal fake .set file with an EEG.datfile field
-    ds.filecache.parent.mkdir(parents=True, exist_ok=True)
+@pytest.mark.parametrize("cached", [False, True])
+def test_download_companion_files_fetches_fdt_named_in_set_header(tmp_path, cached):
+    """A .fdt the .set header names otherwise is fetched from the same folder."""
+    import scipy.io
 
-    import numpy as np
-
-    try:
-        import scipy.io
-
-        eeg_struct = {"datfile": np.array(["custom_data.fdt"])}
-        scipy.io.savemat(
-            str(ds.filecache),
-            {"EEG": eeg_struct},
-        )
-    except ImportError:
-        pytest.skip("scipy not available")
-
-    mock_fs = MagicMock()
-    with patch("eegdash.dataset.base.downloader.download_s3_file") as mock_dl:
-        ds._download_embedded_fdt(mock_fs)
-
-    expected_uri = "s3://openneuro.org/ds_test/sub-01/eeg/custom_data.fdt"
-    expected_local = ds.filecache.parent / "custom_data.fdt"
-    mock_dl.assert_called_once_with(expected_uri, expected_local, filesystem=mock_fs)
-
-
-def test_download_embedded_fdt_skips_when_exists(tmp_path):
-    """_download_embedded_fdt does not re-download if file already exists."""
     ds = _make_s3_raw(tmp_path, ".set")
     ds.filecache.parent.mkdir(parents=True, exist_ok=True)
+    scipy.io.savemat(str(ds.filecache), {"EEG": {"data": "custom_data.fdt"}})
+    named = ds.filecache.parent / "custom_data.fdt"
+    if cached:
+        named.write_text("x")
+    download = MagicMock(side_effect=_fake_s3({"custom_data.fdt": "x"}))
 
-    import numpy as np
+    with patch("eegdash.dataset.base.downloader.download_s3_file", download):
+        ds._download_companion_files(MagicMock())
 
-    try:
-        import scipy.io
-
-        eeg_struct = {"datfile": np.array(["custom_data.fdt"])}
-        scipy.io.savemat(str(ds.filecache), {"EEG": eeg_struct})
-    except ImportError:
-        pytest.skip("scipy not available")
-
-    # Pre-create the embedded .fdt file
-    (ds.filecache.parent / "custom_data.fdt").touch()
-
-    mock_fs = MagicMock()
-    with patch("eegdash.dataset.base.downloader.download_s3_file") as mock_dl:
-        ds._download_embedded_fdt(mock_fs)
-
-    mock_dl.assert_not_called()
+    assert named.is_file()
+    fetched = [c.args[0].rsplit("/", 1)[1] for c in download.call_args_list]
+    expected = ["sub-01_task-rest_eeg.fdt"]
+    assert fetched == (expected if cached else [*expected, "custom_data.fdt"])
 
 
 def test_load_raw_falls_back_on_file_not_found(tmp_path):
@@ -1880,26 +1840,6 @@ def test_load_raw_falls_back_on_file_not_found(tmp_path):
 
     assert result is mock_raw
     mock_direct.assert_called_once_with(ds.filecache)
-
-
-def test_load_raw_bad_task_metadata_raises_data_integrity(tmp_path):
-    """RuntimeError about missing 'task' raises DataIntegrityError."""
-    from eegdash.dataset.exceptions import DataIntegrityError
-
-    ds = _make_s3_raw(tmp_path, ".json")
-
-    with (
-        patch.object(
-            ds,
-            "_read_raw_bids",
-            side_effect=RuntimeError(
-                '"bids_path" must contain `root`, `subject`, and `task` '
-                "attributes but it's missing `task`."
-            ),
-        ),
-        pytest.raises(DataIntegrityError, match="Bad record metadata"),
-    ):
-        ds._load_raw()
 
 
 def test_load_raw_retries_on_coordsystem_key_error(tmp_path):
@@ -2278,64 +2218,6 @@ def test_raw_property_skipped_does_not_retry(tmp_path):
 
 
 # ── Fallback tests ──
-
-
-def test_load_raw_missing_task_falls_back_to_direct_reader(tmp_path):
-    """RuntimeError about missing 'task' entity falls back to direct reader."""
-    ds = _make_local_eegdashraw(tmp_path, "ds_task", "sub-01/eeg/sub-01_eeg.edf")
-
-    mock_raw = MagicMock()
-    with patch(
-        "mne_bids.read_raw_bids",
-        side_effect=RuntimeError("BIDSPath must contain 'task' entity"),
-    ):
-        with patch(
-            "eegdash.dataset.base._load_raw_direct",
-            return_value=mock_raw,
-        ):
-            result = ds._load_raw()
-
-    assert result is mock_raw
-
-
-def test_load_raw_missing_task_direct_reader_also_fails(tmp_path):
-    """RuntimeError about missing 'task' + direct reader failure → DataIntegrityError."""
-    from eegdash.dataset.exceptions import DataIntegrityError
-
-    ds = _make_local_eegdashraw(tmp_path, "ds_task", "sub-01/eeg/sub-01_eeg.edf")
-
-    with patch(
-        "mne_bids.read_raw_bids",
-        side_effect=RuntimeError("BIDSPath must contain 'task' entity"),
-    ):
-        with patch(
-            "eegdash.dataset.base._load_raw_direct",
-            side_effect=Exception("reader failed"),
-        ):
-            with pytest.raises(
-                DataIntegrityError, match="Bad record metadata and direct reader failed"
-            ):
-                ds._load_raw()
-
-
-def test_load_raw_runtime_unrecoverable_set_tries_eeglab_fallback(tmp_path):
-    """Unrecoverable RuntimeError on .set file tries EEGLAB fallback first."""
-    ds = _make_local_eegdashraw(
-        tmp_path, "ds_set", "sub-01/eeg/sub-01_task-rest_eeg.set", ext=".set"
-    )
-
-    mock_raw = MagicMock()
-    with patch(
-        "mne_bids.read_raw_bids",
-        side_effect=RuntimeError("Allowed values for the Extension"),
-    ):
-        with patch(
-            "eegdash.dataset.base._load_raw_eeglab_fallback",
-            return_value=mock_raw,
-        ):
-            result = ds._load_raw()
-
-    assert result is mock_raw
 
 
 def test_load_raw_runtime_unrecoverable_tries_direct_reader(tmp_path):
@@ -2920,3 +2802,20 @@ def test_nemar_directory_recording_fetched_file_by_file(tmp_path, monkeypatch):
         "s3://nemar/on1/objects/SHA256E-s4--bb.res4",
     ]
     assert not dest.with_name(dest.name + ".part").exists()
+
+
+@pytest.mark.parametrize(
+    "datatype,ch_type",
+    [
+        ("eeg", "eeg"),
+        ("emg", "emg"),
+        ("ieeg", "misc"),
+        ("meg", "misc"),
+        ("nirs", "misc"),
+    ],
+)
+def test_make_mne_info_maps_datatype_to_channel_type(tmp_path, datatype, ch_type):
+    """A datatype MNE has no channel type for (ieeg, meg, nirs) becomes misc."""
+    ds = _make_local_eegdashraw(tmp_path, "ds", "sub-01/eeg/sub-01_task-rest_eeg.edf")
+    ds.record = {**ds.record, "datatype": datatype, "nchans": 2}
+    assert ds._make_mne_info().get_channel_types() == [ch_type, ch_type]

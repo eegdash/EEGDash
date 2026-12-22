@@ -49,9 +49,6 @@ _LEN_REC_DURATION = 8
 _OFF_N_SIGNALS = 252
 _LEN_N_SIGNALS = 4
 
-#: Bytes per sample by extension. EDF stores 16-bit, BDF 24-bit integers.
-_BYTES_PER_SAMPLE = {".edf": 2, ".bdf": 3}
-
 
 def _field_text(raw: bytes) -> str:
     r"""Decode a fixed-width EDF ASCII field, dropping its padding.
@@ -196,53 +193,6 @@ def edf_raw_shape(main: bytes, signals: bytes) -> tuple[float, int, int] | None:
             return None
         return max(spr) / duration, n_records * max(spr), len(spr)
     except (ValueError, UnicodeDecodeError):
-        return None
-
-
-def edf_bytes_per_sample(ext: str) -> int:
-    """Bytes per sample for an EDF/BDF extension (``.edf`` → 2, ``.bdf`` → 3).
-
-    Case-insensitive. Unknown extensions default to 2 (EDF) — callers that need
-    strictness should check the extension before calling.
-    """
-    return _BYTES_PER_SAMPLE.get(ext.lower(), 2)
-
-
-def edf_size_arithmetic_n_times(file_size: int, nchans: int, ext: str) -> int | None:
-    """``n_times`` from file size alone — UNSAFE for EDF+ (annotations channel).
-
-    Computes::
-
-        n_times = (file_size - 256 x (nchans + 1)) / (nchans x bytes_per_sample)
-
-    only when the division is exact; otherwise returns ``None`` (never a guessed
-    value). Verified on ``ds004577``::
-
-        (2,254,720 - 256 x 20) / (19 x 2) = 59,200.
-
-    .. warning::
-        This is **UNSAFE for EDF+/BDF+** files: an *EDF Annotations* signal is
-        counted in ``nchans`` but its ``samples_per_record`` differs, so the
-        flat divide is wrong. Callers must use this **only** when no annotations
-        channel is present (uniform sampling). It is provided for
-        completeness/tests; the annotation-safe path is
-        :func:`edf_n_times_from_main_header`.
-
-    Returns ``None`` on non-positive ``nchans``, a size smaller than the header,
-    or a non-even divide. **Never raises.**
-    """
-    try:
-        if nchans <= 0:
-            return None
-        header_bytes = EDF_HEADER_LEN * (nchans + 1)
-        data_bytes = file_size - header_bytes
-        if data_bytes <= 0:
-            return None
-        divisor = nchans * edf_bytes_per_sample(ext)
-        if divisor <= 0 or data_bytes % divisor != 0:
-            return None
-        return data_bytes // divisor
-    except Exception:  # noqa: BLE001
         return None
 
 

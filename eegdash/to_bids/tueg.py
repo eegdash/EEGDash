@@ -30,7 +30,6 @@ holds ``participant_id`` only; there are no events.
 
 from __future__ import annotations
 
-import functools
 import json
 import os
 import re
@@ -38,25 +37,11 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Iterator
 
-from .adapter import TABLES, Adapter, Channel, ChannelTable, Header, Recording
+from .adapter import Adapter, Channel, ChannelTable, Header, Recording, readme_warnings
 
-TABLE_ID = "tueg-2.0.1"
 SESSION_RE = re.compile(r"s(\d+)_(\d{4})")
 SUBJECT_RE = re.compile(r"[A-Za-z0-9]+")
 GROUP_RE = re.compile(r"\d+")
-MAX_README_WARNINGS = 100  # the README lists these; the report holds them all
-
-
-@functools.lru_cache(maxsize=1)
-def _meta() -> dict[str, Any]:
-    """The dataset's metadata table, ``tables/tueg-2.0.1.json``."""
-    return json.loads((TABLES / f"{TABLE_ID}.json").read_text("utf-8"))
-
-
-@functools.lru_cache(maxsize=1)
-def _channel_table() -> ChannelTable:
-    """The channel rules, ``tables/tueg-2.0.1.channels.csv``, read once."""
-    return ChannelTable(TABLES / f"{TABLE_ID}.channels.csv")
 
 
 def parse_path(rel: Path, montages: dict[str, str]) -> dict[str, str] | str:
@@ -111,8 +96,8 @@ class TUEG(Adapter):
 
     def __init__(self, src: Path, version: str) -> None:
         super().__init__(src, version)
-        self.meta = _meta()
-        self.channel_table = _channel_table()
+        self.meta = json.loads(self.table(".json").read_text("utf-8"))
+        self.channel_table = ChannelTable(self.table(".channels.csv"))
 
     def check_source(self) -> None:
         missing = [
@@ -241,13 +226,4 @@ class TUEG(Adapter):
                 "None in this run: the held-out table was not applied, or none of its "
                 "recordings is in the source."
             )
-        warnings = summary["warnings"]
-        lines += ["", "## Warnings", ""]
-        if warnings:
-            lines += [f"- {w}" for w in warnings[:MAX_README_WARNINGS]]
-            more = len(warnings) - MAX_README_WARNINGS
-            if more > 0:
-                lines.append(f"- ... and {more} more (the converter's report)")
-        else:
-            lines.append("None.")
-        return "\n".join(lines) + "\n"
+        return "\n".join([*lines, *readme_warnings(summary["warnings"])]) + "\n"

@@ -34,7 +34,7 @@ def cell(
     r: dict[str, str], col: str | None, numeric: bool, prov: dict[str, str]
 ) -> str:
     if col is None:
-        lists = [k for k, c in (("paper", "in_reve_paper"), ("card", "in_release_card"), ("v0", "in_v0"))
+        lists = [k for k, c in (("paper", "in_reve_paper"), ("card", "in_release_card"), ("reve-v0", "in_reve_v0"))
                  if r[c] == "yes"]  # fmt: skip
         txt = " · ".join(lists)
         return f'<td data-v="{e(txt)}">{e(txt)}</td>'

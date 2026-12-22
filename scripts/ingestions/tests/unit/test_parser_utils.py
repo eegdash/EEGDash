@@ -6,14 +6,13 @@ from pathlib import Path
 
 import pytest
 
+import _parser_utils
 from _parser_utils import (
     build_s3_url,
     extract_dataset_info,
-    extract_openneuro_info,
     is_broken_symlink,
     path_is_within_root,
     read_with_encoding_fallback,
-    validate_file_path,
 )
 
 # ─── is_broken_symlink ─────────────────────────────────────────────────────
@@ -90,33 +89,6 @@ def test_extract_dataset_info_normalises_backslashes():
     assert "\\" not in rel
 
 
-# ─── extract_openneuro_info (backward-compat wrapper) ─────────────────────
-
-
-@pytest.mark.parametrize(
-    ("path_str", "expected"),
-    [
-        pytest.param(
-            "/clones/ds002893/sub-01/eeg/file.vhdr",
-            ("ds002893", "sub-01/eeg/file.vhdr"),
-            id="pair",
-        ),
-        pytest.param(
-            "/clones/nm000176/sub-01/file.fif",
-            None,
-            id="nemar",
-        ),
-        pytest.param(
-            "/clones/garbage_path/file.edf",
-            None,
-            id="unknown",
-        ),
-    ],
-)
-def test_extract_openneuro_info(path_str: str, expected):
-    assert extract_openneuro_info(Path(path_str)) == expected
-
-
 # ─── build_s3_url ──────────────────────────────────────────────────────────
 
 
@@ -178,32 +150,6 @@ def test_path_within_root(tmp_path: Path, setup: str, expected: bool):
         assert path_is_within_root(tmp_path, tmp_path) is expected
 
 
-# ─── validate_file_path ───────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize(
-    ("setup", "expected"),
-    [
-        pytest.param("real_file", True, id="real"),
-        pytest.param("missing", False, id="missing"),
-        pytest.param("broken_symlink", False, id="broken-symlink"),
-        pytest.param("directory", True, id="dir"),
-    ],
-)
-def test_validate_file_path(tmp_path: Path, setup: str, expected: bool):
-    if setup == "real_file":
-        path = tmp_path / "real.txt"
-        path.write_text("hi")
-    elif setup == "missing":
-        path = tmp_path / "missing.txt"
-    elif setup == "broken_symlink":
-        path = tmp_path / "broken"
-        path.symlink_to(tmp_path / ".no_such_target")
-    else:  # directory
-        path = tmp_path
-    assert validate_file_path(path) is expected
-
-
 # ─── read_with_encoding_fallback ──────────────────────────────────────────
 
 
@@ -232,3 +178,18 @@ def test_read_encoding_fallback(tmp_path: Path, setup: str, check: str):
     else:  # missing
         out = read_with_encoding_fallback(tmp_path / "missing.txt")
         assert out is None
+
+
+def test_read_encoding_fallback_fetches_openneuro_annex_link_from_s3(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A broken annex link inside ``ds<N>/`` is read from its OpenNeuro S3 path."""
+    link = tmp_path / "ds002893" / "sub-01" / "eeg" / "x.vhdr"
+    link.parent.mkdir(parents=True)
+    link.symlink_to("../../.git/annex/objects/MD5E-s10--abc.vhdr")
+    urls: list[str] = []
+    monkeypatch.setattr(
+        _parser_utils, "fetch_from_s3", lambda url, encodings: urls.append(url) or "hdr"
+    )
+    assert read_with_encoding_fallback(link) == "hdr"
+    assert urls == ["https://s3.amazonaws.com/openneuro.org/ds002893/sub-01/eeg/x.vhdr"]

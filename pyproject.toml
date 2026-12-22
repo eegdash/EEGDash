@@ -17,7 +17,7 @@ authors = [
   { name = "Oren Shriki",         email = "shrikio@bgu.ac.il" },
   { name = "Arnaud Delorme",      email = "adelorme@ucsd.edu" },
 ]
-description     = "EEG-DaSh: an open data, tool, and compute resource — a Python library and catalog for 700+ BIDS-first EEG, MEG, fNIRS, EMG, and iEEG datasets, ML-ready via PyTorch"
+description     = "EEG-DaSh: an open data, tool, and compute resource — a Python library and catalog for 950+ BIDS-first EEG, MEG, iEEG, fNIRS, and EMG datasets, ML-ready via PyTorch"
 readme          = "README.md"
 license         = "BSD-3-Clause"
 requires-python = ">=3.11"
@@ -55,10 +55,15 @@ classifiers = [
 dependencies = [
   "braindecode[hub]>=2.1.0",
   "eeglabio",
-  # 1.13: read_raw_mef with session reuse (mne-python#13610, #14254);
-  # mne_bids 0.20 maps .mefd to it. Floors = the versions tested.
-  "mne>=1.13.2",
-  "mne_bids>=0.20.0",
+  # 1.14: read_raw_nwb (mne-python#14526), single-chromophore and processed
+  # SNIRF (#14562, #14608). Floors = the versions tested.
+  # ponytail: pinned to the tested MNE main commit until 1.14.0 is on PyPI (due
+  # 2027-01-07); PyPI refuses a git dependency, so this line becomes
+  # "mne>=1.14.0" before the release.
+  "mne @ git+https://github.com/mne-tools/mne-python@b013b6495cddd068fd2e56445cf686353c249c19",
+  # ponytail: pinned to the tested MNE-BIDS main commit (0.22.dev) until 0.22 is
+  # on PyPI, same rule as mne.
+  "mne_bids @ git+https://github.com/mne-tools/mne-bids@0240ab38899a0ca05a192b74faedc0d00450f0c2",
   # mne.io.read_raw_mef imports it lazily and mne does not depend on it.
   # Wheels for cp311+ on linux x86_64, macOS universal2 and win_amd64.
   "pymef",
@@ -67,8 +72,9 @@ dependencies = [
   # downloads. eegdash delegates the data.nemar.org safety net to it
   # instead of duplicating those primitives. >=0.2.0 keeps datalad and
   # git-annex as opt-in extras (``nemar-py[datalad]``) so the runtime
-  # install stays lean.
-  "nemar-py>=0.2.0",
+  # install stays lean; >=0.3.4 reads manifests of versions with more than
+  # 38,000 files (nm000281), which header_check lists.
+  "nemar-py>=0.3.4",
   "pandas",
   "platformdirs",
   "pydantic",
@@ -130,9 +136,15 @@ tests = [
     # (tests/unit_tests/test_croissant_export.py). Optional: the gate skips
     # when absent, runs the MLCommons validator when present.
     'mlcroissant',
+    # tests/unit_tests/to_bids/test_icare.py: the I-CARE adapter reads WFDB records
+    'wfdb>=4',
 ]
 dev = [
   "pre-commit",
+]
+# eegdash.to_bids's I-CARE adapter reads WFDB records
+icare = [
+  "wfdb>=4",
 ]
 
 docs = [
@@ -181,7 +193,6 @@ digestion = [
   "hishel",
   "pydantic>=2",
   "pydantic-settings>=2",
-  "PyGithub>=2",
 ]
 
 all = [
@@ -207,6 +218,7 @@ namespaces = false
 [tool.setuptools.package-data]
 "eegdash" = ["dataset_summary.csv", "corpora/*.csv", "corpora/*.json"]
 "eegdash.dataset" = ["dataset_summary.csv"]
+"eegdash.hbn" = ["mini_release_subjects.json"]
 "eegdash.to_bids" = ["tables/*"]
 
 [tool.ruff]

@@ -1,18 +1,18 @@
 # EEG-Dash
 
 [![PyPI version](https://img.shields.io/pypi/v/eegdash)](https://pypi.org/project/eegdash/)
-[![Docs](https://img.shields.io/badge/docs-stable-brightgreen.svg)](https://sccn.github.io/eegdash)
+[![Docs](https://img.shields.io/badge/docs-stable-brightgreen.svg)](https://eegdash.org/)
 
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD--3--Clause-blue.svg)](LICENSE)
 [![Python versions](https://img.shields.io/pypi/pyversions/eegdash.svg)](https://pypi.org/project/eegdash/)
 [![Downloads](https://pepy.tech/badge/eegdash)](https://pepy.tech/project/eegdash)
 [![Coverage](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Feegdash%2FEEGDash%2Fmain%2Fcoverage.json&query=%24.totals.percent_covered_display&suffix=%25&label=coverage)](https://github.com/eegdash/EEGDash/blob/main/coverage.json)
 
-EEG-DaSh is a data-sharing archive for MEEG (EEG, MEG) recordings contributed by collaborating labs. It preserves publicly funded research data and exposes it in a form that machine learning and deep learning workflows can use directly.
+EEG-DaSh is a data-sharing archive and Python library for 950+ BIDS-first EEG, iEEG, MEG, fNIRS, and EMG datasets contributed by collaborating labs and open repositories. It preserves publicly funded research data and exposes it in a form that machine learning and deep learning workflows can use directly.
 
 ## Data source
 
-The archive draws on 25 labs and 27,053 participants, with recordings covering both EEG and MEG. Subjects include healthy controls and clinical groups: ADHD, depression, schizophrenia, dementia, autism, and psychosis. Tasks range across sleep, meditation, and cognitive paradigms. EEG-DaSh also pulls in 330 BIDS-formatted MEEG datasets converted from NEMAR.
+The catalog indexes 985+ BIDS-formatted datasets across 49,000+ participants and 315,000+ recordings from OpenNeuro, NEMAR, and collaborating labs, covering EEG, iEEG, MEG, fNIRS, and EMG. Subjects include healthy controls and clinical groups (ADHD, depression, schizophrenia, dementia, autism, psychosis, epilepsy, and more), spanning resting-state, sleep, meditation, and cognitive paradigms. Browse the live catalog at [eegdash.org/dataset_summary.html](https://eegdash.org/dataset_summary.html) or [data.eegdash.org/catalog](https://data.eegdash.org/catalog).
 
 ## Data format
 
@@ -21,11 +21,13 @@ EEGDash queries return a **PyTorch Dataset**. The format plugs directly into PyT
 ## Data preprocessing
 
 EEGDash datasets are [braindecode](https://braindecode.org/stable/index.html) datasets, which are themselves PyTorch datasets. Any preprocessing that works on a braindecode dataset works on an EEGDash dataset. See the braindecode tutorials for the available options.
+For Riemannian deep learning on EEG covariance (SPD) matrices, such as SPDNet,
+TSMNet or Tensor-CSPNet, see [SPD Learn](https://spdlearn.org/).
 
 ## EEG-Dash usage
 
 ### Install
-Requires Python 3.10 or higher. Use whichever environment manager you prefer.
+Requires Python 3.11 or higher. Use whichever environment manager you prefer.
 
 ```bash
 pip install eegdash

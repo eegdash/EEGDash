@@ -297,14 +297,14 @@ def test_montage_lookup(lookup_key, expect_present):
     snapshot = DatasetSnapshot(
         rows=pd.DataFrame([{"dataset": "ds_montage"}]),
         aggregations={},
-        montages={"ds_montage": {"name": "standard_1020", "n_channels": 64}},
+        montages={"ds_montage": {"name": "colin27_1020", "n_channels": 64}},
         source="live",
         fetched_at=datetime.now(timezone.utc),
     )
     montage = snapshot.montage(lookup_key)
     if expect_present:
         assert montage is not None
-        assert montage["name"] == "standard_1020"
+        assert montage["name"] == "colin27_1020"
         # Returned value is a copy — mutations don't leak back to the cache.
         montage["mutated"] = True
         assert "mutated" not in snapshot.montage(lookup_key)
@@ -640,3 +640,43 @@ def test_build_live_against_real_api():
     # including a schema_version string.
     assert snapshot.schema_version is not None
     assert "dataset_count" in snapshot.manifest
+
+
+@pytest.mark.parametrize(
+    ("limit", "env", "expected"),
+    [
+        (None, None, "chart-data?include="),  # the server's whole catalog
+        (None, "5", "chart-data?limit=5&include="),  # docs Makefile quick build
+        (10, "5", "chart-data?limit=10&include="),  # an explicit limit wins
+    ],
+)
+def test_chart_data_limit_is_sent_only_when_asked(
+    limit,
+    env,
+    expected,
+    chart_data_payload,
+    server_manifest,
+    routing_urlopen,
+    monkeypatch,
+):
+    """No 1000 default: 1,354 datasets in 2026-12 and the server sends them all."""
+    if env is None:
+        monkeypatch.delenv("EEGDASH_DOC_LIMIT", raising=False)
+    else:
+        monkeypatch.setenv("EEGDASH_DOC_LIMIT", env)
+    route = routing_urlopen(
+        {
+            "datasets/chart-data": chart_data_payload("ds_1"),
+            "build-manifest": server_manifest(dataset_count=1),
+        }
+    )
+    snapshot_mod._INSTANCE_CACHE.clear()
+    with patch("urllib.request.urlopen", side_effect=route) as urlopen:
+        DatasetSnapshot.build(
+            api_base="https://stub.example",
+            database="limits",
+            limit=limit,
+            force_refresh=True,
+        )
+    urls = [c.args[0] for c in urlopen.call_args_list]
+    assert any(expected in u for u in urls), urls

@@ -30,6 +30,12 @@ from eegdash.dataset.bids_dataset import glob_dir
 SFREQ, WINDOW = RECIPE["sfreq"], RECIPE["window"]
 L_FREQ, H_FREQ = RECIPE["l_freq"], RECIPE["h_freq"]
 MIN_RESOLVABLE = RECIPE["min_channels"]
+# A flat channel keeps a residue of SD 1e-21 to 3e-11 µV (consistent with the band-pass
+# of a constant channel). REVE adds 1e-10 to the SD only when some channel's SD is exactly
+# 0, so it divides the residue by its own SD, into unit-variance noise. No SD of the
+# census's 89-dataset store lies between 1e-10 and 1e-5 µV; the reader's sd_floor is
+# also 1e-6. A channel at or below it is stored as zeros.
+FLAT_SD_UV = 1e-6
 BIOSEMI_RE = re.compile(r"[A-D]([1-9]|[12]\d|3[0-2])")  # A1..D32
 RING_E_RE = re.compile(
     r"E([1-9]|[12]\d|3[0-2])"
@@ -108,9 +114,6 @@ def with_biosemi_templates(
     )
 
 
-with_biosemi256 = with_biosemi_templates  # the first name of the helper (2026-10-18)
-
-
 def zero_for_o(name: str) -> str | None:
     """`P03` -> `PO3`, `P0z` -> `POz`; None for a name without a zero after its letters."""
     m = ZERO_FOR_O_RE.match(name)
@@ -138,14 +141,7 @@ class Bank:
     @classmethod
     def from_braindecode(cls) -> "Bank":
         """brain-bzh/reve-positions via braindecode's cached copy (REVE_POSITIONS_PATH or ~/mne_data)."""
-        try:
-            from braindecode.models.reve import RevePositionBank
-        except ImportError as err:  # braindecode without the REVE position bank
-            raise ImportError(
-                "the default position bank needs a braindecode with "
-                "braindecode.models.reve.RevePositionBank (the version the corpus "
-                "export was validated on is 2.1.0); pass a --positions-json bank instead"
-            ) from err
+        from braindecode.models.reve import RevePositionBank
 
         bank = RevePositionBank()
         return cls(
@@ -478,6 +474,8 @@ class ZarrGroupWriter:
     Layout (`<out>/samples.zarr`):  <g>/data (N, 2000, C) float32 — one row per REVE training sample
                                     <g>/session (N,) int32      — which session each sample came from
                                     <g>/stats (S, 2, C) float32 — per-session mean/std, for REVE's normalisation
+                                                                  (a channel of SD at most FLAT_SD_UV is stored
+                                                                  as zeros, its mean and SD 0)
                                     <g>/positions (C, 3) float32 — metres, from the position bank or the dataset
     One chunk per sample, grouped SHARD_SAMPLES to a file. Signals are microvolts, not normalised.
     """
@@ -544,15 +542,18 @@ class ZarrGroupWriter:
             )
         grp = self._group(prep)
         s = len(grp.sessions)
+        # over the whole session
+        stats = np.stack([prep.data.mean(0), prep.data.std(0)]).astype("<f4")
+        flat = stats[1] <= FLAT_SD_UV
+        if flat.any():  # in place, and only then
+            prep.data[:, flat] = stats[:, flat] = 0
         n = (T - 1) // WINDOW  # REVE excludes the end at T - WINDOW
         samples = prep.data[: n * WINDOW].reshape(
             n, WINDOW, C
         )  # offsets are 0, 2000, 4000, … so this is exact
         first = grp.data.shape[0] + sum(map(len, grp.pending))
         grp.pending.append(samples)
-        grp.stats.append(
-            np.stack([prep.data.mean(0), prep.data.std(0)]).astype("<f4")
-        )  # over the whole session
+        grp.stats.append(stats)
         grp.sessions.append(
             dict(file=file, duration=T, n_samples=n, first_sample=first)
         )
@@ -613,6 +614,7 @@ class ZarrGroupWriter:
         (self.out / "summary.json").write_text(
             json.dumps(summary, indent=1, default=str)
         )
+        (self.out / "recipe.json").write_text(json.dumps(RECIPE, indent=1) + "\n")
         (self.out / "_DONE").write_text(time.strftime("%Y-%m-%d %H:%M:%S"))
 
 
@@ -760,8 +762,15 @@ def convert_shard(
     bank: Bank | None = None,
     compress: bool = True,
     bids_root: Path | None = None,
+    accept_unverified: bool = False,
 ) -> dict:
-    """Convert one subject shard and publish it after all its files are written."""
+    """Convert one subject shard and publish it after all its files are written.
+
+    A dataset whose raw files are not all verified, or a catalogue dataset with
+    no manifest, is refused, the failed files named; *accept_unverified* converts
+    it and records the shard's unverified files in the part (all its recordings
+    when there is no manifest).
+    """
     out = Path(out)
     cache_dir = Path(cache_dir)
     root = Path(bids_root) if bids_root else cache_dir / dataset
@@ -771,18 +780,31 @@ def convert_shard(
             f"{dataset} uses an OpenEEGBench evaluation set and must not be pretrained on"
         )
     local = bids_root is not None or bool(LOCAL_DATASET_ID.fullmatch(dataset))
-    files = None
+    files, unverified, unlisted = None, [], False
     if (offline and not bids_root) or (local and LOCAL_DATASET_ID.fullmatch(root.name)):
         from eegdash import EEGDashCorpus
 
         report = EEGDashCorpus(root.name, cache_dir=root.parent).status().datasets[0]
         if report.served_as:
             root = root.with_name(report.served_as)
-        if report.entries or LOCAL_DATASET_ID.fullmatch(root.name):
-            if not report.ok:
-                raise ValueError(
-                    f"{dataset}: verify the raw cache first: {report.problems}"
-                )
+        failed = sorted(
+            path
+            for path, entry in report.entries.items()
+            if entry.get("state") not in ("present", "absent")
+        )
+        if not report.ok and not accept_unverified:
+            why = list(report.problems)
+            if failed:
+                why.append(f"{len(failed)} file(s) not verified, first: {failed[:5]}")
+            raise ValueError(f"{dataset}: verify the raw cache first: {'; '.join(why)}")
+        mine = {f"sub-{s}" for s in subjects or ()}
+        unverified = [  # another subject's files are another shard's; the dataset's, every shard's
+            p
+            for p in failed
+            if not mine or not p.startswith("sub-") or p.split("/")[0] in mine
+        ]
+        unlisted = not report.entries and not LOCAL_DATASET_ID.fullmatch(root.name)
+        if not unlisted:
             files = {
                 path
                 for path, entry in report.entries.items()
@@ -824,6 +846,8 @@ def convert_shard(
         if local
         else discover_records(cache_dir, root.name, subjects, offline)
     )
+    if unlisted:  # accepted without a manifest: none of the shard's files was verified
+        unverified = sorted(map(record_file, recs))
     print(
         f"== {dataset} subjects={subjects or 'all'} offline={offline}: {len(recs)} recordings"
     )
@@ -832,6 +856,8 @@ def convert_shard(
     with TemporaryDirectory(dir=out.parent, prefix=".convert-") as tmp:
         staged = Path(tmp) / out.name
         writer = ZarrGroupWriter(staged, dataset, bank, compress)
+        if unverified:
+            writer.root.attrs["unverified_files"] = unverified
         skipped, dropped_names, aligned_names, sfreqs = (
             [],
             Counter(),
@@ -888,6 +914,7 @@ def convert_shard(
             channels_dropped_no_position=dict(dropped_names.most_common()),
             channels_aligned_from_dataset=dict(aligned_names.most_common()),
             sfreq_native_hist=dict(sfreqs),
+            unverified_files=unverified,
             elapsed_s=round(time.time() - t0, 1),
         )
         if not writer.manifest:
@@ -926,6 +953,7 @@ def main():
         "--n-jobs", type=int, default=1, help="threads for MNE filter/resample"
     )
     ap.add_argument(
+        "--positions",
         "--positions-json",
         default=None,
         help="position bank JSON (default: braindecode's cached copy)",
@@ -941,8 +969,13 @@ def main():
         help="read this local BIDS tree directly, not through EEGDash "
         "(datasets EEGDash does not carry, e.g. I-CARE); --dataset then only names the output",
     )
+    ap.add_argument(
+        "--accept-unverified",
+        action="store_true",
+        help="also a dataset whose raw files are not all verified; they are recorded in the part",
+    )
     a = ap.parse_args()
-    bank = Bank.from_json(a.positions_json) if a.positions_json else None
+    bank = Bank.from_json(a.positions) if a.positions else None
     convert_shard(
         a.dataset,
         a.subjects,
@@ -953,6 +986,7 @@ def main():
         bank=bank,
         compress=not a.no_compress,
         bids_root=Path(a.bids_root) if a.bids_root else None,
+        accept_unverified=a.accept_unverified,
     )
 
 

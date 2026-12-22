@@ -22,22 +22,27 @@ import uuid
 from functools import lru_cache, partial
 from pathlib import Path, PurePosixPath
 from typing import Any
+from unittest import mock
 
+import mne
+import mne.io.ctf.ctf as ctf_reader
 import mne.io.ctf.info as ctf_info
 import mne_bids
-import mne_bids.read as mne_bids_read  # _handle_channels_reading (0.19-0.20)
+import mne_bids.read as mne_bids_read  # _handle_channels_reading (0.19-0.21)
 import nemar
 import numpy as np
 import pandas as pd
 from mne.io import BaseRaw
+from mne.io.ctf.constants import CTF
 from mne_bids import BIDSPath, get_entities_from_fname
+from mne_bids.tsv_handler import _detect_file_encoding
 
 from braindecode.datasets.base import RawDataset
 
 from .. import downloader
 from ..const import MODALITY_ALIASES
 from ..io import brainvision, tolerant
-from ..io.bids import _find_matching_sidecar, tsv_encoding, without_events
+from ..io.bids import _find_matching_sidecar, without_events
 from ..io.fif import crop_unreadable_tail
 from ..logging import logger
 from ..schemas import NEMAR_ROOT_METADATA_FILES, validate_record
@@ -49,6 +54,7 @@ from .channel_positions import fill_missing_positions
 from .exceptions import DataIntegrityError, StorageAccessError
 from .io import (
     _ANNEX_KEY_RE,
+    _clamp_negative_durations,
     _convert_time_with_numeric_dash,
     _eeglab_fdt_path,
     _eeglab_load_first_eeg,
@@ -59,7 +65,6 @@ from .io import (
     _is_annex_placeholder,
     _load_raw_direct,
     _load_raw_eeglab_alleeg,
-    _load_raw_eeglab_fallback,
     _load_raw_from_eeglab_epochs,
     _repair_channels_tsv,
     _repair_participants_tsv_ids,
@@ -101,63 +106,6 @@ _SPLIT_FIF_MISSING_RE = re.compile(
 )
 _SPLIT_ENTITY_RE = re.compile(r"_split-(?P<num>\d+)(?=_)")
 _SPLIT_PART_RE = re.compile(r"-(?P<num>\d+)(?=\.fif$)", re.IGNORECASE)
-
-# `mne.create_info` rejects unknown channel types (e.g. ``ieeg``, ``fnirs``,
-# ``meg``); BIDS ``datatype`` doesn't always overlap. The lazy
-# :meth:`EEGDashRaw._make_mne_info` falls back to ``misc`` for the rest.
-_MNE_CHANNEL_TYPES = frozenset(
-    {
-        "eeg",
-        "seeg",
-        "dbs",
-        "ecog",
-        "eog",
-        "emg",
-        "ecg",
-        "resp",
-        "bio",
-        "misc",
-        "stim",
-        "exci",
-        "syst",
-        "ias",
-        "gof",
-        "dipole",
-        "chpi",
-        "fnirs_cw_amplitude",
-        "fnirs_fd_ac_amplitude",
-        "fnirs_fd_phase",
-        "fnirs_od",
-        "hbo",
-        "hbr",
-        "csd",
-        "temperature",
-        "gsr",
-        "eyegaze",
-        "pupil",
-    }
-)
-
-
-def _clamp_negative_annotation_durations(raw: BaseRaw) -> None:
-    """Clamp any negative annotation durations to zero on a loaded Raw.
-
-    Some datasets (especially EEGLAB ``.set`` files) produce annotations
-    whose computed duration is negative.  MNE asserts
-    ``(self.duration >= 0).all()`` inside ``Annotations.crop``, which
-    crashes downstream operations.  This helper fixes them in-place
-    after loading so subsequent processing is safe.
-    """
-    import numpy as np
-
-    annots = raw.annotations
-    if annots is None or len(annots) == 0:
-        return
-    mask = annots.duration < 0
-    if np.any(mask):
-        n_neg = int(np.sum(mask))
-        logger.warning("Clamping %d annotation(s) with negative duration to 0.", n_neg)
-        annots.duration[mask] = 0.0
 
 
 def _parse_split_fif_missing_path(message: str) -> Path | None:
@@ -222,15 +170,12 @@ def _make_tolerant_get_sample_info(orig_fn):
     read; the partial trial is dropped. With no whole trial the original
     function runs and raises: a partial trial holds only some channels.
     """
-    import os
-
-    _CTF_HEADER = 8  # "MEG41CP\x00"
 
     def _tolerant_get_sample_info(fname, res4, system_clock):
         st_size = os.path.getsize(fname)
         nchan = res4["nchan"]
         nsamp = res4["nsamp"]
-        data_bytes = st_size - _CTF_HEADER
+        data_bytes = st_size - CTF.HEADER_SIZE
         trial_bytes = 4 * nsamp * nchan
         n_trial = data_bytes // trial_bytes if trial_bytes > 0 else 0
         if n_trial > 0 and data_bytes % trial_bytes != 0:
@@ -737,6 +682,8 @@ def electrode_labels(path: Path) -> pd.DataFrame:
     Returns a DataFrame indexed by channel/electrode name with the label columns
     the deposit carries (eg anatomical_label, region, target, location); empty if
     none. BIDS channels.tsv ``anatomy``/``location`` columns are honoured too.
+    A column found in several sources keeps its name from the first (NWB, then
+    electrodes.tsv) and gets ``_electrodes`` or ``_channels`` from the others.
     """
     path = Path(path)
     frames = []
@@ -760,9 +707,8 @@ def electrode_labels(path: Path) -> pd.DataFrame:
                         ]
                     else:
                         names = [str(i) for i in range(len(loc))]
-                    frames.append(
-                        pd.DataFrame({"name": names, "location": loc}).set_index("name")
-                    )
+                    nwb = pd.DataFrame({"name": names, "location": loc})
+                    frames.append(("_nwb", nwb.set_index("name")))
         except Exception:
             pass
     for suffix, ext in (("electrodes", ".tsv"), ("channels", ".tsv")):
@@ -777,7 +723,8 @@ def electrode_labels(path: Path) -> pd.DataFrame:
         if f is None or not Path(f).exists():
             continue
         try:
-            df = pd.read_csv(f, sep="	", dtype=str, encoding=tsv_encoding(Path(f)))
+            encoding = _detect_file_encoding(f, chunk_size=None)
+            df = pd.read_csv(f, sep="\t", dtype=str, encoding=encoding)
         except Exception:
             continue
         if "name" not in df.columns:
@@ -788,12 +735,20 @@ def electrode_labels(path: Path) -> pd.DataFrame:
             if c != "name" and any(sub in c.lower() for sub in _LABEL_SUBSTR)
         ]
         if cols:
-            frames.append(df.set_index("name")[cols])
+            frames.append((f"_{suffix}", df.set_index("name")[cols]))
     if not frames:
         return pd.DataFrame()
-    out = frames[0]
-    for extra in frames[1:]:
-        out = out.join(extra, how="outer", lsuffix="", rsuffix="_channels")
+    out = frames[0][1]
+    # a later source's copy of a shared column gets its own suffix; merge is what
+    # join(lsuffix=, rsuffix=) runs, and those keywords warn in pandas 3.1
+    for source, extra in frames[1:]:
+        out = out.merge(
+            extra,
+            how="outer",
+            left_index=True,
+            right_index=True,
+            suffixes=("", source),
+        )
     out.index.name = "name"
     out = out.replace({"n/a": np.nan, "": np.nan})  # BIDS n/a / empty -> NaN
     return out.dropna(how="all")
@@ -820,8 +775,7 @@ def _read_nwb_with_channels_tsv(path: Path) -> BaseRaw:
         return raw
     # NWB names channels by electrode id; channels.tsv lists them in data order
     # (BIDS), so take its names (on008610: ch01.., nm000350: 0..).
-    text = tsv.read_text(encoding=tsv_encoding(tsv))
-    names = [ln.split("\t", 1)[0] for ln in text.splitlines()[1:] if ln]
+    names = mne_bids_read._from_tsv(tsv).get("name", [])
     if len(names) == len(raw.ch_names) and len(set(names)) == len(names):
         raw.rename_channels(dict(zip(raw.ch_names, names)))
     with tolerant():  # TSV in its own encoding; the space-aware sidecar lookup
@@ -1477,10 +1431,7 @@ class EEGDashRaw(RawDataset):
                 continue
 
             # Other backends (OpenNeuro etc.) store under BIDS-named keys.
-            base_uri = self._raw_uri
-            if _ANNEX_KEY_RE.match(PurePosixPath(self._raw_uri).name):
-                bids_filename = PurePosixPath(self.record["bids_relpath"]).name
-                base_uri = self._raw_uri.rsplit("/", 1)[0] + "/" + bids_filename
+            base_uri = self._resolve_annex_key_uri(self._raw_uri) or self._raw_uri
             companion_uri = base_uri.rsplit(".", 1)[0] + ext
 
             try:
@@ -1491,17 +1442,11 @@ class EEGDashRaw(RawDataset):
                     **({"annex_key": annex_key} if annex_key else {}),
                 )
             except FileNotFoundError:
-                # For .set files, the .fdt may have a non-BIDS name embedded
-                # in the header (e.g. "1673.s.1hzHighpass.fdt").
-                if suffix == ".set" and ext == ".fdt":
-                    self._download_embedded_fdt(filesystem)
-                else:
-                    logger.warning(
-                        "Companion file %s not found on S3 for %s",
-                        ext,
-                        base_uri,
-                    )
-                continue
+                # A .fdt named otherwise in the .set header (e.g.
+                # "1673.s.1hzHighpass.fdt") is fetched by _require_data_file.
+                logger.warning(
+                    "Companion file %s not found on S3 for %s", ext, base_uri
+                )
 
         self._require_data_file(filesystem)
 
@@ -1597,49 +1542,6 @@ class EEGDashRaw(RawDataset):
                 )
             except (FileNotFoundError, PermissionError):
                 self._download_nemar_data_file(companion_relpath, local_path)
-
-    def _download_embedded_fdt(self, filesystem) -> None:
-        """Download a non-BIDS-named ``.fdt`` referenced inside a ``.set`` header.
-
-        Some EEGLAB ``.set`` files store data in ``.fdt`` files whose names
-        do not follow BIDS conventions (e.g. ``1673.s.1hzHighpass.fdt``
-        instead of ``sub-1673_task-Baseline_eeg.fdt``).  This parses the
-        ``.set`` MATLAB header to discover the actual filename and
-        downloads it from the same S3 directory.
-        """
-        try:
-            import scipy.io
-
-            mat = scipy.io.loadmat(
-                str(self.filecache), struct_as_record=False, squeeze_me=True
-            )
-            eeg = mat.get("EEG")
-            if eeg is None or not hasattr(eeg, "datfile") or not eeg.datfile:
-                return
-            datfile = eeg.datfile
-            if hasattr(datfile, "item"):
-                datfile = datfile.item()
-            datfile = str(datfile)
-        except Exception:
-            return
-
-        local_path = self.filecache.parent / datfile
-        if local_path.exists():
-            return
-
-        base_uri = self._raw_uri.rsplit("/", 1)[0]
-        fdt_uri = f"{base_uri}/{datfile}"
-        try:
-            downloader.download_s3_file(fdt_uri, local_path, filesystem=filesystem)
-            logger.info("Downloaded embedded .fdt companion: %s", datfile)
-        except (FileNotFoundError, PermissionError):
-            # NEMAR returns 403 (PermissionError) for missing keys when
-            # anonymous ListBucket is denied — see _download_companion_files.
-            logger.warning(
-                "Embedded .fdt %s not found on S3 for %s",
-                datfile,
-                self._raw_uri,
-            )
 
     def _ensure_ctf_directory_complete(self) -> None:
         """Verify a CTF ``.ds`` directory has the required internal files.
@@ -1759,9 +1661,7 @@ class EEGDashRaw(RawDataset):
             # placeholder (content never fetched), no header repair can
             # help — the binary data is simply not available.
             eeg_path = self.filecache.with_suffix(".eeg")
-            if _is_annex_placeholder(eeg_path) or (
-                eeg_path.exists() and eeg_path.stat().st_size == 0
-            ):
+            if _is_annex_placeholder(eeg_path):  # an empty file counts
                 raise DataIntegrityError(
                     message=(
                         f"BrainVision data file is a git-annex placeholder "
@@ -1815,10 +1715,8 @@ class EEGDashRaw(RawDataset):
                 )
                 raise
 
-            # Clamp any negative annotation durations to 0.  Some files
-            # (especially EEGLAB .set) produce annotations with negative
-            # durations that crash downstream MNE operations.
-            _clamp_negative_annotation_durations(self._raw)
+            # negative durations crash later crops (EEGLAB .set)
+            _clamp_negative_durations(self._raw.annotations)
             self._fill_derived_positions()
 
             # Validate that data is actually readable (catches corrupt/truncated
@@ -1893,10 +1791,16 @@ class EEGDashRaw(RawDataset):
         Runs under :func:`eegdash.io.tolerant`, the MNE fixes not yet released.
         A BrainVision header whose ``DataFile=``/``MarkerFile=`` name other files
         than the recording's own gets ``overrides`` (MNE 1.13) in ``extra_params``.
+        A FIF whose next split is missing raises (MNE-BIDS would read the splits
+        that are there, ``on_split_missing="warn"``), so :meth:`_load_raw`
+        downloads the continuation instead of returning part of the recording.
         """
-        if self.filecache is not None and self.filecache.suffix.lower() == ".vhdr":
+        suffix = self.filecache.suffix.lower() if self.filecache is not None else ""
+        if suffix == ".vhdr":
             if found := brainvision.overrides(self.filecache):
                 extra_params = {**(extra_params or {}), "overrides": found}
+        if suffix == ".fif":
+            extra_params = {"on_split_missing": "raise", **(extra_params or {})}
         with tolerant():
             return mne_bids.read_raw_bids(
                 bids_path=self.bidspath,
@@ -1992,19 +1896,20 @@ class EEGDashRaw(RawDataset):
           when it has keys for another datatype (e.g. ``EEGCoordinateSystem``
           in iEEG data). We (re-)generate a minimal ``coordsystem.json`` with
           the datatype-specific keys and retry.
-        - **SNIRF** metadata issues: regenerates ``channels.tsv`` /
-          ``scans.tsv`` and retries.
+        - **SNIRF** metadata issues: regenerates ``channels.tsv`` from the
+          file's channel names and retries.
         - **EEGLAB char-encoding** (``.set`` files with non-UTF char fields):
           ``scipy.io.loadmat`` raises ``TypeError: buffer is too small``.
           Retries with ``uint16_codec='latin-1'`` via ``extra_params``.
         - **Unrecoverable corruption** (Bad EDF, empty MEG data, corrupt
-          MAT/EEGLAB files with array errors, etc.): attempts EEGLAB fallback
-          for ``.set`` files and direct MNE reader before raising
+          MAT/EEGLAB files with array errors, etc.): attempts the epoch loader
+          for ``.set`` files and the direct MNE reader before raising
           ``DataIntegrityError``.
         - **participants.tsv subject mismatches**: repairs ``participant_id``
           values to match ``sub-*`` folder names and retries.
         - **Split FIF continuations missing locally**: derives the next split
-          key, downloads it from remote storage, and retries.
+          key, downloads it from remote storage, and retries. When it cannot,
+          reads the splits present with the sidecars (``on_split_missing="warn"``).
         - **Sidecar ``RecordingType: epoched``**: mne-bids refuses it; falls
           back to direct MNE reader (EEGLAB trials are concatenated).
         - **Invalid BIDS entity characters** (hyphens in task, etc.):
@@ -2012,17 +1917,15 @@ class EEGDashRaw(RawDataset):
         - **Non-numeric ``run`` entity** (e.g. ``run-5H``): MNE-BIDS rejects
           non-integer run values. Falls back to direct MNE reader for any
           file format.
-        - **CTF "Illegal date"** (numeric dash dates like 14-10-1925): patches
-          MNE's CTF date parser to try %d-%m-%Y and retries.
+        - **CTF "Illegal date"** (MNE reads %d-%m-%Y and English %d-%b-%Y):
+          patches its date parser to also read %m-%d-%Y, %Y-%m-%d and
+          non-English month names (14-Okt-1925), and retries.
         - **Empty/malformed channels.tsv** (KeyError: 'name'): removes empty
           files or renames the first column to 'name' and retries.
         - **Missing sidecars** (channels.tsv, events.tsv absent from S3):
           falls back to direct MNE reader.
         - **Split FIF** (record points to split-02+ file): direct MNE reader
           loads with ``on_split_missing="warn"`` so partial data is returned.
-        - **Bad record metadata** (e.g. ``.json`` extension, missing ``task``
-          entity): attempts direct MNE reader before raising
-          ``DataIntegrityError``.
         """
         if self._unsupported_bids_entities:
             logger.warning(
@@ -2103,15 +2006,6 @@ class EEGDashRaw(RawDataset):
 
                 # Unrecoverable patterns in RuntimeError
                 if any(p in msg for p in _UNRECOVERABLE_PATTERNS):
-                    # For .set files, try manual EEGLAB parser before giving up
-                    if self.filecache and self.filecache.suffix.lower() == ".set":
-                        try:
-                            return _load_raw_eeglab_fallback(
-                                self.filecache, bids_root=self.bids_root
-                            )
-                        except Exception as eeglab_err:
-                            logger.debug("EEGLAB fallback also failed: %s", eeglab_err)
-
                     # For supported formats, try direct MNE reader (bypasses BIDS)
                     if self.filecache:
                         try:
@@ -2128,35 +2022,6 @@ class EEGDashRaw(RawDataset):
                         issues=[msg],
                     ) from first_error
 
-                # Bad record metadata (e.g. .json extension, missing task entity).
-                # Match "task" in messages about required attributes, but
-                # exclude errors about other missing attributes (e.g.
-                # mne-bids 0.18.0 mentions "task" in its error template
-                # even when *subject* is the missing one).
-                if (
-                    "must contain" in msg
-                    and "task" in msg
-                    and "missing `subject`" not in msg
-                    and "missing `root`" not in msg
-                ):
-                    if self.filecache:
-                        logger.warning(
-                            "Missing 'task' entity in BIDSPath — "
-                            "falling back to direct reader."
-                        )
-                        try:
-                            return _load_raw_direct(self.filecache)
-                        except Exception as fallback_error:
-                            raise DataIntegrityError(
-                                message=f"Bad record metadata and direct reader failed: {msg}",
-                                record=self.record,
-                                issues=[msg, str(fallback_error)],
-                            ) from first_error
-                    raise DataIntegrityError(
-                        message=f"Bad record metadata: {msg}",
-                        record=self.record,
-                        issues=[msg],
-                    ) from first_error
                 raise
             except (
                 TypeError,
@@ -2182,14 +2047,22 @@ class EEGDashRaw(RawDataset):
                         current_split_key, current_split_path = split_download
                         continue
 
-                    # All download attempts failed — fall back to direct
-                    # reader which uses on_split_missing="warn" for .fif
-                    # files, loading only the available splits.
+                    # No continuation to download: read the splits present,
+                    # with the sidecars (MNE-BIDS's default), then without.
                     if self.filecache:
                         logger.warning(
                             "Split FIF continuation download failed — "
-                            "falling back to direct reader."
+                            "reading the splits present."
                         )
+                        try:
+                            return _attach_electrode_labels(
+                                self.filecache,
+                                self._read_raw_bids(
+                                    extra_params={"on_split_missing": "warn"}
+                                ),
+                            )
+                        except Exception as bids_err:
+                            logger.debug("Partial BIDS read failed: %s", bids_err)
                         try:
                             return _load_raw_direct(self.filecache)
                         except Exception as fallback_error:
@@ -2211,8 +2084,6 @@ class EEGDashRaw(RawDataset):
                     and self.filecache
                     and self.filecache.suffix.lower() == ".ds"
                 ):
-                    import mne
-
                     logger.warning(
                         "CTF no valid samples — retrying with system_clock='ignore'."
                     )
@@ -2309,13 +2180,6 @@ class EEGDashRaw(RawDataset):
                     first_error, (TypeError, AttributeError)
                 ):
                     if self.filecache and self.filecache.suffix.lower() == ".set":
-                        # Try EEGLAB fallback (manual parser)
-                        try:
-                            return _load_raw_eeglab_fallback(
-                                self.filecache, bids_root=self.bids_root
-                            )
-                        except Exception as eeglab_err:
-                            logger.debug("EEGLAB fallback failed: %s", eeglab_err)
                         # Try epoch loader (file may be epoched but MNE-BIDS
                         # failed before detecting trials, e.g. missing chanlocs)
                         try:
@@ -2512,13 +2376,10 @@ class EEGDashRaw(RawDataset):
         raise first_error
 
     def _retry_with_ctf_date_patch(self, first_error: Exception) -> BaseRaw:
-        """Retry CTF read after patching MNE to accept numeric dash dates (e.g. 14-10-1925)."""
-        orig = ctf_info._convert_time
-        try:
-            ctf_info._convert_time = partial(_convert_time_with_numeric_dash, orig=orig)
+        """Retry CTF read with MNE's date parser extended (month-first, ISO, localized months)."""
+        convert = partial(_convert_time_with_numeric_dash, orig=ctf_info._convert_time)
+        with mock.patch.object(ctf_info, "_convert_time", convert):
             return self._read_raw_bids()
-        finally:
-            ctf_info._convert_time = orig
 
     def _retry_with_ctf_truncated_fix(self, first_error: Exception) -> BaseRaw:
         """Retry CTF read with a tolerant sample-info parser.
@@ -2528,22 +2389,14 @@ class EEGDashRaw(RawDataset):
         the trial size")``. This method patches
         ``mne.io.ctf.ctf._get_sample_info`` to read the whole trials only.
         """
-        import mne.io.ctf.ctf as _ctf_mod
-
-        _orig_fn = _ctf_mod._get_sample_info
-        tolerant = _make_tolerant_get_sample_info(_orig_fn)
-        _ctf_mod._get_sample_info = tolerant
-        try:
-            import mne
-
+        sample_info = _make_tolerant_get_sample_info(ctf_reader._get_sample_info)
+        with mock.patch.object(ctf_reader, "_get_sample_info", sample_info):
             return mne.io.read_raw_ctf(
                 str(self.filecache),
                 system_clock="ignore",
                 preload=False,
                 verbose="ERROR",
             )
-        finally:
-            _ctf_mod._get_sample_info = _orig_fn
 
     def _retry_without_projectors(self, first_error: Exception) -> BaseRaw:
         """Fall back to a direct reader and strip projectors.
@@ -2602,13 +2455,12 @@ class EEGDashRaw(RawDataset):
         """
         if self._raw is not None:
             return self._raw.info
-        import mne
-
         ch_names = list(self.record.get("channel_names") or []) or [
             f"ch{i}" for i in range(int(self.record.get("nchans") or 1))
         ]
         ch_type = (self.record.get("datatype") or "misc").lower()
-        if ch_type not in _MNE_CHANNEL_TYPES:
+        # BIDS datatypes such as ieeg, meg or nirs are no MNE channel type
+        if ch_type not in mne.io.get_channel_type_constants():
             ch_type = "misc"
         return mne.create_info(
             ch_names=ch_names,

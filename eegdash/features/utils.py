@@ -12,7 +12,7 @@ The module provides the following functions:
 
 """
 
-import copy
+import inspect
 from collections.abc import Callable
 from typing import Any, Dict, List
 
@@ -30,66 +30,12 @@ from braindecode.datasets.base import (
 
 from .datasets import FeaturesConcatDataset, FeaturesDataset
 from .extractors import FeatureExtractor
-from .output_types import SignalOutputType
+from .output_types import AsInputOutputType, SignalOutputType
 
 __all__ = [
     "extract_features",
     "fit_feature_extractors",
 ]
-
-
-def _get_record_metadata(win_ds: EEGWindowsDataset) -> dict:
-    """Get record metadata.
-
-    Parameters
-    ----------
-    win_ds : EEGWindowsDataset
-        A braindecode windowed EEG dataset.
-
-    Returns
-    -------
-    dict
-        Record metadata, including:
-
-        - info : MNE's record info.
-        - description : braindecode's dataset description.
-
-    """
-    return {
-        "info": win_ds.raw.info,
-        "description": win_ds.description,
-    }
-
-
-def _get_batch_metadata(
-    win_ds: EEGWindowsDataset, X: np.ndarray, crop_inds: list
-) -> dict:
-    """Get batch metadata.
-
-    Parameters
-    ----------
-    win_ds : EEGWindowsDataset
-        A braindecode windowed EEG dataset.
-    X : ndarray
-        A batch of EEG windows.
-    crop_inds : list of tuples
-        a tuple of `(i_window_in_trial, i_start_in_trial, i_stop_in_trial)` for each
-        sample in the batch.
-
-    Returns
-    -------
-    dict
-        Batch metadata, including:
-
-        - batch_size : the number of samples in the batch.
-        - crop_inds : a tuple of `(i_window_in_trial, i_start_in_trial, i_stop_in_trial)`
-           for each sample in the batch.
-
-    """
-    return {
-        "batch_size": X.shape[0],
-        "crop_inds": crop_inds,
-    }
 
 
 def _get_feature_extractor_from_parameter(
@@ -118,19 +64,49 @@ def _get_feature_extractor_from_parameter(
         features = dict(enumerate(features))
     if not isinstance(features, FeatureExtractor):
         features = FeatureExtractor(features)
-    if hasattr(features, "parent_extractor_type"):
-        for pt in features.parent_extractor_type:
-            if issubclass(pt, SignalOutputType):
-                return features
-    try:
-        features._validate_execution_tree(parent_type=SignalOutputType)
-    except TypeError as e:
-        raise TypeError(
-            f"extract_features requires a FeatureExtractor whose top-level input is "
-            f"raw EEG (SignalOutputType). The validation failed because: {e}. "
-            f"Wrap your extractor in another FeatureExtractor without a preprocessor, "
-            f"or verify @feature_predecessor annotations."
-        ) from e
+    parent_types = getattr(features, "parent_extractor_type", None)
+    if parent_types is None:
+        # the preprocessor declares no input: check the children accept raw EEG
+        try:
+            features._validate_execution_tree(parent_type=SignalOutputType)
+        except TypeError as e:
+            raise TypeError(
+                f"extract_features requires a FeatureExtractor whose top-level input "
+                f"is raw EEG (SignalOutputType). The validation failed because: {e}. "
+                f"Wrap your extractor in another FeatureExtractor without a "
+                f"preprocessor, or verify @feature_predecessor annotations."
+            ) from e
+        return features
+    # raw EEG is a SignalOutputType, so a parent type it subclasses accepts it
+    # (None is the raw signal); an as-input preprocessor outputs its raw input
+    if any(
+        pt is None
+        or (
+            inspect.isclass(pt)
+            and (issubclass(SignalOutputType, pt) or issubclass(pt, AsInputOutputType))
+        )
+        for pt in parent_types
+    ):
+        return features
+    expected = [getattr(pt, "__name__", repr(pt)) for pt in parent_types]
+    raise TypeError(
+        f"extract_features requires a FeatureExtractor whose top-level input is raw "
+        f"EEG (SignalOutputType), but its preprocessor expects the output of one of "
+        f"{expected}. Nest it in a FeatureExtractor whose preprocessor produces that "
+        f"input."
+    )
+
+
+def _batches(win_ds: EEGWindowsDataset | WindowsDataset, batch_size: int):
+    """Yield ``(X, y, crop_inds, _metadata)`` for consecutive window batches.
+
+    ``X`` is a NumPy array; ``_metadata`` holds the recording ``info`` and
+    ``description`` and the batch's ``batch_size`` and ``crop_inds``.
+    """
+    batch_metadata = {"info": win_ds.raw.info, "description": win_ds.description}
+    for X, y, crop_inds in DataLoader(win_ds, batch_size=batch_size, shuffle=False):
+        batch_metadata.update(batch_size=X.shape[0], crop_inds=crop_inds)
+        yield X.numpy(), y, crop_inds, batch_metadata
 
 
 def _extract_features_from_windowsdataset(
@@ -168,35 +144,28 @@ def _extract_features_from_windowsdataset(
     """
     metadata = win_ds.metadata
     if not win_ds.targets_from == "metadata":
-        metadata = copy.deepcopy(metadata)
-        metadata["orig_index"] = metadata.index
-        metadata.set_index(
+        # a new frame: the targets written below must not reach win_ds.metadata
+        metadata = metadata.set_index(
             ["i_window_in_trial", "i_start_in_trial", "i_stop_in_trial"],
             drop=False,
-            inplace=True,
         )
-    win_dl = DataLoader(win_ds, batch_size=batch_size, shuffle=False, drop_last=False)
+        # braindecode's target column is int64; pandas 3 refuses float y in it
+        metadata["target"] = metadata["target"].astype(object)
     features_dict = dict()
-    batch_metadata = _get_record_metadata(win_ds)
-    for X, y, crop_inds in win_dl:
-        X = X.numpy()
+    for X, y, crop_inds, batch_metadata in _batches(win_ds, batch_size):
         if hasattr(y, "tolist"):
             y = y.tolist()
-        batch_metadata.update(_get_batch_metadata(win_ds, X, crop_inds))
-        win_dict = dict()
-        win_dict.update(feature_extractor(X, _metadata=batch_metadata))
+        win_dict = feature_extractor(X, _metadata=batch_metadata)
         if not win_ds.targets_from == "metadata":
             # Convert transposed crop_inds from DataLoader to list of tuples for MultiIndex
             crop_inds_tuples = list(zip(*[idx.tolist() for idx in crop_inds]))
             metadata.loc[crop_inds_tuples, "target"] = y
         for k, v in win_dict.items():
-            if k not in features_dict:
-                features_dict[k] = []
-            features_dict[k].extend(v)
+            features_dict.setdefault(k, []).extend(v)
     features_df = pd.DataFrame(features_dict)
     if not win_ds.targets_from == "metadata":
-        metadata.reset_index(drop=True, inplace=True)
-        metadata.drop("orig_index", axis=1, inplace=True, errors="ignore")
+        metadata = metadata.reset_index(drop=True)
+        metadata["target"] = metadata["target"].infer_objects()
 
     return FeaturesDataset(
         features_df,
@@ -302,12 +271,7 @@ def fit_feature_extractors(
         total=len(concat_dataset.datasets),
         desc="Fitting feature extractors",
     ):
-        win_dl = DataLoader(
-            win_ds, batch_size=batch_size, shuffle=False, drop_last=False
-        )
-        batch_metadata = _get_record_metadata(win_ds)
-        for X, y, crop_inds in win_dl:
-            batch_metadata.update(_get_batch_metadata(win_ds, X, crop_inds))
-            features.partial_fit(X.numpy(), y=np.array(y), _metadata=batch_metadata)
+        for X, y, _, batch_metadata in _batches(win_ds, batch_size):
+            features.partial_fit(X, y=np.array(y), _metadata=batch_metadata)
     features.fit()
     return features

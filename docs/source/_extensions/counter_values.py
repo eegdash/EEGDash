@@ -96,8 +96,20 @@ def _compute_dataset_counter_defaults() -> dict[str, int]:
 _DATASET_COUNTER_DEFAULTS = _compute_dataset_counter_defaults()
 
 
+_FALLBACK_COUNTS: dict[str, int] = {
+    "datasets": 985,
+    "subjects": 49_382,
+    "recording": 315_515,
+    "duration_hours": 0,
+    "modalities": 5,
+    "sources": 2,
+}
+
+
 def _format_counter(key: str) -> str:
-    value = _DATASET_COUNTER_DEFAULTS.get(key, 0)
+    value = _DATASET_COUNTER_DEFAULTS.get(key)
+    if not value:
+        value = _FALLBACK_COUNTS.get(key, 0)
     if isinstance(value, (int, float)):
         if isinstance(value, float) and not value.is_integer():
             return f"{value:,.2f}"
@@ -105,18 +117,32 @@ def _format_counter(key: str) -> str:
     return str(value)
 
 
+def _format_rounded_plus(key: str, step: int) -> str:
+    raw = _DATASET_COUNTER_DEFAULTS.get(key) or _FALLBACK_COUNTS.get(key, 0)
+    try:
+        n = int(float(raw))
+    except (TypeError, ValueError):
+        n = _FALLBACK_COUNTS.get(key, 0)
+    floored = (n // step) * step if n >= step else n
+    return f"{floored:,}+"
+
+
 _DATASET_COUNTER_PLACEHOLDERS = {
     "|datasets_total|": _format_counter("datasets"),
+    "|datasets_plus|": _format_rounded_plus("datasets", 50),
     "|subjects_total|": _format_counter("subjects"),
+    "|subjects_plus|": _format_rounded_plus("subjects", 1000),
     "|recording_total|": _format_counter("recording"),
     "|duration_hours|": _format_counter("duration_hours"),
     "|modalities_total|": _format_counter("modalities"),
     "|sources_total|": _format_counter("sources"),
 }
 
+_COUNTER_TARGET_DOCS = frozenset({"dataset_summary", "index"})
+
 
 def _inject_counter_values(app, docname, source) -> None:
-    if docname != "dataset_summary":
+    if docname not in _COUNTER_TARGET_DOCS:
         return
 
     text = source[0]

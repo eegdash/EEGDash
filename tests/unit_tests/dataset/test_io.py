@@ -1,7 +1,6 @@
 import json
 import warnings
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import mne
@@ -12,7 +11,6 @@ from scipy.io.matlab import MatWriteWarning
 
 from eegdash.dataset.io import (
     _convert_time_with_numeric_dash,
-    _deduplicate_channel_names,
     _eeglab_ch_names_from_eeg,
     _eeglab_fdt_path,
     _eeglab_get_first_eeg,
@@ -22,7 +20,6 @@ from eegdash.dataset.io import (
     _generate_vhdr_from_metadata,
     _load_raw_eeglab_alleeg,
     _load_raw_from_eeglab_epochs,
-    _parse_set_metadata,
     _read_bids_channels_tsv,
     _repair_channels_tsv,
     _warn_no_coordsystem,
@@ -124,61 +121,19 @@ def test_io_error_handling(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "chanlocs,expected_names",
-    [
-        (
-            [SimpleNamespace(labels="Fp1"), SimpleNamespace(labels="Fp2")],
-            ["Fp1", "Fp2"],
-        ),
-        (SimpleNamespace(labels="Cz"), ["Cz"]),
-    ],
-    ids=["iterable_chanlocs", "single_chanloc"],
-)
-def test_parse_set_metadata_chanloc_variants(tmp_path, chanlocs, expected_names):
-    """Extract channel names from iterable and scalar chanloc variants."""
-    eeg = SimpleNamespace(
-        srate=np.array([256.0]),
-        nbchan=np.array([len(expected_names)]),
-        pnts=np.array([4]),
-        chanlocs=chanlocs,
-        data=np.ones((len(expected_names), 4), dtype=np.float64),
-    )
-    with patch("scipy.io.loadmat", return_value={"EEG": eeg}):
-        meta = _parse_set_metadata(tmp_path / "dummy.set")
-
-    assert meta["srate"] == 256.0
-    assert meta["nbchan"] == len(expected_names)
-    assert meta["pnts"] == 4
-    assert meta["ch_names"] == expected_names
-    assert meta["data"].dtype == np.float32
-
-
-@pytest.mark.parametrize("missing_field", ["srate", "nbchan", "pnts"])
-def test_parse_set_metadata_missing_required_fields(tmp_path, missing_field):
-    """Missing required EEG fields raise ValueError with a clear message."""
-    eeg = SimpleNamespace(
-        srate=np.array([256.0]),
-        nbchan=np.array([2]),
-        pnts=np.array([10]),
-        chanlocs=None,
-    )
-    setattr(eeg, missing_field, None)
-
-    with patch("scipy.io.loadmat", return_value={"EEG": eeg}):
-        with pytest.raises(
-            ValueError, match=f"Missing required field '{missing_field}'"
-        ):
-            _parse_set_metadata(tmp_path / "dummy.set")
-
-
-@pytest.mark.parametrize(
     "rows,expected",
     [
         ("Fz\tEEG\tuV\nEOG1\tEOG\tuV\n", (["Fz", "EOG1"], ["eeg", "eog"])),
         ("A1\tXYZ\tuV\nA2\t\t\n", (["A1", "A2"], ["eeg", "eeg"])),
         (" \tEEG\tuV\n", None),
+        ("Fz\tEEG\nEOG1\tEOG\tuV\tx\n", (["Fz", "EOG1"], ["eeg", "eog"])),
     ],
-    ids=["known_types", "unknown_or_empty_type_fallback", "blank_names_dropped"],
+    ids=[
+        "known_types",
+        "unknown_or_empty_type_fallback",
+        "blank_names_dropped",
+        "ragged_rows_read",
+    ],
 )
 def test_read_bids_channels_tsv_parametrized(tmp_path, rows, expected):
     """BIDS channel parsing maps types and drops empty-name rows."""
@@ -206,7 +161,7 @@ def test_generate_vhdr_from_metadata_success(tmp_path):
     assert "NumberOfChannels=4" in content
     assert "SamplingInterval=2000" in content  # 1_000_000 / 500
     assert "Ch1=Fp1,,0.1,µV" in content
-    # no stub .vmrk: MNE 1.13 reads a missing marker file as no annotations
+    # no stub .vmrk: MNE 1.14 reads a missing marker file as no annotations
     assert not (tmp_path / "sub-01_task-rest_eeg.vmrk").exists()
 
 
@@ -328,6 +283,21 @@ def test_warn_no_coordsystem_writes_nothing(tmp_path):
     assert log.warning.call_args.args[1:] == ("ds1", "sub-01_task-rest_ieeg.vhdr")
 
 
+@pytest.mark.parametrize(
+    "rows", ["Ch1\tn/a\tn/a\tn/a\n", "Ch1\t0\t0\t0\n", ""], ids=["n/a", "zeros", "none"]
+)
+def test_warn_no_coordsystem_silent_without_positions(tmp_path, rows):
+    """ds004944, on004819: electrodes.tsv without positions has nothing to skip."""
+    ieeg_dir = tmp_path / "sub-01" / "ieeg"
+    ieeg_dir.mkdir(parents=True)
+    (ieeg_dir / "sub-01_electrodes.tsv").write_text("name\tx\ty\tz\n" + rows)
+
+    with patch("eegdash.dataset.io.logger") as log:
+        _warn_no_coordsystem(_bp(tmp_path, "ieeg"), "ds1")
+
+    log.warning.assert_not_called()
+
+
 def test_warn_no_coordsystem_keeps_correct_keys_ieeg(tmp_path):
     """coordsystem.json with correct iEEG keys in ieeg dir is left unchanged."""
     ieeg_dir = tmp_path / "sub-01" / "ieeg"
@@ -344,155 +314,6 @@ def test_warn_no_coordsystem_keeps_correct_keys_ieeg(tmp_path):
 
     assert coordsystem.read_text() == original_content
     assert len(list(ieeg_dir.iterdir())) == 2
-
-
-# Tests for TSV decimal separator repair
-
-
-# ── EEGLAB fallback loader tests ──────────────────────────────────────
-
-
-def _create_minimal_set_fdt(tmp_path, n_channels=3, n_samples=100, sfreq=256.0):
-    """Helper: create a minimal .set + .fdt pair for testing."""
-    import numpy as np
-
-    set_path = tmp_path / "test.set"
-    fdt_path = tmp_path / "test.fdt"
-
-    # Create data and write .fdt
-    data = np.random.randn(n_channels, n_samples).astype(np.float32)
-    data.tofile(str(fdt_path))
-
-    # Build a minimal EEG struct as a dict of numpy arrays (scipy-compatible)
-    eeg = {
-        "srate": np.array([[sfreq]]),
-        "nbchan": np.array([[n_channels]]),
-        "pnts": np.array([[n_samples]]),
-        "datfile": np.array(["test.fdt"]),
-        "data": np.array(["test.fdt"]),
-    }
-
-    _savemat_without_matwritewarning(set_path, {"EEG": eeg})
-    return set_path, fdt_path, data
-
-
-def test_load_raw_eeglab_fallback_with_fdt(tmp_path):
-    """Fallback loader reads .set metadata + .fdt binary and returns RawArray."""
-    from eegdash.dataset.io import _load_raw_eeglab_fallback
-
-    set_path, _, data = _create_minimal_set_fdt(
-        tmp_path, n_channels=3, n_samples=100, sfreq=256.0
-    )
-
-    raw = _load_raw_eeglab_fallback(set_path)
-
-    assert raw.info["sfreq"] == 256.0
-    assert len(raw.ch_names) == 3
-    assert raw.n_times == 100
-    # Default channel names when no chanlocs
-    assert raw.ch_names == ["EEG001", "EEG002", "EEG003"]
-
-
-def test_load_raw_eeglab_fallback_with_bids_channels(tmp_path):
-    """Channel names/types from BIDS channels.tsv take priority."""
-    from eegdash.dataset.io import _load_raw_eeglab_fallback
-
-    set_path, _, _ = _create_minimal_set_fdt(
-        tmp_path, n_channels=3, n_samples=100, sfreq=256.0
-    )
-
-    # Write a channels.tsv sidecar
-    channels_tsv = tmp_path / "sub-01_task-rest_channels.tsv"
-    channels_tsv.write_text(
-        "name\ttype\tunits\nFz\tEEG\tuV\nCz\tEEG\tuV\nEOG1\tEOG\tuV\n"
-    )
-
-    raw = _load_raw_eeglab_fallback(set_path)
-
-    assert raw.ch_names == ["Fz", "Cz", "EOG1"]
-    assert raw.get_channel_types() == ["eeg", "eeg", "eog"]
-
-
-def test_load_raw_eeglab_fallback_no_data_raises(tmp_path):
-    """Raises ValueError when no .fdt and no embedded data."""
-    import numpy as np
-
-    from eegdash.dataset.io import _load_raw_eeglab_fallback
-
-    set_path = tmp_path / "test.set"
-
-    eeg = {
-        "srate": np.array([[256.0]]),
-        "nbchan": np.array([[3]]),
-        "pnts": np.array([[100]]),
-        "datfile": np.array([""]),
-        "data": np.array(["test.fdt"]),
-    }
-    _savemat_without_matwritewarning(set_path, {"EEG": eeg})
-
-    with pytest.raises(ValueError, match="No data source"):
-        _load_raw_eeglab_fallback(set_path)
-
-
-def test_load_raw_eeglab_fallback_size_mismatch_raises(tmp_path):
-    """Raises ValueError when .fdt size doesn't match metadata."""
-    import numpy as np
-
-    from eegdash.dataset.io import _load_raw_eeglab_fallback
-
-    set_path = tmp_path / "test.set"
-    fdt_path = tmp_path / "test.fdt"
-
-    # Write wrong-sized .fdt (too small)
-    np.zeros(10, dtype=np.float32).tofile(str(fdt_path))
-
-    eeg = {
-        "srate": np.array([[256.0]]),
-        "nbchan": np.array([[3]]),
-        "pnts": np.array([[100]]),
-        "datfile": np.array(["test.fdt"]),
-        "data": np.array(["test.fdt"]),
-    }
-    _savemat_without_matwritewarning(set_path, {"EEG": eeg})
-
-    with pytest.raises(ValueError, match="FDT size mismatch"):
-        _load_raw_eeglab_fallback(set_path)
-
-
-@pytest.mark.parametrize(
-    "embedded_data,expected_shape,raises",
-    [
-        (np.arange(6, dtype=np.float32).reshape(2, 3), (2, 3), False),
-        (np.arange(6, dtype=np.float32), (2, 3), False),
-        (np.arange(5, dtype=np.float32), None, True),
-    ],
-    ids=["already_2d", "reshape_1d", "shape_mismatch_raises"],
-)
-def test_load_raw_eeglab_fallback_embedded_data_paths(
-    tmp_path, embedded_data, expected_shape, raises
-):
-    """Embedded .set data path handles reshape and mismatch cases."""
-    from eegdash.dataset.io import _load_raw_eeglab_fallback
-
-    set_path = tmp_path / "embedded.set"
-    set_path.write_text("placeholder")
-
-    meta = {
-        "nbchan": 2,
-        "pnts": 3,
-        "srate": 128.0,
-        "ch_names": ["Fz", "Cz"],
-        "data": embedded_data,
-    }
-
-    with patch("eegdash.dataset.io._parse_set_metadata", return_value=meta):
-        if raises:
-            with pytest.raises(ValueError, match="Embedded data shape"):
-                _load_raw_eeglab_fallback(set_path)
-        else:
-            raw = _load_raw_eeglab_fallback(set_path)
-            assert raw.get_data().shape == expected_shape
-            assert raw.ch_names == ["Fz", "Cz"]
 
 
 # ---------- _repair_channels_tsv ----------
@@ -777,6 +598,9 @@ def test_load_raw_from_eeglab_epochs_concatenates(tmp_path):
     assert raw.n_times == n_epochs * n_times
     assert "3 epochs" in raw.info["description"]
     assert raw.ch_names == ["Fz", "Cz"]
+    # epoch after epoch, per channel
+    continuous = data.transpose(1, 0, 2).reshape(n_channels, -1)
+    np.testing.assert_array_equal(raw.get_data(), continuous)
 
     # Verify annotations are recalculated for concatenated timeline
     assert len(raw.annotations) == n_epochs
@@ -791,36 +615,6 @@ def test_load_raw_from_eeglab_epochs_concatenates(tmp_path):
     # Verify all annotations fall within the raw duration
     raw_duration = raw.n_times / sfreq
     assert all(onset < raw_duration for onset in raw.annotations.onset)
-
-
-# ── _deduplicate_channel_names ────────────────────────────────────────
-
-
-def test_deduplicate_channel_names_no_duplicates():
-    """No-op when all names are already unique."""
-    names = ["Fp1", "Fp2", "Cz"]
-    assert _deduplicate_channel_names(names) == names
-
-
-def test_deduplicate_channel_names_all_same():
-    """All-same names get sequential suffixes."""
-    names = ["EEG", "EEG", "EEG"]
-    result = _deduplicate_channel_names(names)
-    assert result == ["EEG-0", "EEG-1", "EEG-2"]
-    assert len(set(result)) == 3
-
-
-def test_deduplicate_channel_names_mixed():
-    """Only duplicated names get suffixes; unique names are unchanged."""
-    names = ["Fp1", "Cz", "Fp1", "Oz", "Cz"]
-    result = _deduplicate_channel_names(names)
-    assert result == ["Fp1-0", "Cz-0", "Fp1-1", "Oz", "Cz-1"]
-    assert len(set(result)) == 5
-
-
-def test_deduplicate_channel_names_empty():
-    """Empty list returns empty list."""
-    assert _deduplicate_channel_names([]) == []
 
 
 def test_read_raw_mef_has_pymef(tmp_path):

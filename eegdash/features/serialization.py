@@ -76,8 +76,7 @@ def load_features_concat_dataset(
 
     if ids_to_load is None:
         # Get all subdirectories and sort them numerically
-        ids_to_load = [p.name for p in path.iterdir() if p.is_dir()]
-        ids_to_load = sorted(ids_to_load, key=lambda i: int(i))
+        ids_to_load = sorted((p.name for p in path.iterdir() if p.is_dir()), key=int)
     ids_to_load = [str(i) for i in ids_to_load]
 
     datasets = Parallel(n_jobs)(delayed(_load_parallel)(path, i) for i in ids_to_load)
@@ -112,15 +111,8 @@ def _load_parallel(path: Path, i: str) -> FeaturesDataset:
     """
     sub_dir = path / i
 
-    st_name_pattern = "{}-feat.safetensors"
-    st_file_name = st_name_pattern.format(i)
-    st_file_path = sub_dir / st_file_name
-
-    tensors = _load_safetensors(str(st_file_path))
-    features = pd.DataFrame(tensors)
-
-    description_file_path = sub_dir / "description.json"
-    description = pd.read_json(description_file_path, typ="series")
+    features = pd.DataFrame(_load_safetensors(str(sub_dir / f"{i}-feat.safetensors")))
+    description = pd.read_json(sub_dir / "description.json", typ="series")
 
     raw_info_file_path = sub_dir / "raw-info.fif"
     raw_info = None
@@ -131,7 +123,7 @@ def _load_parallel(path: Path, i: str) -> FeaturesDataset:
     window_kwargs = _load_kwargs_json("window_kwargs", sub_dir)
     window_preproc_kwargs = _load_kwargs_json("window_preproc_kwargs", sub_dir)
     features_kwargs = _load_kwargs_json("features_kwargs", sub_dir)
-    metadata = pd.read_pickle(path / i / "metadata_df.pkl")
+    metadata = pd.read_pickle(sub_dir / "metadata_df.pkl")
 
     dataset = FeaturesDataset(
         features,
@@ -179,9 +171,7 @@ def _func_from_dict(func_dict: dict) -> FunctionType | partial:
             f"Close matches: {close if close else 'none'}."
         )
     if "args" in func_dict or "kwargs" in func_dict:
-        func_args = func_dict["args"] if "args" in func_dict else []
-        func_kwargs = func_dict["kwargs"] if "kwargs" in func_dict else {}
-        func = partial(func, *func_args, **func_kwargs)
+        func = partial(func, *func_dict.get("args", []), **func_dict.get("kwargs", {}))
     return func
 
 
@@ -285,9 +275,6 @@ def load_feature_extractor_from_json(path: str | Path) -> FeatureExtractor:
     """
     import json
 
-    # Verify work with a pathlib.Path
-    path = Path(path)
-
     with open(path, "r") as file:
         fe_dict = json.load(file)
 
@@ -316,9 +303,6 @@ def load_feature_extractor_from_yaml(path: str | Path) -> FeatureExtractor:
 
     """
     import yaml
-
-    # Verify work with a pathlib.Path
-    path = Path(path)
 
     with open(path, "r") as file:
         fe_dict = yaml.safe_load(file)

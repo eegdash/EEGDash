@@ -6,7 +6,6 @@ feature functions so users can import them directly from
 """
 
 from .avalanches import (
-    StandardizedSignalType,
     avalanche_alpha_exponent,
     avalanche_bin_preprocessor,
     avalanche_branching_parameter,
@@ -55,6 +54,7 @@ from .pick import (
     pick_channels_preprocessor,
 )
 from .signal import (
+    StandardizedSignalType,
     signal_bandpass_filter_preprocessor,
     signal_decorrelation_time,
     signal_envelope_preprocessor,
@@ -68,6 +68,8 @@ from .signal import (
     signal_quantile,
     signal_root_mean_square,
     signal_skewness,
+    signal_standardize_mad_preprocessor,
+    signal_standardize_preprocessor,
     signal_std,
     signal_variance,
     signal_zero_crossings,
@@ -91,9 +93,6 @@ from .utils import preprocessor_as_feature
 
 __all__ = [
     # Avalanches
-    "StandardizedSignalType",
-    "avalanche_standardize_preprocessor",
-    "avalanche_standardize_mad_preprocessor",
     "avalanche_events_preprocessor",
     "avalanche_bin_preprocessor",
     "avalanche_detect_preprocessor",
@@ -136,6 +135,13 @@ __all__ = [
     "pick_channel_pairs_preprocessor",
     "pick_channels_preprocessor",
     # Signal
+    "StandardizedSignalType",
+    "signal_standardize_preprocessor",
+    "signal_standardize_mad_preprocessor",
+    # Legacy aliases of the two standardizers above, kept for backwards
+    # compatibility: they moved here from the avalanches module.
+    "avalanche_standardize_preprocessor",
+    "avalanche_standardize_mad_preprocessor",
     "signal_bandpass_filter_preprocessor",
     "signal_envelope_preprocessor",
     "signal_mean",

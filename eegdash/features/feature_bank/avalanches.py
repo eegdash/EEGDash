@@ -36,6 +36,15 @@ The Deviation from Criticality Coefficient (DCC) combines three exponents and
 therefore cannot be a node in the extraction graph. It ships instead as the
 post-processing function :func:`avalanche_dcc`, which is applied to the
 `~eegdash.features.datasets.FeaturesDataset` produced after feature extraction.
+
+Standardization
+---------------
+The per-channel standardizers this module is built on now live in
+:mod:`eegdash.features.feature_bank.signal` as
+:func:`~eegdash.features.feature_bank.signal.signal_standardize_preprocessor` and
+:func:`~eegdash.features.feature_bank.signal.signal_standardize_mad_preprocessor`,
+since other feature families need them too. ``avalanche_standardize_preprocessor``
+and ``avalanche_standardize_mad_preprocessor`` remain here as aliases.
 """
 
 import difflib
@@ -44,15 +53,17 @@ import warnings
 import numpy as np
 import scipy.ndimage as ndi
 from scipy.optimize import minimize_scalar
-from scipy.stats import median_abs_deviation
 
 from ..decorators import (
     feature_predecessor,
     metadata_preprocessor,
     multivariate_feature,
-    preprocessor_output_type,
 )
-from ..output_types import SignalOutputType
+from .signal import (
+    StandardizedSignalType,
+    signal_standardize_mad_preprocessor,
+    signal_standardize_preprocessor,
+)
 
 __all__ = [
     "StandardizedSignalType",
@@ -69,21 +80,17 @@ __all__ = [
     "avalanche_dcc",
 ]
 
+#: Backwards-compatible aliases. These preprocessors moved to :mod:`.signal`
+#: and were renamed ``signal_standardize*``; the original names stay exported
+#: here so existing code and saved feature configurations keep working.
+avalanche_standardize_preprocessor = signal_standardize_preprocessor
+avalanche_standardize_mad_preprocessor = signal_standardize_mad_preprocessor
+
 #: Structuring element connecting voxels along the time axis only, so that
 #: :func:`scipy.ndimage.label` never merges threshold crossings that occur on
 #: different channels or in different windows.
 _CHANNEL_AXIS_FILTER = np.zeros((3, 3, 3), dtype=np.int8)
 _CHANNEL_AXIS_FILTER[1, 1, :] = 1
-
-
-class StandardizedSignalType(SignalOutputType):
-    r"""Output type for a per-channel standardized signal.
-
-    Marks the output of :func:`avalanche_standardize_preprocessor` and
-    :func:`avalanche_standardize_mad_preprocessor` so that the two are
-    interchangeable parents.
-
-    """
 
 
 def _nll(
@@ -268,75 +275,6 @@ def _avalanche_sizes_durations(bins, starts, ends):
     sizes = cumulative[ends + 1] - cumulative[starts]
     durations = (ends - starts + 1).astype(np.intp)
     return sizes, durations
-
-
-@feature_predecessor()
-@preprocessor_output_type(StandardizedSignalType)
-def avalanche_standardize_preprocessor(x, /, *, epsilon=1e-10):
-    r"""Standardize each channel by z-scoring it over time.
-
-    Calculated as:
-
-    .. math:: z = \frac{x - \mu}{\sigma}
-
-    where :math:`\mu` and :math:`\sigma` are taken over the time axis of each
-    channel independently.
-
-    Parameters
-    ----------
-    x : ndarray
-        The input signal (shape: batch, channels, time).
-    epsilon : float, optional
-        Value substituted for a zero standard deviation to avoid dividing by
-        zero on flat channels (default: 1e-10).
-
-    Returns
-    -------
-    ndarray
-        The standardized signal. Shape is ``x.shape``.
-
-    See Also
-    --------
-    avalanche_standardize_mad_preprocessor : Robust alternative.
-
-    """
-    mu = x.mean(axis=-1, keepdims=True)
-    sigma = x.std(axis=-1, keepdims=True)
-    sigma = np.where(sigma == 0, epsilon, sigma)
-    return (x - mu) / sigma
-
-
-@feature_predecessor()
-@preprocessor_output_type(StandardizedSignalType)
-def avalanche_standardize_mad_preprocessor(x, /, *, epsilon=1e-10):
-    r"""Standardize each channel by its median absolute deviation.
-
-    Calculated as:
-
-    .. math:: z = \frac{x - \mathrm{median}(x)}{\mathrm{MAD}(x)}
-
-    Parameters
-    ----------
-    x : ndarray
-        The input signal (shape: batch, channels, time).
-    epsilon : float, optional
-        Value substituted for a zero MAD to avoid dividing by zero on flat
-        channels (default: 1e-10).
-
-    Returns
-    -------
-    ndarray
-        The standardized signal. Shape is ``x.shape``.
-
-    See Also
-    --------
-    avalanche_standardize_preprocessor : Standard z-score.
-
-    """
-    median = np.median(x, axis=-1, keepdims=True)
-    robust_sd = median_abs_deviation(x, axis=-1, scale="normal")[..., None]
-    robust_sd = np.where(robust_sd == 0, epsilon, robust_sd)
-    return (x - median) / robust_sd
 
 
 @feature_predecessor(StandardizedSignalType)

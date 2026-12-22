@@ -74,6 +74,8 @@ from .feature_bank import (  # Avalanches; Complexity; Connectivity; CSP; Dimens
     signal_quantile,
     signal_root_mean_square,
     signal_skewness,
+    signal_standardize_mad_preprocessor,
+    signal_standardize_preprocessor,
     signal_std,
     signal_variance,
     signal_zero_crossings,
@@ -201,6 +203,8 @@ __all__ = [
     "pick_channel_pairs_preprocessor",
     "pick_channels_preprocessor",
     # Signal
+    "signal_standardize_preprocessor",
+    "signal_standardize_mad_preprocessor",
     "signal_bandpass_filter_preprocessor",
     "signal_envelope_preprocessor",
     "signal_mean",

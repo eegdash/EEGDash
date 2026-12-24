@@ -382,16 +382,9 @@ def _nemar_measured_hours() -> dict[str, float]:
 def save_summary_stats(df_raw: pd.DataFrame, aggregations: dict | None = None) -> None:
     """Calculate and save summary stats for the documentation cards.
 
-    Prefers the pre-computed ``aggregations`` block returned by the
-    ``/datasets/chart-data`` endpoint as the source of truth for the
-    per-column counts (datasets, subjects, recording files, sources,
-    modalities). The server computes these in a single MongoDB pass; the
-    client recomputation that used to live here produced identical
-    numbers (verified via parity check) but added a second source of
-    truth. ``duration_hours`` is not exposed in the server ``totals``
-    block today, so it is summed client-side over every dataset, using the
-    hours NEMAR measured where it measured every recording
-    (:func:`_nemar_measured_hours`) and the EEGDash value otherwise.
+    Use the same rows as the catalog for record counts and durations.
+    Server file counts include files that are not recordings. For legacy
+    snapshots without aggregations, retain the NEMAR duration fallback.
 
     When ``aggregations`` is missing keys (e.g. the chart-data endpoint
     fell back to ``/datasets/summary`` and returned ``{}``), the
@@ -417,15 +410,12 @@ def save_summary_stats(df_raw: pd.DataFrame, aggregations: dict | None = None) -
             pd.to_numeric(df_raw.get(n_subj_col, 0), errors="coerce").sum()
         )
 
-    # recording_total: prefer server. Server exposes this as totals.files
-    # (one entry per recorded file); the client equivalent was a sum over
-    # the n_records column, which the parity check confirmed matches.
-    recording_total = totals.get("files")
-    if recording_total is None:
-        n_rec_col = "n_records" if "n_records" in df_raw.columns else "records"
-        recording_total = int(
-            pd.to_numeric(df_raw.get(n_rec_col, 0), errors="coerce").sum()
-        )
+    n_rec_col = "n_records" if "n_records" in df_raw.columns else "records"
+    recording_total = (
+        pd.to_numeric(df_raw[n_rec_col], errors="coerce").sum()
+        if n_rec_col in df_raw
+        else totals.get("files", 0)
+    )
 
     # duration_hours: not in server totals; keep client-side. May appear
     # as total_duration_s (seconds) or duration_hours_total (hours).
@@ -435,11 +425,12 @@ def save_summary_stats(df_raw: pd.DataFrame, aggregations: dict | None = None) -
         own_hours = pd.to_numeric(df_raw["total_duration_s"], errors="coerce") / 3600
     else:
         own_hours = pd.Series(0.0, index=df_raw.index)
-    nemar_hours = _nemar_measured_hours()
-    ids = df_raw.get("dataset", pd.Series("", index=df_raw.index)).astype(str)
-    measured = ids.map(lambda i: nemar_hours.get(nemar_twin_of(i) or i))
-    duration_hours = int(round(measured.fillna(own_hours).fillna(0).sum()))
-    print(f"  duration_hours: {int(measured.notna().sum())} datasets from NEMAR")
+    if not totals:
+        nemar_hours = _nemar_measured_hours()
+        ids = df_raw.get("dataset", pd.Series("", index=df_raw.index)).astype(str)
+        measured = ids.map(lambda i: nemar_hours.get(nemar_twin_of(i) or i))
+        own_hours = measured.fillna(own_hours)
+    duration_hours = int(round(own_hours.sum()))
 
     # modalities_total: prefer server (one canonical bucket per recording
     # modality, e.g. EEG/MEG/IEEG/FNIRS/EMG). The client fallback
@@ -1098,8 +1089,8 @@ def main_from_api(
             "n_tasks": "Tasks",
             "n_sessions": "Sessions",
             "pathology": "Pathology",
-            "modality": "Modality",
-            "type": "Type",
+            "modality": "Perceptual modality",
+            "type": "Cognitive domain",
             "record modality": "Recording",
             "author_year": "Author (year)",
             "canonical_name": "Canonical",
@@ -1113,8 +1104,8 @@ def main_from_api(
             "Source",
             "Recording",
             "Pathology",
-            "Modality",
-            "Type",
+            "Perceptual modality",
+            "Cognitive domain",
             "Records",
             "Subjects",
             "Tasks",

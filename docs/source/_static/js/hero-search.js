@@ -33,6 +33,7 @@
   let fuse = null;
   let searchIndex = [];
   let dropdownEl = null;
+  let input;
   let selectedIndex = -1;
 
   // Utility: debounce function calls
@@ -48,7 +49,7 @@
   function escapeHtml(str) {
     const div = document.createElement('div');
     div.textContent = str;
-    return div.innerHTML;
+    return div.innerHTML.replace(/"/g, '&quot;');
   }
 
   // Highlight matched text with <mark> tags
@@ -88,12 +89,13 @@
     const wrapper = inputEl.closest('.hf-search-input-wrap') || inputEl.parentElement;
 
     const dropdown = document.createElement('div');
+    dropdown.id = 'hf-options';
     dropdown.className = 'hf-autocomplete-dropdown';
     dropdown.setAttribute('role', 'listbox');
     dropdown.setAttribute('aria-label', 'Search suggestions');
     dropdown.style.display = 'none';
 
-    wrapper.parentElement.insertBefore(dropdown, wrapper.nextSibling);
+    wrapper.appendChild(dropdown);
     return dropdown;
   }
 
@@ -130,10 +132,10 @@
     const stats = [];
     if (item.subjects) stats.push(`${item.subjects} subjects`);
     if (item.records) stats.push(`${item.records} recordings`);
-    if (item.size) stats.push(item.size);
+    if (item.size) stats.push(escapeHtml(item.size));
 
     return `
-      <a href="${escapeHtml(item.url)}"
+      <a href="${escapeHtml(item.url)}" id="hf-result-${index}" tabindex="-1"
          class="hf-autocomplete-item"
          role="option"
          data-index="${index}"
@@ -148,33 +150,35 @@
     `;
   }
 
-  // Render the dropdown with results
-  function renderDropdown(results, query) {
-    if (!dropdownEl) return;
+  function hideDropdown() {
+    dropdownEl.style.display = 'none';
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+    selectedIndex = -1;
+  }
 
-    if (!results.length || query.length < CONFIG.minChars) {
-      dropdownEl.style.display = 'none';
-      selectedIndex = -1;
-      return;
-    }
+  function renderDropdown(results, query) {
+    hideDropdown();
+    if (!results.length || document.activeElement !== input) return;
 
     const limited = results.slice(0, CONFIG.maxResults);
     const html = limited.map((r, i) => renderResult(r, i)).join('');
 
     const viewAllHtml = results.length > CONFIG.maxResults
-      ? `<a href="dataset_summary/table.html?q=${encodeURIComponent(query)}" class="hf-ac-view-all">
-           View all ${results.length} results →
+      ? `<a href="dataset_summary.html?q=${encodeURIComponent(query)}" tabindex="-1"
+           id="hf-result-${limited.length}" role="option" class="hf-ac-view-all">
+           Search the catalog table →
          </a>`
       : '';
 
     dropdownEl.innerHTML = html + viewAllHtml;
     dropdownEl.style.display = 'block';
-    selectedIndex = -1;
+    input.setAttribute('aria-expanded', 'true');
   }
 
   // Update keyboard selection
   function updateSelection(direction) {
-    const items = dropdownEl.querySelectorAll('.hf-autocomplete-item');
+    const items = dropdownEl.querySelectorAll('[role="option"]');
     if (!items.length) return;
 
     if (selectedIndex >= 0 && items[selectedIndex]) {
@@ -190,6 +194,7 @@
 
     items[selectedIndex].classList.add('hf-ac-selected');
     items[selectedIndex].setAttribute('aria-selected', 'true');
+    input.setAttribute('aria-activedescendant', items[selectedIndex].id);
     items[selectedIndex].scrollIntoView({ block: 'nearest' });
   }
 
@@ -208,11 +213,12 @@
   // Event handlers
   function handleInput(e) {
     const query = (e.target.value || '').trim();
+    hideDropdown();
     debouncedSearch(query);
   }
 
   function handleKeydown(e) {
-    if (!dropdownEl || dropdownEl.style.display === 'none') return;
+    if (e.isComposing || dropdownEl.style.display === 'none') return;
 
     switch (e.key) {
       case 'ArrowDown':
@@ -226,25 +232,22 @@
       case 'Enter':
         if (selectedIndex >= 0) {
           e.preventDefault();
-          const items = dropdownEl.querySelectorAll('.hf-autocomplete-item');
+          const items = dropdownEl.querySelectorAll('[role="option"]');
           if (items[selectedIndex]) {
             window.location.href = items[selectedIndex].href;
           }
         }
         break;
       case 'Escape':
-        dropdownEl.style.display = 'none';
-        selectedIndex = -1;
+        e.preventDefault();
+        hideDropdown();
         break;
     }
   }
 
   function handleBlur() {
     setTimeout(() => {
-      if (dropdownEl && !dropdownEl.contains(document.activeElement)) {
-        dropdownEl.style.display = 'none';
-        selectedIndex = -1;
-      }
+      if (document.activeElement !== input) hideDropdown();
     }, 200);
   }
 
@@ -258,23 +261,16 @@
   // Load search index from JSON
   async function loadSearchIndex() {
     try {
-      // Determine base path for static files
-      let basePath = '_static/dataset_generated/';
-
-      // Check if we're in a subdirectory
-      const pathParts = window.location.pathname.split('/');
-      const depth = pathParts.filter(p => p && !p.includes('.')).length;
-      if (depth > 0) {
-        basePath = '../'.repeat(depth) + basePath;
-      }
-
-      const response = await fetch(basePath + 'search_index.json');
+      const root = document.documentElement.dataset.content_root || '';
+      const response = await fetch(root + '_static/dataset_generated/search_index.json');
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      searchIndex = await response.json();
+      searchIndex = (await response.json()).filter(item =>
+        typeof item.url === 'string' && /^\/api\/dataset\/[\w.-]+\.html$/.test(item.url)
+      );
 
       if (typeof Fuse !== 'undefined') {
         fuse = new Fuse(searchIndex, CONFIG.fuseOptions);
-        console.log(`[EEGDash] Search index loaded: ${searchIndex.length} datasets`);
+        if (document.activeElement === input) performSearch(input.value.trim());
       } else {
         console.warn('[EEGDash] Fuse.js not loaded');
       }
@@ -287,14 +283,8 @@
   function initHeroSearch() {
     if (typeof document === 'undefined') return;
 
-    const input = document.querySelector('.hf-search-input, #hf-search-input');
+    input = document.querySelector('.hf-search-input, #hf-search-input');
     if (!input) return;
-
-    // Hide static suggestions (replaced by dynamic autocomplete)
-    const staticSuggest = document.querySelector('.hf-search-suggest');
-    if (staticSuggest) {
-      staticSuggest.style.display = 'none';
-    }
 
     // Create dropdown
     dropdownEl = createDropdown(input);
@@ -308,6 +298,7 @@
     // ARIA attributes
     input.setAttribute('role', 'combobox');
     input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-controls', dropdownEl.id);
     input.setAttribute('aria-expanded', 'false');
 
     // Load the search index off the critical path. The JSON can be up

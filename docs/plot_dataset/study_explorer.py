@@ -173,7 +173,9 @@ def _format_number(value: int | float) -> str:
 
 def _format_hours(value: float | None) -> str:
     if value is None or value <= 0:
-        return "-"
+        return "Unknown"
+    if value < 0.01:
+        return "<0.01"
     if value >= 1000:
         return f"{value / 1000:.1f}K"
     if value >= 10:
@@ -240,8 +242,6 @@ def _record_from_row(row: pd.Series) -> dict[str, Any] | None:
         is_clinical = clinical.get("is_clinical")
         if is_clinical:
             pathology_raw = clinical.get("purpose") or "Clinical"
-        elif is_clinical is False:
-            pathology_raw = "Healthy"
     pathology = [
         _normalize_label(v, "Type Subject") for v in _split_values(pathology_raw)
     ]
@@ -1057,25 +1057,29 @@ _SCRIPT = """
     let subjects = 0;
     let records = 0;
     let hours = 0;
+    let timed = 0;
     summaryItems.forEach((row) => {
       if (row.hasAttribute("hidden")) return;
       datasets += 1;
       subjects += Number(row.dataset.subjects || 0);
       records += Number(row.dataset.records || 0);
       const h = Number(row.dataset.hours || 0);
-      if (Number.isFinite(h)) hours += h;
+      if (Number.isFinite(h) && h > 0) { hours += h; timed += 1; }
     });
     if (summaryDatasets) summaryDatasets.textContent = datasets.toLocaleString();
     if (summarySubjects) summarySubjects.textContent = subjects.toLocaleString();
     if (summaryRecords) summaryRecords.textContent = records.toLocaleString();
-    if (summaryHours) summaryHours.textContent = formatValue(hours);
+    if (summaryHours) {
+      summaryHours.textContent = !timed ? "Unknown" : hours < 0.01 ? "<0.01" : formatValue(hours);
+      summaryHours.title = `Duration reported for ${timed} of ${datasets} datasets`;
+    }
   }
 
   function updateStatus() {
     const bits = Array.from(active).map((token) => token.replace("::", ": "));
     const q = (textFilter && textFilter.value || "").trim();
     if (q) bits.push(`search: ${q}`);
-    if (status) status.textContent = bits.length ? bits.join(" | ") : "All API facets";
+    if (status) status.textContent = bits.length ? bits.join(" | ") : "All datasets";
     if (clearButton) clearButton.disabled = bits.length === 0;
     if (filterSelect) {
       Array.from(filterSelect.options).forEach((option) => {
@@ -1084,7 +1088,9 @@ _SCRIPT = """
       filterSelect.value = "";
     }
     root.querySelectorAll("[data-filter-token]").forEach((el) => {
-      el.classList.toggle("active", active.has(el.dataset.filterToken || ""));
+      const pressed = active.has(el.dataset.filterToken || "");
+      el.classList.toggle("active", pressed);
+      if (el.tagName === "BUTTON") el.setAttribute("aria-pressed", String(pressed));
     });
   }
 

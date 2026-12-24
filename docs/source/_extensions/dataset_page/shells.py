@@ -113,8 +113,8 @@ Usage Example
 
    from eegdash import EEGDashDataset
 
-   dataset = EEGDashDataset(cache_dir="./data", dataset="ds002718")
-   print(f"Number of recordings: {{len(dataset)}}")
+   dataset = EEGDashDataset(cache_dir="./data", dataset="nm000118")
+   print(f"Number of recordings: {{len(dataset.datasets)}}")
 
 See Also
 --------

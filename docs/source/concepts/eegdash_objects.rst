@@ -34,10 +34,8 @@ recordings (typically wrapping ``mne.io.Raw`` via the ``EEGDashRaw`` adapter).
 one of its entries, the underlying file is downloaded into the local cache;
 subsequent accesses are offline.
 
-This split exists because metadata is small and cheap (you can search 950+
-datasets in seconds), but raw EEG is large and slow (one HBN session is
-hundreds of MB). You usually want to inspect metadata first, decide what to
-keep, and only then trigger downloads.
+One HBN session can take hundreds of megabytes. Search the metadata
+first and download only the recordings you plan to use.
 
 Typical use of ``EEGDash``
 --------------------------
@@ -52,17 +50,12 @@ Python before doing anything heavyweight.
 
    client = EEGDash()
 
-   # Discover datasets matching loose, human-friendly filters.
-   datasets_df = client.search_datasets(modality="eeg", task="rest",
-                                        n_subjects_min=20)
-   print(datasets_df[["dataset", "n_subjects", "task"]].head())
-
-   # Drill into one dataset and look at individual recordings.
-   records = client.find({"dataset": "ds002718", "task": "FacePerception"})
+   records = client.find(dataset="nm000118", task="ssvep")
    print(f"Found {len(records)} recordings.")
-   print(records[0].keys())  # subject, session, run, sampling_frequency, ...
+   if records:
+       print(records[0].keys())
 
-No EEG samples were downloaded by either of those calls. The catalogue is
+No EEG samples were downloaded by this query. The catalogue is
 the API surface; downloads are explicit and live one layer deeper.
 
 Typical use of ``EEGDashDataset``
@@ -79,16 +72,15 @@ small set of dataset-construction options.
 
    ds = EEGDashDataset(
        cache_dir="./eegdash_cache",
-       dataset="ds002718",
-       task="FacePerception",
-       subject=["sub-002", "sub-003"],
-       description_fields=["subject", "session", "task", "age"],
+       dataset="nm000118",
+       task="ssvep",
+       subject=["1", "2"],
    )
 
-   print(len(ds))                  # number of recordings
-   print(ds.description.head())    # tidy metadata table
-   raw = ds[0].raw                 # triggers the first download
-   raw.filter(0.5, 40)             # mne.io.Raw operations
+   print(len(ds.datasets))         # number of recordings
+   print(ds.description.head())    # metadata table
+   raw = ds.datasets[0].raw        # opens the first file
+   raw.load_data().filter(0.5, 40)
 
 .. _concepts-lazy-loading-and-cache:
 

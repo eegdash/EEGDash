@@ -23,7 +23,7 @@
   --ed-paper-2: #f1f5f9;
   --ed-ink: #222832;
   --ed-ink-2: #34404e;
-  --ed-muted: #6b7785;
+  --ed-muted: #505f70;
   --ed-rule: #d0d6dc;
   --ed-accent: #006ca3;   /* EEGdash blue */
   --ed-accent-2: #f7941d; /* EEGdash orange */
@@ -41,7 +41,7 @@ html[data-theme="dark"] {
   --ed-paper-2: #1c2533;
   --ed-ink: #e6e8ec;
   --ed-ink-2: #b8c0cc;
-  --ed-muted: #8b95a3;
+  --ed-muted: #adb9cb;
   --ed-rule: #2a3343;
   --ed-mark: rgba(58, 163, 217, 0.15);
   --ed-mark-2: rgba(247, 148, 29, 0.18);
@@ -235,6 +235,7 @@ article.bd-article li {
   line-height: 1.6;
   color: var(--ed-ink-2);
   text-wrap: pretty;
+  overflow-wrap: anywhere;
 }
 
 article.bd-article strong { color: var(--ed-ink); font-weight: 500; }
@@ -305,7 +306,7 @@ article.bd-article .headerlink:focus {
 /* =========================================================================
    1b. Field-card rail — floats next to the hero on wide viewports
    ---------------------------------------------------------------------------
-   The conf.py template emits this aside immediately above the H1 so the
+   The dataset page emits this aside below the H1 so the
    browser parses it before the hero text; CSS float-right then pulls it
    into the top-right of the article column. On narrow viewports it drops
    to the bottom of the hero like a card. Matches the v1-editorial-v2
@@ -328,8 +329,8 @@ html[data-theme="dark"] aside.eegdash-ed-rail {
 }
 aside.eegdash-ed-rail h4 {
   font-family: var(--ed-font-sans);
-  font-size: 10px;
-  letter-spacing: 0.22em;
+  font-size: 12px;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ed-muted);
   font-weight: 600;
@@ -339,7 +340,8 @@ aside.eegdash-ed-rail h4 {
 }
 aside.eegdash-ed-rail dl {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: minmax(0, 43%) minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 0;
   padding: 6px 0;
   margin: 0;
@@ -347,7 +349,7 @@ aside.eegdash-ed-rail dl {
 aside.eegdash-ed-rail dt {
   padding: 8px 18px;
   color: var(--ed-muted);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   border-bottom: 1px dotted var(--ed-rule);
@@ -368,7 +370,7 @@ aside.eegdash-ed-rail dl > :nth-last-child(-n+2) { border-bottom: 0; }
 aside.eegdash-ed-rail dt.hdr {
   font-family: var(--ed-font-sans);
   font-size: 9px;
-  letter-spacing: 0.22em;
+  letter-spacing: 0.06em;
   color: var(--ed-accent);
   font-weight: 700;
   text-transform: uppercase;
@@ -394,15 +396,15 @@ aside.eegdash-ed-rail .doi {
   border-top: 1px solid var(--ed-ink);
   background: var(--ed-paper-2);
   font-family: var(--ed-font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ed-ink-2);
-  word-break: break-all;
+  overflow-wrap: anywhere;
   line-height: 1.5;
 }
 aside.eegdash-ed-rail .doi span {
   display: block;
   font-family: var(--ed-font-sans);
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.2em;
   text-transform: uppercase;
   color: var(--ed-muted);
@@ -416,6 +418,7 @@ aside.eegdash-ed-rail .doi a {
 }
 aside.eegdash-ed-rail .actions {
   display: flex;
+  flex-wrap: wrap;
   border-top: 1px solid var(--ed-ink);
 }
 /* All three action links share the same calm treatment — the previous
@@ -423,11 +426,11 @@ aside.eegdash-ed-rail .actions {
    off-system font weight and competed visually with the heading. Use
    one family + two weights as a hard rule. */
 aside.eegdash-ed-rail .actions a {
-  flex: 1;
+  flex: 1 1 8rem;
   text-align: center;
   padding: 12px 8px;
   font-family: var(--ed-font-sans);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   font-weight: 500;
@@ -452,7 +455,7 @@ aside.eegdash-ed-rail .actions a:focus-visible {
   aside.eegdash-ed-rail {
     float: none;
     width: 100%;
-    max-width: 460px;
+    max-width: 100%;
     margin: 24px 0 32px;
   }
 }
@@ -476,11 +479,14 @@ aside.eegdash-ed-rail .actions a:focus-visible {
 
 .eegdash-ed-issue {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  overflow-wrap: anywhere;
   justify-content: space-between;
   align-items: baseline;
   font-family: var(--ed-font-sans);
-  font-size: 11px;
-  letter-spacing: 0.22em;
+  font-size: 12px;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ed-muted);
   margin-bottom: 18px;
@@ -492,9 +498,9 @@ aside.eegdash-ed-rail .actions a:focus-visible {
 
 .eegdash-ed-kicker {
   font-family: var(--ed-font-sans);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.3em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ed-accent);
   margin-bottom: 14px;
@@ -513,6 +519,7 @@ article.bd-article p.eegdash-ed-tagline {
   color: var(--ed-ink);
   max-width: 820px;
   text-wrap: pretty;
+  overflow-wrap: anywhere;
   letter-spacing: -0.005em;
   margin: 4px 0 18px;
 }
@@ -533,6 +540,7 @@ article.bd-article p.eegdash-ed-deck,
   color: var(--ed-ink);
   max-width: 820px;
   text-wrap: pretty;
+  overflow-wrap: anywhere;
   letter-spacing: -0.005em;
   margin-top: 18px;
   margin-bottom: 22px;
@@ -546,7 +554,7 @@ article.bd-article p.eegdash-ed-deck,
   margin-bottom: 18px;
 }
 .eegdash-ed-byline .role {
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--ed-muted);
@@ -572,9 +580,9 @@ article.bd-article p.sd-badges {
 }
 
 .sd-badges .sd-badge,
-.eegdash-ed-pills .pill {
+.eegdash-ed-pills .pill:not(.tag) {
   font-family: var(--ed-font-sans);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   padding: 5px 10px;
@@ -585,81 +593,13 @@ article.bd-article p.sd-badges {
   border-radius: 0;
   line-height: 1.4;
 }
-/* Tag-class colored pills inherit the dataset_summary palette via
-   tag-palette.js. Need !important on background since the generic
-   pill rule above sets `background: transparent`. */
 .eegdash-ed-pills .pill.tag {
   text-transform: none;
   letter-spacing: 0.02em;
   font-weight: 600;
-  font-size: 11.5px;
+  font-size: 12px;
   border-radius: 3px;
   padding: 4px 9px;
-  background: var(--pill-bg, #f1f5f9) !important;
-}
-.eegdash-ed-pills .pill.tag-pathology-healthy {
-  background: linear-gradient(135deg, #ddf6e6, #bcedce) !important;
-  color: #00750e !important;
-}
-.eegdash-ed-pills .pill.tag-pathology-clinical {
-  background: linear-gradient(135deg, #fbdcdc, #f6c2c2) !important;
-  color: #8c0000 !important;
-}
-.eegdash-ed-pills .pill.tag-modality-visual {
-  background: linear-gradient(135deg, #dee7fc, #bdd0f9) !important;
-  color: #00139b !important;
-}
-.eegdash-ed-pills .pill.tag-modality-auditory {
-  background: linear-gradient(135deg, #daf1fb, #b6e4f8) !important;
-  color: #005599 !important;
-}
-.eegdash-ed-pills .pill.tag-modality-somatosensory,
-.eegdash-ed-pills .pill.tag-modality-tactile {
-  background: linear-gradient(135deg, #dbf4f1, #b8e9e4) !important;
-  color: #006856 !important;
-}
-.eegdash-ed-pills .pill.tag-modality-multisensory {
-  background: linear-gradient(135deg, #fce3ef, #f9c8e0) !important;
-  color: #9c0049 !important;
-}
-.eegdash-ed-pills .pill.tag-modality-motor {
-  background: linear-gradient(135deg, #fdf0da, #fce1b5) !important;
-  color: #a54e00 !important;
-}
-.eegdash-ed-pills .pill.tag-modality-rest,
-.eegdash-ed-pills .pill.tag-modality-resting-state {
-  background: linear-gradient(135deg, #e7e8fc, #d0d1fa) !important;
-  color: #1316a1 !important;
-}
-.eegdash-ed-pills .pill.tag-modality-sleep {
-  background: linear-gradient(135deg, #ebe1fc, #d7c3f9) !important;
-  color: #2c009d !important;
-}
-.eegdash-ed-pills .pill.tag-type-perception {
-  background: linear-gradient(135deg, #e1ecfd, #c4d9fc) !important;
-  color: #0032a6 !important;
-}
-.eegdash-ed-pills .pill.tag-type-decision,
-.eegdash-ed-pills .pill.tag-type-decision-making {
-  background: linear-gradient(135deg, #fbf3d9, #f8e8b4) !important;
-  color: #9a6300 !important;
-}
-.eegdash-ed-pills .pill.tag-type-rest,
-.eegdash-ed-pills .pill.tag-type-resting-state {
-  background: linear-gradient(135deg, #dcf1e3, #b9e3c8) !important;
-  color: #005300 !important;
-}
-.eegdash-ed-pills .pill.tag-type-sleep {
-  background: linear-gradient(135deg, #ede6fd, #dccefc) !important;
-  color: #3b0ca6 !important;
-}
-.eegdash-ed-pills .pill.tag-type-cognitive {
-  background: linear-gradient(135deg, #e7e8fc, #d0d1fa) !important;
-  color: #1316a1 !important;
-}
-.eegdash-ed-pills .pill.tag-type-clinical {
-  background: linear-gradient(135deg, #fbdcdc, #f6c2c2) !important;
-  color: #8c0000 !important;
 }
 .sd-badges .sd-badge.sd-bg-primary,
 .eegdash-ed-pills .pill.is-primary {
@@ -710,8 +650,8 @@ html[data-theme="dark"] .eegdash-ed-layers > div { background: rgba(0, 0, 0, 0.2
 .eegdash-ed-layers > div:last-child { border-right: 0; }
 .eegdash-ed-layers .ly-lbl {
   font-family: var(--ed-font-mono);
-  font-size: 10px;
-  letter-spacing: 0.22em;
+  font-size: 12px;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ed-muted);
   margin-bottom: 8px;
@@ -736,6 +676,7 @@ html[data-theme="dark"] .eegdash-ed-layers > div { background: rgba(0, 0, 0, 0.2
   line-height: 1.5;
   font-family: var(--ed-font-sans);
   text-wrap: pretty;
+  overflow-wrap: anywhere;
 }
 .eegdash-ed-layers > div::after {
   content: "→";
@@ -765,9 +706,9 @@ html[data-theme="dark"] .eegdash-ed-layers > div { background: rgba(0, 0, 0, 0.2
 
 .eegdash-ed-secnum {
   font-family: var(--ed-font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ed-accent);
-  letter-spacing: 0.22em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   /* `display: flow-root` makes the secnum its own block formatting
      context, so the rule above (`border-top`) stops at the floated
@@ -787,7 +728,7 @@ html[data-theme="dark"] .eegdash-ed-layers > div { background: rgba(0, 0, 0, 0.2
   font-family: var(--ed-font-mono);
   font-weight: 700;
   color: var(--ed-ink);
-  letter-spacing: 0.22em;
+  letter-spacing: 0.06em;
   margin-left: 14px;
 }
 .eegdash-ed-lead {
@@ -797,6 +738,7 @@ html[data-theme="dark"] .eegdash-ed-layers > div { background: rgba(0, 0, 0, 0.2
   font-style: italic;
   max-width: 720px;
   text-wrap: pretty;
+  overflow-wrap: anywhere;
   margin-bottom: 28px;
 }
 
@@ -885,7 +827,7 @@ section:has(> .eegdash-ed-secnum:last-child) + section > h2 {
 aside.eegdash-ed-rail .rail-tag {
   display: inline-block;
   font-family: var(--ed-font-mono);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.02em;
   font-weight: 600;
   padding: 2px 7px;
@@ -921,30 +863,12 @@ article.bd-article .eegdash-readme-pathhead > p {
 article.bd-article .eegdash-ed-lede p {
   margin-bottom: 14px;
   text-wrap: pretty;
+  overflow-wrap: anywhere;
   /* Override the article-wide 780px prose cap so the lede paragraphs
      actually fill the column the user can see. The field-card rail
      floats right and naturally limits the available width. */
   max-width: none;
 }
-.eegdash-ed-lede p:first-child::first-letter {
-  font-family: var(--ed-font-serif);
-  font-weight: 500;
-  float: left;
-  font-size: 58px;
-  line-height: 0.9;
-  padding: 4px 8px 0 0;
-  color: var(--ed-accent);
-}
-@media (max-width: 960px) {
-  .eegdash-ed-lede p:first-child::first-letter {
-    float: none;
-    font-size: inherit;
-    line-height: inherit;
-    padding: 0;
-    color: inherit;
-  }
-}
-
 /* =========================================================================
    6. Dataset Information table — field-card rail look
    ---------------------------------------------------------------------------
@@ -997,7 +921,7 @@ html[data-theme="dark"] .eegdash-ed-fieldcard {
 .eegdash-ed-fieldcard table.docutils tbody tr td:first-child {
   font-family: var(--ed-font-sans);
   color: var(--ed-muted);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   width: 40%;
@@ -1037,7 +961,7 @@ html[data-theme="dark"] .eegdash-ed-techgrid .sd-card {
   background: transparent;
   border-bottom: 1px solid var(--ed-rule);
   font-family: var(--ed-font-sans);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--ed-muted);
@@ -1075,26 +999,10 @@ article.bd-article pre {
   padding: 18px 22px;
   background: var(--ed-paper-2) !important;
 }
-/* Brighten the pygments tokens for the light surface */
-article.bd-article div.highlight .k,
-article.bd-article div.highlight .kd,
-article.bd-article div.highlight .kn,
-article.bd-article div.highlight .kt { color: #7a3aa5 !important; }
-article.bd-article div.highlight .nf,
-article.bd-article div.highlight .nb,
-article.bd-article div.highlight .nc { color: #2a6f3a !important; }
-article.bd-article div.highlight .s,
-article.bd-article div.highlight .s1,
-article.bd-article div.highlight .s2,
-article.bd-article div.highlight .sa { color: #b66600 !important; }
-article.bd-article div.highlight .c,
-article.bd-article div.highlight .c1,
-article.bd-article div.highlight .cm { color: var(--ed-muted) !important; font-style: italic; }
-article.bd-article div.highlight .mi,
-article.bd-article div.highlight .mf,
-article.bd-article div.highlight .mh { color: #b66600 !important; }
-article.bd-article div.highlight .o { color: var(--ed-ink-2) !important; }
-article.bd-article div.highlight .gp { color: var(--ed-accent) !important; font-weight: 600; }
+/* Use the theme’s light and dark syntax palettes. */
+article.bd-article div.highlight :is(.c, .c1, .cm) {
+  color: var(--ed-muted);
+}
 
 /* Doctest blocks (>>> prompts in API examples) — same light surface */
 article.bd-article div.doctest,
@@ -1107,7 +1015,7 @@ article.bd-article .docutils.container > pre {
 /* The copy-to-clipboard button overlay (sphinx-copybutton) sits on top
    of the code block. Make sure it reads against the light background. */
 article.bd-article div.highlight button.copybtn {
-  background: rgba(255, 255, 255, 0.85) !important;
+  background: var(--ed-paper) !important;
   border: 1px solid var(--ed-rule) !important;
   color: var(--ed-ink) !important;
 }
@@ -1128,7 +1036,7 @@ article.bd-article .sd-tab-set > input[type="radio"]:checked + label.sd-tab-labe
 }
 article.bd-article .sd-tab-set > label.sd-tab-label {
   font-family: var(--ed-font-sans);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   font-weight: 600;
@@ -1194,13 +1102,13 @@ article.bd-article .sd-tab-content > p > strong:first-child:only-child {
   margin-right: 10px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  font-size: 11px;
+  font-size: 12px;
 }
 .eegdash-ed-figpair .figpair-meta .right {
   font-family: var(--ed-font-mono);
   color: var(--ed-muted);
   letter-spacing: 0.04em;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .eegdash-ed-figpair .figpair-grid {
   display: grid;
@@ -1315,8 +1223,8 @@ html[data-theme="dark"] .eegdash-ed-figpair .figpair-cell {
 .eegdash-ed-figpair .figpair-cell .trace-viewer[open] > summary,
 .eegdash-ed-figpair .figpair-cell .electrode-explorer[open] > summary {
   font-family: var(--ed-font-mono);
-  font-size: 11px;
-  letter-spacing: 0.22em;
+  font-size: 12px;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ed-muted);
   padding: 0 0 12px;
@@ -1324,7 +1232,7 @@ html[data-theme="dark"] .eegdash-ed-figpair .figpair-cell {
 }
 .eegdash-ed-figpair .figpair-cell .trace-viewer-caption {
   font-family: var(--ed-font-sans);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ed-muted);
   line-height: 1.5;
   padding: 0;
@@ -1352,8 +1260,8 @@ article.bd-article > section[id$="manifest"] > h2 + .eegdash-ed-lead::before {
   position: absolute;
   margin-left: -130px;
   font-family: var(--ed-font-sans);
-  font-size: 10px;
-  letter-spacing: 0.22em;
+  font-size: 12px;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ed-muted);
   font-weight: 600;
@@ -1370,7 +1278,7 @@ article.bd-article .eegdash-ed-info-dropdown > summary,
 article.bd-article details.eegdash-ed-info-dropdown summary {
   background: transparent !important;
   font-size: 10px !important;
-  letter-spacing: 0.22em;
+  letter-spacing: 0.06em;
   color: var(--ed-muted) !important;
 }
 
@@ -1391,8 +1299,8 @@ html[data-theme="dark"] .eegdash-ed-caveat {
 }
 .eegdash-ed-caveat .c-lbl {
   font-family: var(--ed-font-mono);
-  font-size: 10px;
-  letter-spacing: 0.22em;
+  font-size: 12px;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ed-accent-2);
   font-weight: 600;
@@ -1419,6 +1327,7 @@ html[data-theme="dark"] .eegdash-ed-caveat {
   color: var(--ed-ink-2);
   line-height: 1.55;
   text-wrap: pretty;
+  overflow-wrap: anywhere;
   max-width: 880px;
 }
 .eegdash-ed-caveat p + p { margin-top: 8px; }
@@ -1443,8 +1352,8 @@ html[data-theme="dark"] .eegdash-ed-caveat {
 }
 .eegdash-ed-apicard .apicard-gutter .lbl {
   font-family: var(--ed-font-sans);
-  font-size: 10px;
-  letter-spacing: 0.22em;
+  font-size: 12px;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ed-muted);
   font-weight: 600;
@@ -1466,7 +1375,7 @@ html[data-theme="dark"] .eegdash-ed-caveat {
 }
 .eegdash-ed-apicard .apicard-sig .sig-kind {
   color: var(--ed-muted);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   margin-bottom: 6px;
@@ -1479,7 +1388,7 @@ html[data-theme="dark"] .eegdash-ed-caveat {
 .eegdash-ed-apicard .apicard-sig .ns { color: var(--ed-muted); }
 .eegdash-ed-apicard .apicard-sig .cls-name { color: var(--ed-accent); font-weight: 600; }
 .eegdash-ed-apicard .apicard-sig .arg { color: var(--ed-ink-2); }
-.eegdash-ed-apicard .apicard-sig .lit { color: var(--ed-accent-2); }
+.eegdash-ed-apicard .apicard-sig .lit { color: var(--ed-ink-2); }
 .eegdash-ed-apicard .apicard-sig .paren { color: var(--ed-ink); }
 .eegdash-ed-apicard .apicard-sig .sig-base {
   color: var(--ed-muted);
@@ -1506,7 +1415,7 @@ html[data-theme="dark"] .eegdash-ed-caveat {
 .eegdash-ed-apicard .apicard-ids .id-row .k {
   font-family: var(--ed-font-mono);
   color: var(--ed-muted);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.04em;
   padding-top: 2px;
 }
@@ -1585,7 +1494,7 @@ article.bd-article
   .param-type {
   display: inline-block;
   font-family: var(--ed-font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ed-muted);
   margin-right: 8px;
   letter-spacing: 0.02em;
@@ -1693,7 +1602,7 @@ article.bd-article .eegdash-ed-apicard.is-methods .apicard-methods .sig-kind {
   display: inline-block;
   color: var(--ed-muted);
   font-family: var(--ed-font-sans);
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   margin-right: 10px;
@@ -1767,7 +1676,7 @@ article.bd-article .eegdash-ed-apicard.is-seealso .apicard-rubric code {
   border: 1px solid var(--ed-rule);
   padding: 1px 5px;
   border-radius: 2px;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 html[data-theme="dark"]
   article.bd-article
@@ -1916,7 +1825,7 @@ article.bd-article section dl.py.class > dd > dl.field-list:first-of-type {
 }
 article.bd-article dl.field-list > dt {
   font-family: var(--ed-font-mono);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--ed-muted);
@@ -2009,12 +1918,12 @@ html[data-theme="dark"] .eegdash-ed-access {
   justify-content: space-between;
   align-items: baseline;
   font-family: var(--ed-font-mono);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.06em;
 }
 .eegdash-ed-access .sidecar-hdr b { font-weight: 600; }
 .eegdash-ed-access .sidecar-hdr .right {
-  font-size: 10px;
+  font-size: 12px;
   color: rgba(241, 241, 239, 0.7);
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -2052,7 +1961,7 @@ html[data-theme="dark"] .eegdash-ed-access {
 }
 .eegdash-ed-access .am-row .what code {
   font-family: var(--ed-font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   background: var(--ed-paper-2);
   padding: 1px 5px;
   border-radius: 2px;
@@ -2075,7 +1984,7 @@ html[data-theme="dark"] .eegdash-ed-access {
 }
 .eegdash-ed-access .am-row .badge {
   font-family: var(--ed-font-mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--ed-accent);
   background: rgba(0, 108, 163, 0.08);
   padding: 2px 6px;
@@ -2226,7 +2135,7 @@ html[data-theme="dark"] .eegdash-ed-examples { background: var(--ed-paper); }
 .eegdash-ed-prov > div:last-child { border-right: 0; }
 .eegdash-ed-prov .lbl {
   color: var(--ed-muted);
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   margin-bottom: 6px;
@@ -2274,7 +2183,7 @@ html[data-theme="dark"] .eegdash-ed-examples { background: var(--ed-paper); }
   grid-template-columns: 1fr 1fr 1fr 1fr;
   gap: 32px;
   font-family: var(--ed-font-sans);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--ed-muted);
@@ -2365,7 +2274,7 @@ html[data-theme="dark"] .eegdash-ed-examples { background: var(--ed-paper); }
 }
 .eegdash-ed-footnotes .rel-card .rel-meta {
   font-family: var(--ed-font-sans);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ed-muted);
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -2374,7 +2283,7 @@ html[data-theme="dark"] .eegdash-ed-examples { background: var(--ed-paper); }
 .eegdash-ed-footnotes .rel-card .rel-tag {
   grid-column: 1 / -1;
   font-family: var(--ed-font-mono);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--ed-accent);
   background: rgba(0, 108, 163, 0.08);
   padding: 1px 6px;
@@ -2436,7 +2345,7 @@ html[data-theme="dark"] .eegdash-ed-examples { background: var(--ed-paper); }
 }
 .eegdash-stats-section p strong {
   font-family: var(--ed-font-sans);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--ed-muted);
@@ -2646,7 +2555,7 @@ html[data-theme="dark"] .eegdash-ed-examples { background: var(--ed-paper); }
 .trace-viewer > summary,
 .nemar-wordcloud-details > summary {
   font-family: var(--ed-font-sans);
-  font-size: 11.5px;
+  font-size: 12px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--ed-ink);
@@ -2684,8 +2593,8 @@ article.bd-article div.admonition.tip > .admonition-title,
 article.bd-article div.admonition.note > .admonition-title {
   background: transparent;
   font-family: var(--ed-font-mono);
-  font-size: 10px;
-  letter-spacing: 0.22em;
+  font-size: 12px;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ed-accent);
   font-weight: 700;

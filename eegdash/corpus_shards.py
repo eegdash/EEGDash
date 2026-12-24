@@ -3,12 +3,13 @@
 The entry point is :func:`plan_shards`; the CLI lives in scripts. It writes the same plan the
 corpus build has always used (records_<dsid>.csv, shards.tsv, plan_summary.json).
 
-Writes  <out>/records_<dsid>.csv   one row per recording: subject session run task file sfreq nchans ntimes hours
-        <out>/shards.tsv           shard_id  dataset  mode  subjects  n_records  est_hours   (tab-separated;
-                                   subjects = space-separated labels or "all"; mode = offline|online)
-        <out>/plan_summary.json
+* ``records_<dsid>.csv`` lists the subject, session, run, task, file,
+  sampling rate, channel count, sample count and hours for each recording.
+* ``shards.tsv`` lists the shard ID, dataset, mode (offline or online),
+  subjects (space-separated labels or "all"), recording count and estimated hours.
+* ``plan_summary.json`` summarizes the plan.
 
-Scanner: the BIDS tree is walked directly (sub-*/[ses-*/]eeg/*_eeg.<set|vhdr|edf|bdf|...>) and
+Scanner: the BIDS tree is walked directly (``sub-*/[ses-*/]eeg/*_eeg.<set|vhdr|edf|bdf|...>``) and
 SamplingFrequency / RecordingDuration / EEGChannelCount are read from the recording's sidecar, following
 BIDS inheritance (a dataset-level task-<x>_eeg.json covers recordings without their own JSON - 8 of the
 55 datasets are like that). When no sidecar gives the duration, the data file's header is read with MNE
@@ -59,7 +60,7 @@ def header_duration(path: Path) -> tuple[float | None, float | None, int | None]
 
 
 def find_sidecar(data: Path, root: Path) -> dict:
-    """BIDS inheritance: <stem>.json next to the file, else the nearest *_eeg.json up the tree whose
+    """BIDS inheritance: <stem>.json next to the file, else the nearest ``*_eeg.json`` up the tree whose
     entities are all present in the file name (typically a dataset-level task-<x>_eeg.json).
     """
     own = data.with_suffix(".json")

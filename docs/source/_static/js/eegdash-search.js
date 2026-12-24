@@ -176,7 +176,7 @@
    * ------------------------------------------------------------------ */
 
   function loadIndexes() {
-    if (state.datasets !== null || state.loading) return;
+    if (state.loading || (state.datasets && state.datasets.length && state.docs && state.docs.length)) return;
     state.loading = true;
     setTrace(true);
 
@@ -197,7 +197,7 @@
       buildFacetValues();
       setTrace(false);
       updateStatus();
-      runSearch();
+      if (state.open) runSearch();
     });
   }
 
@@ -417,13 +417,16 @@
 
   function scheduleDeepSearch(query) {
     clearTimeout(deepTimer);
+    if (state.deep.query !== query) state.deep.results = [];
+    state.deep.query = query;
+    state.deep.status = 'idle';
     if (state.deep.controller) {
       state.deep.controller.abort();
       state.deep.controller = null;
     }
     if (query.length < DEEP_MIN_CHARS || state.scope === 'docs' || state.scope === 'api') {
       state.deep.results = [];
-      state.deep.status = state.deep.status === 'off' ? 'off' : 'idle';
+      updateStatus();
       return;
     }
     deepTimer = setTimeout(function () { fetchDeep(query); }, DEEP_DEBOUNCE_MS);
@@ -440,14 +443,14 @@
     fetch(url, controller ? { signal: controller.signal } : {})
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function (body) {
-        if (state.deep.query !== query) return; // stale response
+        if (!state.open || state.deep.query !== query || controller !== state.deep.controller) return;
         state.deep.results = (body.results || []).map(deepRowToEntry);
         state.deep.status = 'live';
         renderResults();
         updateStatus();
       })
       .catch(function (err) {
-        if (err && err.name === 'AbortError') return;
+        if (!state.open || state.deep.query !== query || (err && err.name === 'AbortError')) return;
         state.deep.results = [];
         state.deep.status = 'off';
         updateStatus();
@@ -465,7 +468,7 @@
     var hasTokens = state.tokens.length > 0;
 
     if (!query && !hasTokens) {
-      state.deep.results = [];
+      scheduleDeepSearch('');
       renderIdle();
       return;
     }
@@ -528,7 +531,6 @@
     var hasTokens = state.tokens.length > 0;
     var root = contentRoot();
     var html = '';
-    state.items = [];
 
     // Token-value suggestions while typing `facet:prefix`
     var pending = pendingTokenInput();
@@ -550,7 +552,7 @@
         datasets.slice(0, capData).forEach(function (item) {
           html += renderDatasetRow(item.entry, terms, false);
         });
-        html += renderCatalogLink(datasets.length, query);
+        html += renderCatalogLink(query);
         totalShown += Math.min(datasets.length, capData);
       }
 
@@ -601,7 +603,7 @@
     }
 
     if (hasQuery) {
-      html += '<a class="eds-row eds-row--escape" href="' + esc(root + 'search.html?q=' + encodeURIComponent(query)) + '">' +
+      html += '<a class="eds-row eds-row--escape" data-eds-item href="' + esc(root + 'search.html?q=' + encodeURIComponent(query)) + '">' +
         '<span class="eds-escape-icon">≋</span>' +
         '<span class="eds-escape-text">Full-text search for “' + esc(query) + '” across all pages</span>' +
         '<span class="eds-escape-hint">Sphinx index</span></a>';
@@ -618,17 +620,31 @@
         deepNote + '</div>' + html;
     }
 
+    showOptions(html, totalShown, true);
+  }
+
+  function showOptions(html, count, autoSelect) {
+    var previous = state.items[state.selected];
     els.results.innerHTML = html;
+    els.input.removeAttribute('aria-activedescendant');
     state.selected = -1;
-    state.items = Array.prototype.slice.call(els.results.querySelectorAll('[data-eds-item]'));
-    if (state.items.length) select(0);
-    announce(totalShown);
+    state.items = Array.from(els.results.querySelectorAll('[data-eds-item]'));
+    state.items.forEach(function (el, i) {
+      el.id = 'eds-option-' + i;
+      el.setAttribute('role', 'option');
+      el.setAttribute('aria-selected', 'false');
+      el.tabIndex = -1;
+    });
+    if (autoSelect && state.items.length) {
+      var old = state.items.findIndex(el => previous && el.href && el.href === previous.href);
+      select(Math.max(0, old));
+    }
+    announce(count);
   }
 
   function renderIdle() {
     var recent = readRecent();
     var html = '';
-    state.items = [];
 
     html += '<div class="eds-idle">';
     if (recent.length) {
@@ -651,10 +667,7 @@
     });
     html += '</div>';
 
-    els.results.innerHTML = html;
-    state.items = Array.prototype.slice.call(els.results.querySelectorAll('[data-eds-item]'));
-    state.selected = -1;
-    announce(0);
+    showOptions(html, null, false);
   }
 
   // count == null renders a hint-only header (no dangling "0").
@@ -716,24 +729,14 @@
       '</span></a>';
   }
 
-  function renderCatalogLink(total, query) {
-    var root = contentRoot();
-    var params = [];
-    if (query) params.push('q=' + encodeURIComponent(query));
-    state.tokens.forEach(function (token) {
-      if (token.key === 'modality' && token.value) params.push('modality=' + encodeURIComponent(token.value));
-      if (token.key === 'type' && token.value) params.push('task=' + encodeURIComponent(token.value));
-    });
-    // The catalog table only understands q/modality/task params — when
-    // any other token is active the count promise would be a lie (the
-    // table would show more rows than "all N"), so drop the count.
-    var forwardable = state.tokens.every(function (token) {
-      return token.key === 'modality' || token.key === 'type';
-    });
-    var label = forwardable
-      ? 'Open all ' + total + ' in the catalog table'
-      : 'Open the catalog table';
-    var href = root + 'dataset_summary/table.html' + (params.length ? '?' + params.join('&') : '');
+  function renderCatalogLink(query) {
+    var href = contentRoot() + 'dataset_summary.html';
+    var label = 'Browse the catalog table';
+    if (query && !buildTerms(query).rx) {
+      href += '?q=' + encodeURIComponent(query);
+      label = 'Search table columns for “' + esc(query) + '”';
+    }
+    if (state.tokens.length || buildTerms(query).rx) label += ' (without advanced filters)';
     return '<a class="eds-row eds-row--more" data-eds-item href="' + esc(href) + '">' +
       label + ' <span class="eds-more-arrow">→</span></a>';
   }
@@ -776,6 +779,7 @@
   function commitToken(raw) {
     var token = parseToken(raw);
     if (!token) return false;
+    if (state.tokens.some(t => norm(t.raw) === norm(token.raw))) return true;
     state.tokens.push(token);
     renderTokens();
     return true;
@@ -833,10 +837,11 @@
     if (!state.items.length) { state.selected = -1; return; }
     if (state.selected >= 0 && state.items[state.selected]) {
       state.items[state.selected].classList.remove('eds-selected');
-      state.items[state.selected].removeAttribute('aria-selected');
+      state.items[state.selected].setAttribute('aria-selected', 'false');
     }
     state.selected = (index + state.items.length) % state.items.length;
     var el = state.items[state.selected];
+    els.input.setAttribute('aria-activedescendant', el.id);
     el.classList.add('eds-selected');
     el.setAttribute('aria-selected', 'true');
     el.scrollIntoView({ block: 'nearest' });
@@ -906,7 +911,7 @@
     Array.prototype.forEach.call(els.scopes.querySelectorAll('[data-eds-scope]'), function (btn) {
       var active = btn.getAttribute('data-eds-scope') === state.scope;
       btn.classList.toggle('eds-scope--active', active);
-      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
   }
 
@@ -929,17 +934,17 @@
       '        <svg viewBox="0 0 28 14" width="28" height="14"><path class="eds-sigil-path" d="M0 7 H6 L8 7 10 2 12 12 14 4 16 10 18 7 H28" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
       '      </span>' +
       '      <div class="eds-tokens" aria-live="polite"></div>' +
-      '      <input class="eds-input" type="text" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="eds-listbox" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search datasets, tasks, docs…  try modality:eeg channels:>=64" />' +
-      '      <kbd class="eds-esc">esc</kbd>' +
+      '      <input class="eds-input" type="text" role="combobox" aria-label="Search datasets and documentation" aria-expanded="true" aria-autocomplete="list" aria-controls="eds-listbox" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Datasets, tasks or docs" />' +
+      '      <button class="eds-esc" type="button" aria-label="Close search">Close</button>' +
       '    </div>' +
       '    <div class="eds-trace" aria-hidden="true">' +
       '      <svg preserveAspectRatio="none" viewBox="0 0 600 12"><path class="eds-trace-path" d="M0 6 H80 L90 6 95 1 100 11 105 3 110 9 115 6 H230 L240 6 245 2 250 10 255 4 260 8 265 6 H400 L410 6 415 1 420 11 425 3 430 9 435 6 H600" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
       '    </div>' +
-      '    <div class="eds-scopes" role="tablist" aria-label="Search scope">' +
+      '    <div class="eds-scopes" role="group" aria-label="Search scope">' +
       SCOPES.map(function (scope) {
-        return '<button type="button" role="tab" class="eds-scope" data-eds-scope="' + scope + '" aria-selected="' + (scope === 'all') + '">' + SCOPE_LABELS[scope] + '</button>';
+        return '<button type="button" class="eds-scope" data-eds-scope="' + scope + '" aria-pressed="' + (scope === 'all') + '">' + SCOPE_LABELS[scope] + '</button>';
       }).join('') +
-      '      <span class="eds-scope-hint">tab to switch</span>' +
+      '      <span class="eds-scope-hint">Ctrl + ← / →</span>' +
       '    </div>' +
       '  </div>' +
       '  <div class="eds-results" id="eds-listbox" role="listbox" aria-label="Search results"></div>' +
@@ -965,13 +970,16 @@
     els.live = overlay.querySelector('.eds-sr-live');
 
     // -- events --
-    overlay.addEventListener('mousedown', function (e) {
-      if (e.target === overlay) { close(); return; }
-      // Keep focus pinned to the input: the palette is aria-modal and
-      // fully keyboard-driven, so no other element inside it may take
-      // focus (clicks still fire — only the focus transfer is blocked).
-      // Otherwise Tab escapes to the page behind the overlay.
-      if (e.target !== els.input) e.preventDefault();
+    overlay.querySelector('.eds-esc').addEventListener('click', close);
+    overlay.addEventListener('click', function (e) {
+      if (e.target === overlay) close();
+    });
+    overlay.addEventListener('keydown', function (e) {
+      if (e.key !== 'Tab') return;
+      const controls = els.palette.querySelectorAll('button:not([tabindex="-1"]), input');
+      const first = controls[0], last = controls[controls.length - 1];
+      if (e.shiftKey && e.target === first) { e.preventDefault(); last.focus(); }
+      if (!e.shiftKey && e.target === last) { e.preventDefault(); first.focus(); }
     });
 
     // Belt and braces for programmatic focus moves: anything that lands
@@ -982,7 +990,10 @@
       }
     });
 
-    els.input.addEventListener('input', function () {
+    els.input.addEventListener('input', function (e) {
+      if (e.isComposing) return;
+      state.selected = -1;
+      scheduleDeepSearch('');
       commitTrailingToken(true);
       state.query = els.input.value;
       setTrace(true);
@@ -994,14 +1005,25 @@
     });
 
     els.input.addEventListener('keydown', function (e) {
-      if (e.key === 'ArrowDown') { e.preventDefault(); select(state.selected + 1); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); select(state.selected - 1); }
+      if (e.isComposing) return;
+      if (e.ctrlKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        cycleScope(e.key === 'ArrowRight' ? 1 : -1);
+      }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); select(state.selected + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); select(state.selected < 0 ? -1 : state.selected - 1); }
       else if (e.key === 'Enter') {
         e.preventDefault();
-        if (state.selected >= 0 && state.items[state.selected]) activate(state.items[state.selected]);
-        else if (els.input.value.trim() && commitTrailingToken(false)) runSearch();
+        clearTimeout(searchTimer);
+        setTrace(false);
+        var item = state.items[state.selected];
+        if (item && item.hasAttribute('data-eds-token')) { activate(item); return; }
+        if (commitTrailingToken(false)) { runSearch(); return; }
+        if (item) { activate(item); return; }
+        if (state.datasets === null) return;
+        runSearch();
+        if (state.selected >= 0) activate(state.items[state.selected]);
       }
-      else if (e.key === 'Tab') { e.preventDefault(); cycleScope(e.shiftKey ? -1 : 1); }
       else if (e.key === 'Backspace' && !els.input.value) { popToken(); }
       else if (e.key === 'Escape') { e.preventDefault(); close(); }
     });
@@ -1019,10 +1041,11 @@
       if (btn) setScope(btn.getAttribute('data-eds-scope'));
     });
 
-    // mousedown (not click) so the input never loses focus first
-    els.results.addEventListener('mousedown', function (e) {
+    els.results.addEventListener('click', function (e) {
       var item = e.target.closest('[data-eds-item]');
-      if (item) { e.preventDefault(); activate(item); }
+      if (!item) return;
+      if (item.href) { pushRecent(serializeQuery()); return; }
+      activate(item);
     });
     els.results.addEventListener('mousemove', function (e) {
       var item = e.target.closest('[data-eds-item]');
@@ -1037,7 +1060,7 @@
     if (els.live) {
       els.live.textContent = count > 0
         ? count + ' results. Use arrow keys to navigate.'
-        : '';
+        : count === null ? '' : 'No matching results.';
     }
   }
 
@@ -1047,6 +1070,8 @@
     var nDocs = state.docs ? state.docs.length : 0;
     els.status.textContent = state.loading
       ? 'indexing…'
+      : (nDatasets || nDocs) && (!nDatasets || !nDocs) ? 'Partial index. Reopen to retry.'
+      : !nDatasets ? 'Index unavailable. Reopen to retry.'
       : nDatasets + ' datasets · ' + nDocs + ' pages indexed';
     if (els.deepDot) {
       els.deepDot.setAttribute('data-state', state.deep.status);
@@ -1085,7 +1110,12 @@
     // The homepage hero autocomplete hides itself on blur after 200ms —
     // hide it immediately so it doesn't linger under the overlay.
     var heroDropdown = document.querySelector('.hf-autocomplete-dropdown');
-    if (heroDropdown) heroDropdown.style.display = 'none';
+    if (heroDropdown) {
+      heroDropdown.style.display = 'none';
+      var heroInput = document.querySelector('.hf-search-input');
+      heroInput.setAttribute('aria-expanded', 'false');
+      heroInput.removeAttribute('aria-activedescendant');
+    }
     if (state.open) { els.input.focus(); return; }
     state.open = true;
     lastFocused = document.activeElement;
@@ -1108,6 +1138,9 @@
   function close() {
     if (!state.open) return;
     state.open = false;
+    clearTimeout(searchTimer);
+    scheduleDeepSearch('');
+    setTrace(false);
     els.overlay.hidden = true;
     document.documentElement.classList.remove('eds-lock');
     if (lastFocused && lastFocused.focus) lastFocused.focus();
@@ -1139,7 +1172,8 @@
       e.preventDefault();
       e.stopImmediatePropagation();
       var prefill = trigger.getAttribute('data-eds-prefill') || '';
-      open(prefill);
+      var form = trigger.closest('.hf-search');
+      open(form ? form.querySelector('input').value : prefill);
     }, true);
 
     // ?eds-q= deep link (lets other pages open the palette pre-filled)

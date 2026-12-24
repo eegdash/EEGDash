@@ -1420,7 +1420,7 @@ html[data-theme="dark"].dataset-summary-page .dataTables_wrapper .dataTables_fil
 /* Type column carries multi-word compound values ("Clinical Intervention",
    "Resting-state") as 2+ chips. Without a floor width it squeezes to 81px
    and every such row wraps to 73px. Reserve room for two chips in one row. */
-.dataset-summary-page #datasets-table [data-col-key="type"] {
+.dataset-summary-page #datasets-table [data-col-key="cognitive-domain"] {
   min-width: 12rem;
 }
 
@@ -1550,13 +1550,6 @@ html[data-theme="dark"].dataset-summary-page .eegdash-fig-title h3 {
     border: 1px solid #333 !important;
     color: #000 !important;
   }
-  /* Drop the editorial ornament — it doesn't survive a B/W print. */
-  .dataset-summary-page .sd-tab-content > p.rubric + p::first-letter {
-    font-size: inherit !important;
-    float: none !important;
-    padding: 0 !important;
-    color: inherit !important;
-  }
   /* Total row: keep its top rule prominent on paper. */
   .dataset-summary-page #datasets-table tfoot tr td {
     border-top: 2px solid #000 !important;
@@ -1592,17 +1585,6 @@ html[data-theme="dark"].dataset-summary-page .eegdash-fig-title h3 {
   color: var(--pst-color-text-base);
   max-width: none;
 }
-.dataset-summary-page .sd-tab-content > p.rubric + p::first-letter {
-  font-family: var(--eegdash-display);
-  font-size: 2.6em;
-  font-weight: 600;
-  float: left;
-  line-height: 0.95;
-  padding-right: 0.5rem;
-  padding-top: 0.4rem;
-  color: var(--eegdash-primary, #006ca3);
-}
-
 .dataset-summary-page .sd-tab-content > p.rubric {
   font-family: var(--eegdash-display);
   font-size: 1rem;
@@ -1697,23 +1679,6 @@ html[data-theme="dark"].dataset-summary-page .sd-tab-content > p.rubric {
   color: var(--pst-color-text-base) !important;
 }
 
-/* Bigger Stats Cards */
-.dataset-counter-card {
-  padding: 2rem !important;
-}
-
-.dataset-counter-card .sd-card-text {
-  font-size: 1.25rem;
-}
-
-.dataset-counter-card strong {
-  font-size: 2.5rem;
-  /* Massive numbers */
-  color: var(--eegdash-primary);
-  display: block;
-  margin-top: 0.5rem;
-}
-
 /* --------------------------------------------------------------------------
    14. Homepage Specifics
    -------------------------------------------------------------------------- */
@@ -1743,7 +1708,6 @@ html[data-theme="dark"] .feature-card .hf-feature-logo {
   border-radius: 28px;
   background: linear-gradient(140deg, rgba(79, 140, 255, 0.18), rgba(255, 179, 71, 0.2));
   border: 1px solid var(--hf-card-border);
-  overflow: hidden;
   box-shadow: 0 28px 60px -48px rgba(15, 23, 42, 0.55);
 }
 
@@ -1763,18 +1727,6 @@ html[data-theme="dark"] .hf-hero {
     linear-gradient(90deg, var(--hf-grid-color) 1px, transparent 1px);
   background-size: 100% 100%, 100% 100%, 48px 48px, 48px 48px;
   opacity: 0.2;
-  pointer-events: none;
-}
-
-.hf-hero::after {
-  content: "";
-  position: absolute;
-  width: 420px;
-  height: 420px;
-  right: -120px;
-  bottom: -140px;
-  background: radial-gradient(circle, rgba(79, 140, 255, 0.22), transparent 65%);
-  opacity: 0.6;
   pointer-events: none;
 }
 
@@ -1923,11 +1875,6 @@ html[data-theme="dark"] .hf-search-input-wrap {
   box-shadow: 0 0 0 3px rgba(79, 140, 255, 0.2);
 }
 
-.hf-search-icon {
-  font-size: 1.1rem;
-  opacity: 0.6;
-}
-
 .hf-search-input {
   flex: 1;
   min-width: 0;
@@ -1939,7 +1886,7 @@ html[data-theme="dark"] .hf-search-input-wrap {
 }
 
 .hf-search-input::placeholder {
-  color: rgba(15, 23, 42, 0.5);
+  color: #526175;
 }
 
 html[data-theme="dark"] .hf-search-input::placeholder {
@@ -3014,7 +2961,7 @@ html[data-theme="dark"] .hf-callout .hf-logo-cloud {
 
 @media (max-width: 600px) {
   .hf-hero {
-    padding: 2.25rem 1.5rem;
+    padding: 1.25rem 1rem;
   }
 
   .hf-hero-actions,
@@ -3033,13 +2980,21 @@ html[data-theme="dark"] .hf-callout .hf-logo-cloud {
   }
 
   .hf-search-input-wrap {
-    flex-direction: column;
-    align-items: stretch;
+    gap: 0.25rem;
+    padding: 0.25rem 0.25rem 0.25rem 0.75rem;
+    border-radius: 0.85rem;
   }
 
   .hf-search-submit {
-    width: 100%;
+    border-radius: 0.6rem;
+    padding-inline: 0.65rem;
+    min-height: 44px;
   }
+
+  .hf-hero-card.hf-quickstart { padding: 1rem; }
+  .hf-hero-title { font-size: clamp(1.85rem, 8vw, 2.35rem); }
+  .hf-hero-lede { font-size: 1rem; }
+  .hf-search-advanced kbd { display: none; }
 
   .hf-filter-title {
     flex: 1 1 100%;
@@ -3067,17 +3022,7 @@ body[data-page="index"] .hf-reveal {
   contain: layout;
 }
 
-/* Pre-reserve min-heights so the grid items don't collapse to zero
-   before their content paints. Matches the typical rendered height of
-   each block so visual layout is stable from FCP onwards. */
-body[data-page="index"] .hf-hero-copy { min-height: 460px; }
-body[data-page="index"] .hf-hero-panel { min-height: 380px; }
 body[data-page="index"] .hf-stat-card { min-height: 160px; }
-
-@media (max-width: 768px) {
-  body[data-page="index"] .hf-hero-copy { min-height: 520px; }
-  body[data-page="index"] .hf-hero-panel { min-height: 340px; }
-}
 
 body[data-page="index"] .hf-delay-1 {
   animation-delay: 0.1s;
@@ -3115,99 +3060,35 @@ body[data-page="index"] .hf-delay-3 {
    17. Dataset Summary Page Modern Enhancements (HuggingFace / React.dev inspired)
    ========================================================================== */
 
-/* 1. Hero Title Gradient Text Effect (React.dev style) */
 .dataset-summary-article h1 {
-  background: linear-gradient(135deg, var(--eegdash-primary) 0%, var(--hf-sky-strong) 50%, var(--eegdash-accent) 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-  font-size: clamp(2.2rem, 4vw, 3.5rem);
-  font-weight: 800;
+  font-size: clamp(1.9rem, 4vw, 3rem);
   letter-spacing: -0.02em;
-  padding-bottom: 0.25rem;
 }
 
-html[data-theme="dark"] .dataset-summary-article h1 {
-  background: linear-gradient(135deg, var(--hf-sky) 0%, var(--hf-mint) 50%, var(--hf-sun) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
+.catalog-totals {
+  border-block: 1px solid var(--pst-color-border);
+  padding-block: 0.65rem;
+  font-variant-numeric: tabular-nums;
 }
 
-/* 2. Glassmorphism Stat Cards */
-.dataset-summary-page .dataset-counter-card {
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  background: rgba(255, 255, 255, 0.65) !important;
-  border: 1px solid rgba(255, 255, 255, 0.4) !important;
-  box-shadow:
-    0 8px 32px rgba(0, 108, 163, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.6);
-  transition: transform 0.3s ease, box-shadow 0.3s ease;
-  padding: 0 !important;
+.sd-tab-set > input:focus-visible + label,
+.dataset-summary-page #datasets-table .tag:focus-visible {
+  outline: 3px solid var(--pst-color-primary);
+  outline-offset: 2px;
 }
 
-.dataset-summary-page .dataset-counter-card .sd-card-title {
-  font-size: 1.35rem;
-  letter-spacing: 0.04em;
-}
-
-.dataset-summary-page .dataset-counter-card .sd-octicon {
-  font-size: 2.1em !important;
-}
-
-.dataset-summary-page .dataset-counter-card strong {
-  font-size: 2.35rem;
-  letter-spacing: -0.01em;
-}
-
-.dataset-summary-page .dataset-counter-card .sd-card-body {
-  padding: 1.35rem 1.25rem 1.55rem;
-}
-
-.dataset-summary-page .dataset-counter-card .sd-card-text {
-  margin: 0.45rem 0;
-}
-
-.dataset-summary-page .dataset-counter-svg {
-  max-width: 3.2rem;
-  max-height: 3.2rem;
-}
-
-.dataset-summary-page .dataset-counter-card:hover {
-  transform: translateY(-6px) scale(1.02);
-  box-shadow:
-    0 20px 40px rgba(0, 108, 163, 0.15),
-    inset 0 1px 0 rgba(255, 255, 255, 0.7);
-}
-
-html[data-theme="dark"].dataset-summary-page .dataset-counter-card {
-  background: rgba(30, 41, 59, 0.75) !important;
-  border: 1px solid rgba(148, 163, 184, 0.2) !important;
-  box-shadow:
-    0 8px 32px rgba(0, 0, 0, 0.3),
-    inset 0 1px 0 rgba(255, 255, 255, 0.05);
-}
-
-/* 3. Pill-Style Tab Navigation (React.dev style) */
-.dataset-summary-page .sd-tab-set>label {
-  border-radius: 999px !important;
-  margin: 0 0.5rem 0.4rem 0;
-  padding: 0.65rem 1.5rem !important;
-  background: rgba(0, 108, 163, 0.06);
-  border: 1px solid transparent !important;
-  font-size: 0.95rem;
-}
-
-.dataset-summary-page .sd-tab-set>input:checked+label {
-  background: linear-gradient(135deg, var(--eegdash-primary), var(--hf-sky-strong)) !important;
-  color: #fff !important;
-  border-color: transparent !important;
-  box-shadow: 0 4px 15px rgba(0, 108, 163, 0.3);
-}
-
-.dataset-summary-page .sd-tab-set>label:hover:not(:has(+ input:checked)) {
-  background: rgba(0, 108, 163, 0.12);
-  border-color: rgba(0, 108, 163, 0.2) !important;
+.catalog-view { display: none; }
+@media (max-width: 768px) {
+  .catalog-view {
+    display: block;
+    width: 100%;
+    padding: 0.65rem;
+    color: var(--pst-color-text-base);
+    background: var(--pst-color-background);
+    border: 1px solid var(--pst-color-border);
+    border-radius: 0.4rem;
+  }
+  .catalog-view ~ .sd-tab-set > :is(input, label) { display: none !important; }
 }
 
 html[data-theme="dark"].dataset-summary-page .sd-tab-set>label {
@@ -3320,119 +3201,34 @@ html[data-theme="dark"] #datasets-table tbody tr:hover {
   color: #347c00;
 }
 
-/* Pathology Tags */
-.tag-pathology-healthy {
-  background: linear-gradient(135deg, #ddf6e6, #bcedce);
-  border: 1px solid #22c55e !important;
-  color: #00750e;
+/* A label such as Sleep can belong to several different fields. */
+.tag[data-tag-kind="dataset-pathology"] {
+  background: #fce5df;
+  color: #812f19;
+  border: 1px solid #d8917a;
+}
+.tag[data-tag-kind="dataset-modality"] {
+  background: #dcedff;
+  color: #124e79;
+  border: 1px solid #83b6df;
+}
+.tag[data-tag-kind="dataset-type"] {
+  background: #e9e3fa;
+  color: #4f3484;
+  border: 1px solid #aa98d5;
 }
 
-.tag-pathology-clinical {
-  background: linear-gradient(135deg, #fce2e2, #fac6c6);
-  border: 1px solid #ef4444 !important;
-  color: #9f0000;
+html[data-theme="dark"] .tag[data-tag-kind="dataset-pathology"] {
+  background: #47271f;
+  color: #ffcab9;
 }
-
-.tag-pathology-generic {
-  background: linear-gradient(135deg, #f1f5f9, #e2e8f0);
-  border: 1px solid #94a3b8 !important;
-  color: #475569;
+html[data-theme="dark"] .tag[data-tag-kind="dataset-modality"] {
+  background: #163653;
+  color: #b5dfff;
 }
-
-/* Experimental Modality Tags */
-.tag-modality-visual {
-  background: linear-gradient(135deg, #dee7fc, #bdd0f9);
-  border: 1px solid #2563eb !important;
-  color: #00139b;
-}
-
-.tag-modality-auditory {
-  background: linear-gradient(135deg, #daf1fb, #b6e4f8);
-  border: 1px solid #0ea5e9 !important;
-  color: #005599;
-}
-
-.tag-modality-tactile,
-.tag-modality-somatosensory {
-  background: linear-gradient(135deg, #dbf4f1, #b8e9e4);
-  border: 1px solid #14b8a6 !important;
-  color: #006856;
-}
-
-.tag-modality-multisensory {
-  background: linear-gradient(135deg, #fce3ef, #f9c8e0);
-  border: 1px solid #ec4899 !important;
-  color: #9c0049;
-}
-
-.tag-modality-motor {
-  background: linear-gradient(135deg, #fdf0da, #fce1b5);
-  border: 1px solid #f59e0b !important;
-  color: #a54e00;
-}
-
-.tag-modality-rest,
-.tag-modality-resting-state {
-  background: linear-gradient(135deg, #e7e8fc, #d0d1fa);
-  border: 1px solid #6366f1 !important;
-  color: #1316a1;
-}
-
-.tag-modality-sleep {
-  background: linear-gradient(135deg, #ebe1fc, #d7c3f9);
-  border: 1px solid #7c3aed !important;
-  color: #2c009d;
-}
-
-.tag-modality-generic {
-  background: linear-gradient(135deg, #f1f5f9, #e2e8f0);
-  border: 1px solid #94a3b8 !important;
-  color: #475569;
-}
-
-/* Experiment Type Tags */
-.tag-type-perception {
-  background: linear-gradient(135deg, #e1ecfd, #c4d9fc);
-  border: 1px solid #3b82f6 !important;
-  color: #0032a6;
-}
-
-.tag-type-decision,
-.tag-type-decision-making {
-  background: linear-gradient(135deg, #fbf3d9, #f8e8b4);
-  border: 1px solid #eab308 !important;
-  color: #9a6300;
-}
-
-.tag-type-rest,
-.tag-type-resting-state {
-  background: linear-gradient(135deg, #dcf1e3, #b9e3c8);
-  border: 1px solid #16a34a !important;
-  color: #005300;
-}
-
-.tag-type-sleep {
-  background: linear-gradient(135deg, #ede6fd, #dccefc);
-  border: 1px solid #8b5cf6 !important;
-  color: #3b0ca6;
-}
-
-.tag-type-cognitive {
-  background: linear-gradient(135deg, #e7e8fc, #d0d1fa);
-  border: 1px solid #6366f1 !important;
-  color: #1316a1;
-}
-
-.tag-type-clinical {
-  background: linear-gradient(135deg, #fce2e2, #fac6c6);
-  border: 1px solid #ef4444 !important;
-  color: #9f0000;
-}
-
-.tag-type-generic {
-  background: linear-gradient(135deg, #f1f5f9, #e2e8f0);
-  border: 1px solid #94a3b8 !important;
-  color: #475569;
+html[data-theme="dark"] .tag[data-tag-kind="dataset-type"] {
+  background: #332851;
+  color: #ddcfff;
 }
 
 /* Dark mode overrides for tags */
@@ -3539,18 +3335,6 @@ html[data-theme="dark"] .tag[data-tag-value="emg"] {
 
 /* 10. Responsive Card Grid Breakpoints */
 @media (max-width: 768px) {
-  .dataset-summary-page .dataset-counter-card {
-    padding: 1.25rem !important;
-  }
-
-  .dataset-summary-page .dataset-counter-card strong {
-    font-size: 1.8rem;
-  }
-
-  .dataset-summary-page .dataset-counter-card .sd-card-title {
-    font-size: 0.9rem;
-  }
-
   .dataset-summary-page .sd-tab-set>label {
     padding: 0.5rem 1rem !important;
     font-size: 0.85rem;
@@ -3636,42 +3420,7 @@ html[data-theme="dark"].dataset-summary-page .plotly-graph-div {
   }
 }
 
-/* 14. Sticky Stats Bar on Scroll */
-@media (min-width: 1024px) {
-  .dataset-summary-page .sd-container-fluid:first-of-type {
-    position: sticky;
-    top: 65px;
-    z-index: 50;
-    background: rgba(255, 255, 255, 0.92);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    padding-top: 1rem;
-    padding-bottom: 1rem;
-    margin-left: -1rem;
-    margin-right: -1rem;
-    padding-left: 1rem;
-    padding-right: 1rem;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.05);
-    transition: box-shadow 0.3s ease;
-  }
-
-  .dataset-summary-page .sd-container-fluid:first-of-type:has(~ .sd-tab-set) {
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
-  }
-
-  html[data-theme="dark"].dataset-summary-page .sd-container-fluid:first-of-type {
-    background: rgba(15, 23, 42, 0.92);
-    border-bottom-color: rgba(148, 163, 184, 0.15);
-  }
-}
-
 /* 15. Dark Mode Refinements */
-html[data-theme="dark"].dataset-summary-page .dataset-counter-card:hover {
-  box-shadow:
-    0 20px 40px rgba(0, 0, 0, 0.4),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
 html[data-theme="dark"] #datasets-table {
   border-color: rgba(148, 163, 184, 0.2);
 }
@@ -3680,15 +3429,10 @@ html[data-theme="dark"] #datasets-table tbody td {
   border-bottom-color: rgba(148, 163, 184, 0.1);
 }
 
-html[data-theme="dark"].dataset-summary-page .sd-tab-set>input:checked+label {
-  background: linear-gradient(135deg, var(--hf-sky-strong), var(--hf-mint)) !important;
-  box-shadow: 0 4px 15px rgba(79, 140, 255, 0.4);
-}
-
 html[data-theme="dark"] .dataTables_wrapper .dt-buttons .dt-button {
   background: rgba(79, 140, 255, 0.15) !important;
   border-color: rgba(79, 140, 255, 0.3) !important;
-  color: #4f8cff !important;
+  color: #a7cbff !important;
 }
 /* DataTables renders the chip label inside a nested <span>; on Chromium
    the <button> itself keeps a user-agent-ish color even under author
@@ -3696,7 +3440,7 @@ html[data-theme="dark"] .dataTables_wrapper .dt-buttons .dt-button {
    to #006ca3 on dark macOS). Setting the span's color directly actually
    sticks, so ensure the visible text carries the dark-mode primary. */
 html[data-theme="dark"] .dataTables_wrapper .dt-buttons .dt-button > * {
-  color: #4f8cff !important;
+  color: #a7cbff !important;
 }
 .dataTables_wrapper .dt-buttons .dt-button > * {
   color: inherit;
@@ -3716,47 +3460,6 @@ html[data-theme="dark"] .dataTables_wrapper .dataTables_filter input {
 /* ==========================================================================
    18. Round 2 Improvements: Landing Page & Global UI Polish
    ========================================================================== */
-
-/* 1. Hero Section "Alive" Background */
-.hf-hero {
-  background:
-    radial-gradient(circle at 10% 20%, rgba(79, 140, 255, 0.08) 0%, transparent 40%),
-    radial-gradient(circle at 90% 80%, rgba(255, 179, 71, 0.08) 0%, transparent 40%),
-    linear-gradient(135deg, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.6) 100%);
-  position: relative;
-  overflow: hidden;
-  border-radius: 24px;
-}
-
-.hf-hero::before {
-  content: '';
-  position: absolute;
-  top: -50%;
-  left: -50%;
-  width: 200%;
-  height: 200%;
-  background: radial-gradient(circle, rgba(79, 140, 255, 0.05) 0%, transparent 60%);
-  animation: hero-pulse 15s ease-in-out infinite alternate;
-  z-index: 0;
-  pointer-events: none;
-}
-
-@keyframes hero-pulse {
-  0% {
-    transform: translate(0, 0) scale(1);
-  }
-
-  100% {
-    transform: translate(-10%, -10%) scale(1.1);
-  }
-}
-
-html[data-theme="dark"] .hf-hero {
-  background:
-    radial-gradient(circle at 10% 20%, rgba(79, 140, 255, 0.05) 0%, transparent 40%),
-    radial-gradient(circle at 90% 80%, rgba(255, 179, 71, 0.05) 0%, transparent 40%),
-    linear-gradient(135deg, rgba(30, 41, 59, 0.95) 0%, rgba(15, 23, 42, 0.8) 100%);
-}
 
 /* 2. Modern Sidebar Navigation */
 .bd-sidebar .nav-link {
@@ -4085,3 +3788,31 @@ article .sphx-glr-example-title .highlight a.reference:focus-visible {
     padding: 0.85rem;
   }
 }
+
+.catalog-count {
+  display: block;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--pst-color-text-base);
+}
+
+.dataset-summary-page .dt-clear-filters[hidden] { display: none !important; }
+
+@media (max-width: 600px) {
+  .dataset-summary-page .sd-tab-set > label {
+    padding: 0.45rem 0.65rem !important;
+    margin: 0.15rem;
+    font-size: 0.8rem;
+  }
+  .dataset-summary-page .dataTables_filter input { max-width: 100%; }
+}
+
+/* DataTables duplicates the head and foot to measure column widths.
+   Their padding must not consume the height of the only matching row. */
+.dataset-summary-page .dataTables_scrollBody #datasets-table :is(thead, tfoot) :is(th, td) {
+  height: 0 !important;
+  padding-block: 0 !important;
+  border-block: 0 !important;
+}
+.dataset-summary-page .dataTables_scrollBody { min-height: 5rem; }
+.dataset-summary-page .dataTables_scrollBody #datasets-table { margin: 0 !important; }

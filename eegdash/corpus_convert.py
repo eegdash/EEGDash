@@ -216,7 +216,7 @@ ENTITY_RE = re.compile(r"(?:^|_)(sub|ses)-([^_]+)")
 
 
 def find_electrodes_tsv(root: Path, relpath: str) -> Path | None:
-    """The *_electrodes.tsv that applies to the recording at root/relpath, by BIDS inheritance: its own folder first,
+    """The ``*_electrodes.tsv`` that applies to the recording at root/relpath, by BIDS inheritance: its own folder first,
     then the session and subject folders. Within a folder: a file whose sub/ses entities match the recording's, then
     one without `space-`; another subject's file never.
     """
@@ -264,7 +264,7 @@ def read_electrodes_tsv(path: Path) -> dict[str, np.ndarray]:
 def similarity_fit(
     src: np.ndarray, dst: np.ndarray
 ) -> tuple[float, np.ndarray, np.ndarray]:
-    """Scale s, rotation R and translation t minimising |dst - (s R src + t)|^2 (Umeyama 1991). R is a proper
+    """Scale s, rotation R and translation t minimising ``|dst - (s R src + t)|^2`` (Umeyama 1991). R is a proper
     rotation (det +1): a mirrored file must fail the residual test, not be silently flipped.
     """
     mu_s, mu_d = src.mean(0), dst.mean(0)
@@ -376,7 +376,7 @@ def preprocess_recording(
     raw, bank: Bank, n_jobs: int = 1, electrodes: Path | None = None
 ) -> Prepared | Skipped:
     """REVE contract on one MNE Raw (not yet loaded): EEG only, known positions, 0.5-99.5 Hz, 200 Hz. `electrodes`,
-    the recording's *_electrodes.tsv, places EEG channels the bank does not know (dataset_positions).
+    the recording's ``*_electrodes.tsv``, places EEG channels the bank does not know (dataset_positions).
     """
     sfreq = float(raw.info["sfreq"])
     if sfreq < SFREQ - 1e-6:
@@ -471,12 +471,15 @@ class ZarrGroup:
 class ZarrGroupWriter:
     """Streams sessions into one Zarr store of training samples, one group per channel set.
 
-    Layout (`<out>/samples.zarr`):  <g>/data (N, 2000, C) float32 — one row per REVE training sample
-                                    <g>/session (N,) int32      — which session each sample came from
-                                    <g>/stats (S, 2, C) float32 — per-session mean/std, for REVE's normalisation
-                                                                  (a channel of SD at most FLAT_SD_UV is stored
-                                                                  as zeros, its mean and SD 0)
-                                    <g>/positions (C, 3) float32 — metres, from the position bank or the dataset
+    Each group in ``<out>/samples.zarr`` contains four arrays.
+
+    * ``data`` (N, 2000, C), float32, one row per REVE training sample
+    * ``session`` (N,), int32, source session of each sample
+    * ``stats`` (S, 2, C), float32, per-session mean and standard deviation
+    * ``positions`` (C, 3), float32, metres from the position bank or dataset
+
+    Channels with SD at most ``FLAT_SD_UV`` have zero samples, mean and SD.
+
     One chunk per sample, grouped SHARD_SAMPLES to a file. Signals are microvolts, not normalised.
     """
 
@@ -729,7 +732,7 @@ def record_file(rec) -> str:
 
 
 def record_electrodes(rec, cache_dir: Path, dataset: str) -> Path | None:
-    """The *_electrodes.tsv of a record: LocalRecord paths are relative to its root, EEGDash's bids_relpath to its
+    """The ``*_electrodes.tsv`` of a record: LocalRecord paths are relative to its root, EEGDash's bids_relpath to its
     bids_root (cache_dir/dataset unless the record says otherwise).
     """
     if isinstance(rec, LocalRecord):

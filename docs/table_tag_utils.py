@@ -135,9 +135,9 @@ _TAG_KIND_LABELS = {
     "record-modality": "Recording",
     "dataset-pathology": "Pathology",
     "pathology": "Pathology",
-    "dataset-modality": "Modality",
+    "dataset-modality": "Perceptual modality",
     "modality": "Modality",
-    "dataset-type": "Type",
+    "dataset-type": "Cognitive domain",
     "type": "Type",
     "categorization": "Category",
 }

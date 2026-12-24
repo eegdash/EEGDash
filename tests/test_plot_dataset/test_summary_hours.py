@@ -48,3 +48,13 @@ def test_nemar_unavailable_falls_back_to_eegdash(tmp_path, monkeypatch):
         raise OSError("offline")
 
     assert _hours(tmp_path, monkeypatch, boom) == pytest.approx(10 + 6672 + 300 + 120)
+
+
+def test_live_hours_and_record_counts_match_catalog_rows(tmp_path, monkeypatch):
+    monkeypatch.setattr(pst, "STATIC_DATASET_DIR", tmp_path)
+    monkeypatch.setattr(pst, "BUILD_STATIC_DIR", tmp_path / "absent")
+    monkeypatch.setattr(pst, "_nemar_measured_hours", lambda: {"on002718": 2})
+    pst.save_summary_stats(CATALOG, aggregations={"totals": {"files": 25}})
+    stats = json.loads((tmp_path / "summary_stats.json").read_text())
+    assert stats["duration_hours"] == 10 + 6672 + 300 + 120
+    assert stats["recording_total"] == 5

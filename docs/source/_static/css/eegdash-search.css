@@ -19,7 +19,7 @@
   --eds-panel: #ffffff;
   --eds-ink: #16243a;
   --eds-muted: #5a6b84;
-  --eds-faint: #93a3b8;
+  --eds-faint: #51647b;
   --eds-line: rgba(22, 36, 58, 0.12);
   --eds-line-soft: rgba(22, 36, 58, 0.07);
   --eds-row-hover: rgba(0, 108, 163, 0.06);
@@ -34,7 +34,7 @@ html[data-theme="dark"] {
   --eds-panel: #101a2b;
   --eds-ink: #e7eef8;
   --eds-muted: #9db0c8;
-  --eds-faint: #64788f;
+  --eds-faint: #aabbd0;
   --eds-line: rgba(231, 238, 248, 0.14);
   --eds-line-soft: rgba(231, 238, 248, 0.07);
   --eds-row-hover: rgba(86, 180, 233, 0.09);
@@ -50,6 +50,8 @@ html.eds-lock body {
 /* ------------------------------------------------------------------- *
  * Overlay + panel
  * ------------------------------------------------------------------- */
+
+.eds-overlay[hidden] { display: none; }
 
 .eds-overlay {
   position: fixed;
@@ -144,6 +146,8 @@ html[data-theme="dark"] .eds-sigil { color: #56b4e9; }
 
 .eds-esc {
   flex: none;
+  cursor: pointer;
+  min-height: 36px;
   font: 600 0.62rem/1 var(--eds-mono);
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -187,12 +191,14 @@ html[data-theme="dark"] .eds-trace-path { stroke: #56b4e9; }
 
 .eds-scopes {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.3rem;
   padding: 0.45rem 1rem 0.6rem;
 }
 
 .eds-scope {
+  min-height: 36px;
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
@@ -227,6 +233,9 @@ html[data-theme="dark"] .eds-scope--active { color: #56b4e9; }
 
 .eds-tokens {
   display: flex;
+  max-height: 22dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
   flex-wrap: wrap;
   gap: 0.35rem;
 }
@@ -574,7 +583,9 @@ html[data-theme="dark"] .eds-row--more { color: #56b4e9; }
     border-radius: 0;
     border: none;
   }
-  .eds-ds-stats { display: none; }
+  .eds-ds-stats, .eds-sigil { display: none; }
+  .eds-scope { padding-inline: 0.5rem; }
+  .eds-scopes { padding-inline: 0.5rem; }
   .eds-scope-hint { display: none; }
   .eds-status-keys { display: none; }
 }
@@ -583,4 +594,22 @@ html[data-theme="dark"] .eds-row--more { color: #56b4e9; }
   .eds-palette.eds-enter { animation: none; }
   .eds-trace-path { animation: none; }
   .eds-status-deep[data-state="loading"] .eds-dot { animation: none; }
+}
+
+.eds-input-row:focus-within {
+  box-shadow: inset 0 -2px var(--eds-blue);
+}
+
+.eds-palette button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+.eds-token-x { min-width: 32px; min-height: 32px; }
+.eds-results { overscroll-behavior: contain; }
+
+@media (max-width: 640px) {
+  .eds-tokens { flex-basis: 100%; order: 1; }
+  .eds-input { min-width: 0; }
+  .eds-input-row { padding-inline: 0.7rem; }
 }

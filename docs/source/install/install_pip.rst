@@ -13,11 +13,17 @@ Install EEGDash from `PyPI <eegdash-pypi_>`_ with pip:
 
 .. code-block:: shell
 
-   pip install eegdash
+   python -m pip install eegdash
 
-This pulls in the ``eegdash`` package and its dependencies.
+.. include:: tutorial_dependencies.inc
 
-.. note::
-    Use a recent ``pip``. Older versions may resolve dependencies poorly.
+Check the interpreter and installed version before starting a notebook.
+
+.. code-block:: shell
+
+   python -c "import sys, eegdash; print(sys.executable, eegdash.__version__)"
+
+If imports fail in a notebook, select the same interpreter as the kernel
+and restart it. Then try the :doc:`quickstart </tutorials/quickstart>`.
 
 .. include:: /links.inc

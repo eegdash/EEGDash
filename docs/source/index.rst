@@ -18,40 +18,38 @@
 
          .. raw:: html
 
-            <h1 class="hf-hero-title">EEGDash: the Python library for |datasets_plus| BIDS-first EEG/MEG datasets.</h1>
+            <h1 class="hf-hero-title">Find EEG and MEG datasets</h1>
 
          .. rst-class:: hf-hero-lede
 
-            Install with ``pip install eegdash``, then load, preprocess, and train
-            PyTorch models across |datasets_total| open EEG, iEEG, MEG, fNIRS, and EMG
-            datasets in minutes. Works hand-in-hand with MNE-Python and braindecode.
+            Search |datasets_total| datasets across EEG, iEEG, MEG, fNIRS and EMG.
+            Browse the metadata here or load recordings in Python with EEGDash.
 
          .. raw:: html
 
             <form class="hf-search" action="dataset_summary.html" method="get" role="search" aria-label="Dataset search">
               <label class="hf-sr-only" for="hf-search-input">Search datasets</label>
               <div class="hf-search-input-wrap">
-                <span class="hf-search-icon" aria-hidden="true">&#128269;</span>
                 <input
                   id="hf-search-input"
                   class="hf-search-input"
                   type="search"
                   name="q"
-                  placeholder="Search datasets (e.g., visual, P300, resting-state)"
+                  placeholder="Task, name or ID"
                   autocomplete="off"
                 />
                 <button class="hf-search-submit" type="submit">Search</button>
               </div>
               <div class="hf-search-suggest">
                 <span class="hf-suggest-label">Suggested:</span>
-                <a class="hf-suggest-link" data-query="ds004504" href="/api/dataset/eegdash.dataset.DS004504.html">ds004504</a>
-                <a class="hf-suggest-link" data-query="ds000117" href="/api/dataset/eegdash.dataset.DS000117.html">ds000117</a>
-                <a class="hf-suggest-link" data-query="nm000107" href="/api/dataset/eegdash.dataset.NM000107.html">nm000107</a>
+                <a class="hf-suggest-link" data-query="on004504" href="/api/dataset/eegdash.dataset.ON004504.html">on004504</a>
+                <a class="hf-suggest-link" data-query="on000247" href="/api/dataset/eegdash.dataset.ON000247.html">on000247</a>
+                <a class="hf-suggest-link" data-query="nm000118" href="/api/dataset/eegdash.dataset.NM000118.html">nm000118</a>
               </div>
               <div class="hf-search-advanced">
                 <button type="button" class="hf-suggest-link" data-open-eegdash-search
                         title="Open the search palette: filter by task, channels, sampling rate, license…">
-                  Advanced search <kbd>Ctrl</kbd>+<kbd>K</kbd>
+                  Advanced search <kbd>Ctrl / ⌘ K</kbd>
                 </button>
               </div>
             </form>
@@ -86,7 +84,7 @@
 
                   .. code-block:: bash
 
-                     pip install eegdash
+                     python -m pip install eegdash
 
                .. tab-item:: First search
 
@@ -95,24 +93,25 @@
                      from eegdash import EEGDash
 
                      eegdash = EEGDash()
-                     records = eegdash.find(dataset="ds002718")
+                     records = eegdash.find(dataset="nm000118")
                      print(f"Found {len(records)} records.")
 
-               .. tab-item:: Load PyTorch
+               .. tab-item:: Load one file
 
                   .. code-block:: python
 
                      from eegdash import EEGDashDataset
 
                      ds = EEGDashDataset(
-                         query={"dataset": "ds002718"},
+                         dataset="nm000118", subject="1",
+                         session="0", run="0", task="ssvep",
                          cache_dir="./data",
                      )
-                     print(f"Loaded {len(ds)} recordings.")
+                     print(ds.datasets[0].raw.info)
 
             .. rst-class:: hf-card-note
 
-               Works with Python 3.11+. BIDS-first. Runs locally.
+               Python 3.11+. Search uses metadata. Opening a file downloads it.
 
             .. container:: hf-card-actions
 
@@ -126,12 +125,12 @@
                   :color: secondary
                   :class: sd-btn-sm hf-btn hf-btn-ghost
 
-                  Read the Docs
+                  API reference
 
 .. raw:: html
 
    <h2 class="hf-section-title">At a glance</h2>
-   <p class="hf-section-subtitle">Search-first discovery with reproducible pipelines and standardized metadata.</p>
+   <p class="hf-section-subtitle">Check the latest release, test results and project activity.</p>
 
 
 .. container:: hf-badges
@@ -239,7 +238,7 @@
 
       .. rst-class:: hf-stat-text
 
-         Interoperability and reproducibility baked in.
+         Filter by participant, session, task or run.
 
    .. grid-item-card:: Open source
       :link: https://github.com/eegdash/EEGDash
@@ -253,20 +252,19 @@
 
       .. rst-class:: hf-stat-text
 
-         Community-driven datasets, pipelines, and benchmarks.
+         Report a problem or contribute a fix.
 
 .. container:: hf-callout hf-corpus-highlight hf-reveal hf-delay-2
 
    .. rst-class:: hf-callout-title
 
-      New: EEGDash Corpus reve-v0
+      EEGDash Corpus · reve-v0
 
    .. rst-class:: hf-callout-text
 
-      78 public EEG datasets (13,854 hours, 7,268 subjects) converted by EEGDash
-      with REVE's recipe into one training-ready Zarr store, with every licence
-      accounted for. In the paper, REVE-Base retrained on the corpus matches the
-      released weights under a linear probe (0.331 against 0.333).
+      The catalog changes as archives add recordings. The Corpus is a fixed
+      selection of 78 EEG datasets converted to Zarr for pretraining.
+      Check the release list and each dataset’s license before downloading.
 
    .. container:: hf-callout-actions
 

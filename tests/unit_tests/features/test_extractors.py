@@ -136,40 +136,13 @@ def features_ds(windows_ds, feature_extractor, batch_size=512, n_jobs=1):
 
 
 def test_feature_extractor_basic():
-    # Test basic FeatureExtractor
-    try:
-        ext = FeatureExtractor(
-            feature_extractors={"mean": lambda x: np.mean(x, axis=-1)}
-        )
-        data = np.random.randn(2, 4, 100)
-        feats = ext(
-            data,
-            _metadata={
-                "batch_size": data.shape[0],
-                "info": {"ch_names": ["C1", "C2", "C3", "C4"]},
-            },
-        )
-        assert "mean" in feats
-        nested = FeatureExtractor({"a": ext, "b": ext, "c": np.mean})
-        assert [len(FeatureExtractor({})), len(nested)] == [0, 3]
-    except Exception as e:
-        print(f"Error in test_feature_extractor_basic: {e}")
-        # If it fails, we want to know why
-        raise
-
-
-def test_features_pipeline_basic():
-    # Use FeatureExtractor instead of FeaturesPipeline
     ext = FeatureExtractor({"mean": lambda x: np.mean(x, axis=-1)})
-    data = np.random.randn(2, 4, 100)
-    feats = ext(
-        data,
-        _metadata={
-            "batch_size": data.shape[0],
-            "info": {"ch_names": ["C1", "C2", "C3", "C4"]},
-        },
-    )
-    assert "mean" in feats
+    data = np.arange(800.0).reshape(2, 4, 100)
+    metadata = {"batch_size": 2, "info": {"ch_names": ["C1", "C2", "C3", "C4"]}}
+    feats = ext(data, _metadata=metadata)
+    np.testing.assert_array_equal(feats["mean"], data.mean(axis=-1))
+    nested = FeatureExtractor({"a": ext, "b": ext, "c": np.mean})
+    assert [len(FeatureExtractor({})), len(nested)] == [0, 3]
 
 
 def test_extractors_more():
@@ -283,51 +256,14 @@ def test_feature_extractor_with_trainable():
     assert not fe._is_trainable
 
 
-def test_feature_extractor_clear_non_trainable():
-    """Test that clear() on non-trainable extractor does nothing."""
-    from eegdash.features.extractors import FeatureExtractor
-    from eegdash.features.output_types import SignalOutputType
-
-    def simple_feature(x):
-        return x
-
-    simple_feature.parent_extractor_type = [SignalOutputType]
-
-    fe = FeatureExtractor({"simple": simple_feature})
-    # Should not raise
-    fe.clear()
-
-
-def test_feature_extractor_partial_fit_non_trainable():
-    """Test that partial_fit on non-trainable extractor does nothing."""
-    import numpy as np
-
-    from eegdash.features.extractors import FeatureExtractor
-    from eegdash.features.output_types import SignalOutputType
-
-    def simple_feature(x):
-        return x
-
-    simple_feature.parent_extractor_type = [SignalOutputType]
-
-    fe = FeatureExtractor({"simple": simple_feature})
-    # Should not raise
-    fe.partial_fit(np.array([[1, 2, 3]]), _metadata={})
-
-
-def test_feature_extractor_fit_non_trainable():
-    """Test that fit on non-trainable extractor does nothing."""
-    from eegdash.features.extractors import FeatureExtractor
-    from eegdash.features.output_types import SignalOutputType
-
-    def simple_feature(x):
-        return x
-
-    simple_feature.parent_extractor_type = [SignalOutputType]
-
-    fe = FeatureExtractor({"simple": simple_feature})
-    # Should not raise
-    fe.fit()
+def test_non_trainable_extractor_keeps_its_output():
+    ext = FeatureExtractor({"mean": features.signal_mean})
+    data = np.array([[[1.0, 2.0, 3.0]]])
+    metadata = {"batch_size": 1, "info": {"ch_names": ["Cz"]}}
+    ext.clear()
+    ext.partial_fit(data, _metadata=metadata)
+    ext.fit()
+    np.testing.assert_array_equal(ext(data, _metadata=metadata)["mean_Cz"], [2.0])
 
 
 def test_feature_extractor_with_partial_preprocessor():
@@ -393,3 +329,45 @@ def test_feature_extractor_preprocess_none():
     extractor = FeatureExtractor({"feat": feat}, preprocessor=None)
     result = extractor.preprocess(np.array([1, 2, 3]), _metadata={})
     assert isinstance(result, tuple)
+
+
+@pytest.mark.parametrize("fmt", ["json", "yaml"])
+@pytest.mark.parametrize(
+    "group,key", [("central", "central_mean"), ("", "mean"), (0, "mean")]
+)
+def test_nested_channel_selection_roundtrip(tmp_path, fmt, group, key):
+    import mne
+
+    pick = features.pick_channels_preprocessor
+    inner = FeatureExtractor(
+        {"mean": features.signal_mean}, partial(pick, channels=["Cz"])
+    )
+    tree = FeatureExtractor({group: inner}, partial(pick, channels=["Pz", "Cz"]))
+    path = tmp_path / f"features.{fmt}"
+    getattr(tree, f"to_{fmt}")(path)
+    loaded = getattr(features, f"load_feature_extractor_from_{fmt}")(path)
+    assert loaded.feature_names == [key]
+    assert loaded.to_dict() == tree.to_dict()
+    assert "pick_channels_preprocessor" in str(loaded)
+    assert "signal_mean" in repr(loaded)
+    x = np.arange(24.0).reshape(2, 3, 4)
+    info = mne.create_info(["Fz", "Pz", "Cz"], 100, "eeg")
+    metadata = {"batch_size": 2, "info": info}
+    expected = x[:, 2].mean(axis=-1)
+    np.testing.assert_array_equal(loaded[key](x, _metadata=metadata), expected[:, None])
+    result = loaded(x, _metadata=metadata)
+    assert list(result) == [f"{key}_Cz"]
+    np.testing.assert_array_equal(result[f"{key}_Cz"], expected)
+    assert metadata["info"]["ch_names"] == ["Fz", "Pz", "Cz"]
+
+
+@pytest.mark.parametrize("key", ["missing", "group_missing", 42])
+def test_invalid_nested_key_reports_direct_keys(key):
+    tree = FeatureExtractor(
+        {
+            "mean": features.signal_mean,
+            "group": FeatureExtractor({"std": features.signal_std}),
+        }
+    )
+    with pytest.raises(ValueError, match="Direct keys: .*mean.*group"):
+        tree[key]

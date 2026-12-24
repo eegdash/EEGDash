@@ -4,6 +4,7 @@ import csv
 import hashlib
 import json
 import warnings
+from itertools import product
 from types import SimpleNamespace
 
 import mne
@@ -54,14 +55,60 @@ def test_bank_resolves_case_and_duplicates():
         [[0, 0, 0.1], [0, 0, 0.1], [0, 0.08, 0.05], [-0.07, 0, 0.03]], dtype=np.float32
     )
     bank = Bank(names, xyz)
-    kept, canon, dropped = bank.resolve(["FP1", "cz", "CZ", "XX9"])
-    assert (
-        canon == ["Fp1", "Cz"]
-        and dropped == ["CZ", "XX9"]
-        and kept == [0, 2 - 1]
-        or True
+    assert bank.resolve(["FP1", "cz", "CZ", "XX9"]) == (
+        [0, 1],
+        ["Fp1", "Cz"],
+        ["CZ", "XX9"],
     )
     assert bank.fingerprint() == Bank(names, xyz.copy()).fingerprint()
+
+
+@pytest.mark.parametrize(
+    "cap,rings", [(128, "ABCD"), (160, "ABCDE"), (256, "ABCDEFGH")]
+)
+def test_ring_labels_select_one_cap(cap, rings):
+    labels = [f"{ring}{i}" for ring in rings for i in range(1, 33)]
+    names = [f"biosemi128_{label}" for label in labels[:128]] + ["A1", "E1"]
+    bank = Bank(
+        *corpus_convert.with_biosemi_templates(names, np.zeros((len(names), 3)))
+    )
+    assert bank.resolve(labels) == (
+        list(range(cap)),
+        [f"biosemi{cap}_{label}" for label in labels],
+        [],
+    )
+
+
+@pytest.mark.parametrize("layout", ["translated", "too_few", "mirrored"])
+def test_only_aligned_scalp_electrodes_are_added(tmp_path, layout):
+    names = CH + ["F3"]
+    xyz = np.array(list(product((-0.05, 0.05), repeat=3)))
+    bank = Bank(names, xyz)
+    # The sidecar uses millimetres and a different origin.
+    points = xyz * 1000 + 100
+    if layout == "mirrored":
+        points[:, 0] *= -1
+    if layout == "too_few":
+        points = points[:-1]
+    path = tmp_path / "sub-01_electrodes.tsv"
+    rows = [f"{n}\t{x}\t{y}\t{z}\n" for n, (x, y, z) in zip(names, points)]
+    path.write_text(
+        "name\tx\ty\tz\n"
+        + "".join(rows)
+        + "CB1\t100\t120\t130\nEOG\t130\t130\t110\nbad\tn/a\t0\t0\n"
+    )
+    channels = ["EEG cb1", "EOG", "bad", *names]
+    raw = mne.io.RawArray(
+        np.zeros((len(channels), 3000)), mne.create_info(channels, 250, "misc")
+    )
+    result = preprocess_recording(raw, bank, electrodes=path)
+    extra = ["CB1"] if layout == "translated" else []
+    assert result.typed_from_names and result.aligned == extra
+    assert result.names == sorted(names + extra)
+    if extra:
+        np.testing.assert_allclose(
+            result.positions[result.names.index("CB1")], [0, 0.02, 0.03], atol=1e-7
+        )
 
 
 def make_bids(root, runs):

@@ -136,3 +136,28 @@ def test_petrosian_fractal_dim_formula(signals):
     ramp = np.linspace(0.0, 1.0, 200)[None, :]
     pfd_ramp = dimensionality_petrosian_fractal_dim(ramp)
     np.testing.assert_allclose(pfd_ramp, [1.0])
+
+
+@pytest.mark.parametrize(
+    "x, sign_changes",
+    [
+        ([0, 1, 1, 2, 2, 3], 0),  # only goes up, with flat steps
+        ([0, 1, 1, 0, 0, 1], 2),  # turns on flat steps
+        ([1, 1, 0, 1, 1], 1),  # flat at both ends
+        ([1, 1, 1, 1, 1], 0),
+    ],
+)
+def test_petrosian_fractal_dim_flat_steps(x, sign_changes):
+    n = len(x)
+    expected = np.log10(n) / (np.log10(n) + np.log10(n / (n + 0.4 * sign_changes)))
+    pfd = dimensionality_petrosian_fractal_dim(np.array([x, x], dtype=float))
+    np.testing.assert_allclose(pfd, [expected, expected])
+
+
+def test_petrosian_fractal_dim_does_not_depend_on_unit(signals):
+    # MEG is stored in tesla, where a femtotesla is 1e-15
+    brown = signals["brown"]
+    np.testing.assert_allclose(
+        dimensionality_petrosian_fractal_dim(brown * 1e-15),
+        dimensionality_petrosian_fractal_dim(brown),
+    )

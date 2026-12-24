@@ -19,7 +19,6 @@ import numba as nb
 import numpy as np
 
 from ..decorators import feature_predecessor, univariate_feature
-from .signal import signal_zero_crossings
 
 __all__ = [
     "dimensionality_higuchi_fractal_dim",
@@ -131,7 +130,11 @@ def dimensionality_petrosian_fractal_dim(x, /):
 
     """
     n = x.shape[-1]
-    nd = signal_zero_crossings(np.diff(x, axis=-1))
+    slope = np.sign(np.diff(x, axis=-1))
+    # flat steps take the sign of the last step that was not flat
+    last = np.where(slope != 0, np.arange(n - 1), 0)
+    slope = np.take_along_axis(slope, np.maximum.accumulate(last, axis=-1), axis=-1)
+    nd = np.sum(slope[..., 1:] * slope[..., :-1] < 0, axis=-1)
     log_n = np.log(n)
     return log_n / (2 * log_n - np.log(n + 0.4 * nd))
 

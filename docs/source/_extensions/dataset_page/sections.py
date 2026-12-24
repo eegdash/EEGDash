@@ -2329,6 +2329,10 @@ def _format_editorial_kicker_section(context: Mapping[str, object]) -> str:
     return _editorial_html(block)
 
 
+_CATALOG_DESCRIPTOR = f"{EEGDASH_API_BASE}/catalog/croissant.json"
+_CATALOG_LOCK = f"{EEGDASH_API_BASE}/catalog/lock.json"
+
+
 def _format_editorial_fieldcard_section(context: Mapping[str, object]) -> str:
     """Rich field-card aside emitted next to the hero."""
     class_name = str(context.get("class_name", "")).strip()
@@ -2409,15 +2413,12 @@ def _format_editorial_fieldcard_section(context: Mapping[str, object]) -> str:
     license_text = html.escape(license_text)
     if license_url:
         license_text = f'<a href="{license_url}">{license_text}</a>'
-    croissant_url = (
-        f"../../_static/dataset_generated/croissant/{class_name}.croissant.json"
-    )
     actions = "".join(f'<a href="{url}">{name}</a>' for name, url in archives.items())
     if paper_action_href:
         actions += f'<a href="{paper_action_href}">Read paper</a>'
     actions += (
         f'<a href="{hf_url}">Hugging Face</a>' if hf_available else ""
-    ) + f'<a href="{croissant_url}" download>Croissant</a>'
+    ) + f'<a href="{_CATALOG_DESCRIPTOR}">Croissant catalog</a>'
 
     block = (
         '<aside class="eegdash-ed-rail">'
@@ -2780,10 +2781,6 @@ def _format_editorial_access_modes_section(
     HuggingFace, Croissant) to a one-line description. Rendered after the
     API Reference so readers see the path from API class to data loop.
     """
-    class_name = str(context.get("class_name", "")).strip()
-    croissant_url = (
-        f"../../_static/dataset_generated/croissant/{class_name}.croissant.json"
-    )
     hf_info = context.get("huggingface") or {}
     hf_url = str(hf_info.get("url") or "")
     hf_available = bool(hf_info.get("available") and hf_url)
@@ -2814,7 +2811,6 @@ def _format_editorial_access_modes_section(
         "hf_datasets": "https://huggingface.co/docs/datasets/",
         "hf_load": "https://huggingface.co/docs/datasets/loading",
         # Croissant / MLCommons
-        "mlc_home": "https://mlcommons.org/working-groups/data/datasets/",
         "croissant_spec": "https://docs.mlcommons.org/croissant/docs/croissant-spec.html",
     }
 
@@ -2885,13 +2881,11 @@ def _format_editorial_access_modes_section(
             "https://huggingface.co/EEGDash",
         ),
         (
-            "Croissant 1.0",
+            "Croissant",
             (
-                "Machine-readable "
-                f"{_access_mode_lnk(REF['croissant_spec'], 'JSON-LD descriptor')} — "
-                f'<a href="{croissant_url}" download>{class_name}.croissant.json</a> '
-                f"({_access_mode_lnk(REF['mlc_home'], 'MLCommons')} schema, "
-                "ingestible by PyTorch / TensorFlow / JAX)."
+                f'<a href="{_CATALOG_DESCRIPTOR}">Catalog descriptor</a> '
+                "with links to the Parquet indexes. "
+                f'<a href="{_CATALOG_LOCK}">Check the snapshot and file hashes</a>.'
             ),
             "mlcommons",
             REF["croissant_spec"],
@@ -2904,7 +2898,7 @@ def _format_editorial_access_modes_section(
         "DataLoader": REF["pt_dataloader"],
         "Zarr cache": REF["zarr_home"],
         "Hugging Face": "https://huggingface.co/EEGDash",
-        "Croissant 1.0": REF["croissant_spec"],
+        "Croissant": REF["croissant_spec"],
     }
 
     rows_html = "".join(
@@ -2931,7 +2925,6 @@ def _format_editorial_access_modes_section(
 
 def _format_editorial_provenance_section(context: Mapping[str, object]) -> str:
     """Provenance strip — five-column band placed before the See Also footer."""
-    class_name = str(context.get("class_name", "")).strip()
     paper_url = _clean_value(context.get("paper_url"))
     license_text = _value_or_unknown(_clean_value(context.get("license")), "license")
     doi_clean = _normalize_doi(_clean_value(context.get("doi")))
@@ -2953,10 +2946,6 @@ def _format_editorial_provenance_section(context: Mapping[str, object]) -> str:
         sidecars_cell = f'<div class="v">{" · ".join(sidecars)}</div>'
     else:
         sidecars_cell = '<div class="v todo">not yet probed</div>'
-
-    croissant_url = (
-        f"../../_static/dataset_generated/croissant/{class_name}.croissant.json"
-    )
 
     hf_info = context.get("huggingface") or {}
     hf_url = str(hf_info.get("url") or "https://huggingface.co/EEGDash")
@@ -2988,8 +2977,8 @@ def _format_editorial_provenance_section(context: Mapping[str, object]) -> str:
         "<div>"
         '<div class="lbl">Machine-readable</div>'
         '<div class="v">'
-        '<a href="#dataset-information">schema.org/Dataset</a> · '
-        f'<a href="{croissant_url}" download>Croissant</a>'
+        f'<a href="{_CATALOG_LOCK}">Catalog checksums</a> · '
+        f'<a href="{_CATALOG_DESCRIPTOR}">Croissant catalog</a>'
         "</div>"
         "</div>"
         "<div>"
@@ -3187,12 +3176,9 @@ def _format_editorial_colophon_section(context: Mapping[str, object]) -> str:
     doi_html = (
         f'<a href="https://doi.org/{doi_clean}">{doi_clean}</a>'
         if doi_clean
-        else '<span style="opacity:.6">DOI not on file</span>'
+        else "DOI not on file"
     )
 
-    croissant_url = (
-        f"../../_static/dataset_generated/croissant/{class_name}.croissant.json"
-    )
     hf_info = context.get("huggingface") or {}
     hf_url = str(hf_info.get("url") or "https://huggingface.co/EEGDash")
     hf_link_label = (
@@ -3202,8 +3188,8 @@ def _format_editorial_colophon_section(context: Mapping[str, object]) -> str:
         '<footer class="eegdash-ed-colophon">'
         f"<div>EEGdash · <b>The Dataset Brief — {class_name}</b></div>"
         "<div>FAIR exports · "
-        '<a href="#dataset-information">schema.org/Dataset</a> · '
-        f'<a href="{croissant_url}" download>Croissant 1.0</a> · '
+        f'<a href="{_CATALOG_LOCK}">Catalog checksums</a> · '
+        f'<a href="{_CATALOG_DESCRIPTOR}">Croissant catalog</a> · '
         f'<a href="{hf_url}">{hf_link_label}</a></div>'
         f"<div>{license_text} · <b>{doi_html}</b></div>"
         "</footer>"

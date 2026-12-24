@@ -16,7 +16,7 @@ from datetime import date, datetime
 from pathlib import Path, PurePath
 from typing import Any
 
-from _bids_path import _load_neuro_data_extensions
+from _bids_path import _load_neuro_data_extensions, in_non_raw_directory
 from eegdash.dataset.bids_dataset import EEGBIDSDataset
 from source_adapter import SourceAdapter
 
@@ -138,9 +138,12 @@ def _has_actual_recording_files(dataset_dir: Path) -> bool:
     # .pdf is a 4D/BTi MEG extension but also any document; .cnt has a parser.
     canonical_exts = (_load_neuro_data_extensions() - {".pdf"}) | {".mefd", ".cnt"}
     for entry in dataset_dir.rglob("*"):
+        if entry.suffix not in canonical_exts:
+            continue
+        if in_non_raw_directory(entry.relative_to(dataset_dir).as_posix()):
+            continue
         if entry.is_file() or entry.is_symlink():
-            if entry.suffix in canonical_exts:
-                return True
+            return True
         if entry.is_dir() and entry.suffix in {".ds", ".mefd"}:
             return True
     return False

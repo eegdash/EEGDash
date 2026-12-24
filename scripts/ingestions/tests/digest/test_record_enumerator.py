@@ -5,6 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from _helpers import load_digest
 
 import record_enumerator as re_mod
 from record_enumerator import (
@@ -110,6 +111,20 @@ def test_has_actual_recording_files(tmp_path: Path, case: str, expected: bool) -
 
 
 # ─── Factory dispatch ──────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("folder", ["derivatives", "sourcedata"])
+def test_digest_ignores_non_raw_recordings(tmp_path: Path, folder: str) -> None:
+    # on008959 has processed FIF epochs and no raw signal files.
+    dataset = tmp_path / "on008959"
+    path = f"{folder}/sub-01/ieeg/sub-01_task-test_epochs.fif"
+    (dataset / path).parent.mkdir(parents=True)
+    (dataset / path).touch()
+    manifest = {"source": "nemar", "files": [{"path": path, "size": 1024}]}
+    (dataset / "manifest.json").write_text(json_mod.dumps(manifest))
+
+    result = load_digest().digest_dataset(dataset.name, tmp_path, tmp_path / "out")
+    assert result["status"] == "empty"
 
 
 def test_factory_picks_bids_when_real_files_present(tmp_path: Path) -> None:

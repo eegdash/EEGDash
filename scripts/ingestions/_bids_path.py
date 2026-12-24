@@ -26,6 +26,7 @@ from mne_bids.config import ALLOWED_DATATYPE_EXTENSIONS
 
 __all__ = [
     "detect_modality_from_path",
+    "in_non_raw_directory",
     "is_neuro_data_file",
     "normalize_modality",
     "parse_bids_entities_from_path",
@@ -169,17 +170,20 @@ _CALIBRATION_RE = re.compile(r"_acq-(crosstalk|calibration)_meg\.")
 _LATER_SPLIT_RE = re.compile(r"_split-0*([2-9]|[1-9]\d+)_")
 
 
+def in_non_raw_directory(filepath: str) -> bool:
+    """Exclude processed derivatives and pre-conversion originals from raw BIDS."""
+    return any(
+        part in {"derivatives", "sourcedata"}
+        for part in filepath.lower().split("/")[:-1]
+    )
+
+
 def is_neuro_data_file(filepath: str) -> bool:
     """Return True if the path is a neurophysiology data file (EEG, MEG, iEEG, EMG, fNIRS)."""
+    if in_non_raw_directory(filepath):
+        return False
+
     filepath_lower = filepath.lower()
-
-    if "/derivatives/" in filepath_lower or filepath_lower.startswith("derivatives/"):
-        return False
-
-    # sourcedata/ holds pre-conversion originals; the BIDS files are the records.
-    if "/sourcedata/" in filepath_lower or filepath_lower.startswith("sourcedata/"):
-        return False
-
     sidecar_extensions = {
         ".json",
         ".tsv",

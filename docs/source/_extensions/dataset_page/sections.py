@@ -209,7 +209,11 @@ def _format_hero_section(context: Mapping[str, object]) -> str:
     else:
         doi_link = ""
 
-    citation_block = f"**Citation:** {authors_text} ({year}). *{title}*. {doi_link}"
+    citation_block = (
+        f"**Citation:** {authors_text} ({year}). *{title}*. {doi_link}"
+        if title and authors
+        else f"**Citation:** Check the original study for citation details. {doi_link}"
+    )
 
     citation_count = context.get("nemar_citation_count", "")
     all_badges = [
@@ -286,8 +290,8 @@ def _format_highlights_section(context: Mapping[str, object]) -> str:
                 _stat_line(
                     "Pathology", context.get("pathology"), field_type="pathology"
                 ),
-                _stat_line("Modality", context.get("tag_modality")),
-                _stat_line("Type", context.get("tag_type")),
+                _stat_line("Perceptual modality", context.get("tag_modality")),
+                _stat_line("Cognitive domain", context.get("tag_type")),
             ],
         ),
         (

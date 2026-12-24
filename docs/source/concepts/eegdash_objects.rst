@@ -34,10 +34,8 @@ recordings (typically wrapping ``mne.io.Raw`` via the ``EEGDashRaw`` adapter).
 one of its entries, the underlying file is downloaded into the local cache;
 subsequent accesses are offline.
 
-This split exists because metadata is small and cheap (you can search 950+
-datasets in seconds), but raw EEG is large and slow (one HBN session is
-hundreds of MB). You usually want to inspect metadata first, decide what to
-keep, and only then trigger downloads.
+One HBN session can take hundreds of megabytes. Search the metadata
+first and download only the recordings you plan to use.
 
 Typical use of ``EEGDash``
 --------------------------

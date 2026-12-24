@@ -88,7 +88,7 @@ Follow the tutorials
    .. grid-item-card:: Find datasets and records
       :link: /generated/auto_examples/tutorials/00_start_here/plot_00_first_search
       :link-type: doc
-      :img-top: _static/thumbs/plot_00_first_search.png
+      :img-top: /_static/thumbs/plot_00_first_search.png
       :columns: 12 6 4 4
 
       Compare sampling rates and durations for three participants without
@@ -97,7 +97,7 @@ Follow the tutorials
    .. grid-item-card:: Load one recording and inspect it
       :link: /generated/auto_examples/tutorials/00_start_here/plot_01_first_recording
       :link-type: doc
-      :img-top: _static/thumbs/plot_01_first_recording.png
+      :img-top: /_static/thumbs/plot_01_first_recording.png
       :columns: 12 6 4 4
 
       Inspect annotations, plot the signal and check its spectrum.
@@ -105,7 +105,7 @@ Follow the tutorials
    .. grid-item-card:: From dataset to PyTorch DataLoader
       :link: /generated/auto_examples/tutorials/00_start_here/plot_02_dataset_to_dataloader
       :link-type: doc
-      :img-top: _static/thumbs/plot_02_dataset_to_dataloader.png
+      :img-top: /_static/thumbs/plot_02_dataset_to_dataloader.png
       :columns: 12 6 4 4
 
       Create event windows and inspect one batch of inputs and labels.
@@ -148,4 +148,4 @@ Where to go next
 
 .. seealso::
 
-   :doc:`developer_notes` captures contributor workflows for the core package.
+   See the :doc:`developer notes </developer_notes>` to contribute to EEGDash.

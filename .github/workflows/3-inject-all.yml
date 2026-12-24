@@ -22,6 +22,11 @@ on:
         required: false
         default: true
         type: boolean
+      stats_only:
+        description: 'Only recompute statistics for these comma-separated dataset IDs and refresh Parquet. Leave blank for normal injection.'
+        type: string
+        required: false
+        default: ''
       sources:
         description: 'Restrict injection to sources (default nemar: the shared digested dir holds low-quality non-NEMAR leftovers that would fail the quality gate)'
         required: false
@@ -34,7 +39,57 @@ on:
           - all
 
 jobs:
+  refresh-stats:
+    if: inputs.stats_only != ''
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency: refresh-stats-${{ inputs.database }}
+    steps:
+      - name: Check IDs and refresh statistics without re-injecting records
+        shell: python
+        env:
+          DATASETS: ${{ inputs.stats_only }}
+          DATABASE: ${{ inputs.database }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          EEGDASH_ADMIN_TOKEN: ${{ secrets.EEGDASH_API_TOKEN }}
+        run: |
+          import json, os, re, urllib.request
+
+          ids = [s.strip() for s in os.environ["DATASETS"].split(",")]
+          if len(set(ids)) != len(ids) or not all(re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", s) for s in ids):
+              raise SystemExit("Expected distinct comma-separated dataset IDs")
+
+          database = os.environ["DATABASE"]
+          if database not in {"eegdash", "eegdash_staging", "eegdash_v1"}:
+              raise SystemExit("Unknown database")
+          print(f"Refreshing {len(ids)} datasets in {database}", flush=True)
+          if os.environ["DRY_RUN"] != "false":
+              print("Dry run. No writes.")
+              raise SystemExit(0)
+
+          def post(path):
+              req = urllib.request.Request(
+                  f"https://data.eegdash.org/admin/{database}/{path}",
+                  headers={"Authorization": "Bearer " + os.environ["EEGDASH_ADMIN_TOKEN"]},
+                  method="POST",
+              )
+              with urllib.request.urlopen(req, timeout=540) as response:
+                  return json.load(response)
+
+          for start in range(0, len(ids), 75):
+              batch = ids[start:start + 75]
+              result = post("datasets/compute-stats?datasets=" + ",".join(batch))
+              if not result["success"] or result["datasets_processed"] != len(batch) or result["datasets_updated"] != len(batch):
+                  raise SystemExit(f"Incomplete stats refresh at offset {start}")
+              print(result["message"], flush=True)
+          snapshot = post("catalog/materialize")
+          if not snapshot["success"]:
+              raise SystemExit("Catalogue refresh failed")
+          print("Published snapshot", snapshot["snapshot_id"])
+
   inject:
+    if: inputs.stats_only == ''
     uses: ./.github/workflows/3-inject.yml
     with:
       # Purely a display label; reuse the choice so it cannot claim "NEMAR"
@@ -50,15 +105,17 @@ jobs:
   summary:
     name: Summary
     needs: [inject]
-    if: always()
+    if: always() && inputs.stats_only == ''
     runs-on: ubuntu-latest
     steps:
       - name: Generate summary
         run: |
-          echo "## 💉 MongoDB Injection Summary" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Metric | Value |" >> $GITHUB_STEP_SUMMARY
-          echo "|--------|-------|" >> $GITHUB_STEP_SUMMARY
-          echo "| Status | ${{ needs.inject.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Datasets | ${{ needs.inject.outputs.datasets_injected || 'N/A' }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Records | ${{ needs.inject.outputs.records_injected || 'N/A' }} |" >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## 💉 MongoDB Injection Summary"
+            echo ""
+            echo "| Metric | Value |"
+            echo "|--------|-------|"
+            echo "| Status | ${{ needs.inject.result }} |"
+            echo "| Datasets | ${{ needs.inject.outputs.datasets_injected || 'N/A' }} |"
+            echo "| Records | ${{ needs.inject.outputs.records_injected || 'N/A' }} |"
+          } >> "$GITHUB_STEP_SUMMARY"

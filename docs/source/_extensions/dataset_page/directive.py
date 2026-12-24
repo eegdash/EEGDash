@@ -30,6 +30,7 @@ from .data_loaders import (
 )
 from .related import _build_related_index_gower, _related_meta_for
 from .sections import (
+    _editorial_modality_label,
     _editorial_secnum,
     _format_api_section,
     _format_dataset_info_dropdown,
@@ -148,7 +149,7 @@ def _build_page_rst(class_name: str) -> str:
 
     # Page title -- matches the old hand-rolled "ABSEQMEG: EEG dataset,
     # 20 subjects" prefix used by the template generator.
-    modality = _clean_value(context.get("modality")) or "EEG"
+    modality = _editorial_modality_label(_clean_value(context.get("modality")))
     n_sub = _clean_value(context.get("n_subjects"))
     title_parts = [class_name]
     suffix_parts = [f"{modality} dataset"]
@@ -174,11 +175,9 @@ def _build_page_rst(class_name: str) -> str:
     sections: list[str] = [
         header_block,
         meta_section,
-        # Editorial kicker (breadcrumb + issue line) and field-card aside
-        # are emitted BEFORE the H1 so the rail floats next to the hero.
         _format_editorial_kicker_section(context),
-        _format_editorial_fieldcard_section(context),
         f"{title}\n{'=' * len(title)}\n",
+        _format_editorial_fieldcard_section(context),
         _format_dataset_jsonld_section(class_name, context),
         _format_hero_section(context),
         # Editorial deck + byline + signal pills sit just under the hero.

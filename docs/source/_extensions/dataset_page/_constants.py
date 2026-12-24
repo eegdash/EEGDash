@@ -112,7 +112,7 @@ _EDITORIAL_BRAND_GLYPH_SVG = (
 
 _SOURCE_LABEL_MAP = {
     "openneuro": "OpenNeuro",
-    "nemar": "NeMAR",
+    "nemar": "NEMAR",
     "huggingface": "Hugging Face",
     "hf": "Hugging Face",
     "physionet": "PhysioNet",

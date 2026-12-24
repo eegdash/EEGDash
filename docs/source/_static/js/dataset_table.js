@@ -25,11 +25,11 @@ function tagsArrayFromHtml(html) {
 
 function parseSizeToBytes(text) {
     if (!text) return 0;
-    const m = String(text).trim().match(/([\d,.]+)\s*(TB|GB|MB|KB|B)/i);
+    const m = String(text).trim().match(/([\d,.]+)\s*(PB|TB|GB|MB|KB|B)/i);
     if (!m) return 0;
     const value = parseFloat(m[1].replace(/,/g, ''));
     const unit = m[2].toUpperCase();
-    const factor = { B:1, KB:1024, MB:1024**2, GB:1024**3, TB:1024**4 }[unit] || 1;
+    const factor = { B:1, KB:1024, MB:1024**2, GB:1024**3, TB:1024**4, PB:1024**5 }[unit] || 1;
     return value * factor;
 }
 
@@ -57,7 +57,7 @@ document.addEventListener('DOMContentLoaded', function () {
     // categorical fields (the four tag columns + Source); numeric columns
     // and free-text identity columns would produce a pick-list with
     // hundreds of options and swamp the filter panel.
-    const FILTER_HEADERS = new Set(['source', 'recording', 'pathology', 'modality', 'type']);
+    const FILTER_HEADERS = new Set(['source', 'recording', 'pathology', 'perceptual modality', 'cognitive domain']);
     const FILTER_COLS = (function(){
         const cols = [];
         document.querySelectorAll('#datasets-table thead th').forEach((th, i) => {
@@ -67,7 +67,7 @@ document.addEventListener('DOMContentLoaded', function () {
         return cols;
     })();
     const TAG_COLS = (function(){
-        const tagHeaders = new Set(['recording', 'pathology', 'modality', 'type']);
+        const tagHeaders = new Set(['recording', 'pathology', 'perceptual modality', 'cognitive domain']);
         const cols = [];
         $table.find('thead th').each(function(i){
             if (tagHeaders.has(window.jQuery(this).text().trim().toLowerCase())) cols.push(i);
@@ -114,13 +114,14 @@ document.addEventListener('DOMContentLoaded', function () {
         deferRender: true,
         searching: true,
         info: false,
+        scrollX: true,
         // Default sort = Dataset column (0) ascending; Canonical is hidden.
         order: [[0, 'asc']],
         language: {
-            search: 'Filter dataset:',
+            search: 'Search table:',
             searchPanes: { collapse: { 0: 'Filters', _: 'Filters (%d)' } },
             emptyTable: '<span class="no-match">No datasets in this catalogue yet.</span>',
-            zeroRecords: '<span class="no-match"><strong>No matches.</strong> Try clearing the search box or the Filters chip, or broaden your query.</span>'
+            zeroRecords: '<span class="no-match"><strong>No matches.</strong> Clear filters or use a shorter search term.</span>'
         },
         buttons: [
             {
@@ -166,7 +167,11 @@ document.addEventListener('DOMContentLoaded', function () {
                 defs.push({
                     targets: TAG_COLS,
                     searchPanes: { show: true, orthogonal: 'sp' },
-                    render: function(data, type) { return type === 'sp' ? tagsArrayFromHtml(data) : data; }
+                    render: function(data, type) {
+                        if (type === 'sp') return tagsArrayFromHtml(data);
+                        if (type === 'filter' || type === 'sort') return tagsArrayFromHtml(data).join('|');
+                        return data;
+                    }
                 });
             }
             if (sizeIdx !== -1) {
@@ -211,7 +216,7 @@ document.addEventListener('DOMContentLoaded', function () {
                         if (type !== 'sort' && type !== 'type') return data;
                         const s = String(data ?? '').trim();
                         if (!s || s === '—') return -1;
-                        const n = parseInt(s.replace(/[*,\s]/g, ''), 10);
+                        const n = parseFloat(s.replace(/[*,\s]/g, ''));
                         return Number.isNaN(n) ? -1 : n;
                     }
                 });
@@ -243,8 +248,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 source: '7rem',
                 recording: '9rem',
                 pathology: '14rem',
-                modality: '12rem',
-                type: '12rem',
+                'perceptual modality': '13rem',
+                'cognitive domain': '13rem',
                 records: '10rem',
                 subjects: '10rem',
                 tasks: '5rem',
@@ -308,10 +313,18 @@ document.addEventListener('DOMContentLoaded', function () {
 
     // Search input: add a placeholder so first-time users know what the
     // field filters on, and an aria-label for screen readers.
-    const $searchInput = $table.closest('.dataTables_wrapper').find('.dataTables_filter input');
+    const $wrapper = $table.closest('.dataTables_wrapper');
+    const $searchInput = $wrapper.find('.dataTables_filter input');
+    const count = document.createElement('span');
+    count.className = 'catalog-count';
+    count.setAttribute('role', 'status');
+    $wrapper.find('.dataTables_filter').append(count);
+    $wrapper.find('.dataTables_scrollBody').attr({
+        tabindex: 0, role: 'region', 'aria-label': 'Dataset results, scroll for more columns'
+    });
     if ($searchInput.length) {
-        $searchInput.attr('placeholder', 'e.g. DS000117, healthy, visual');
-        $searchInput.attr('aria-label', 'Filter datasets by any field');
+        $searchInput.attr('placeholder', 'ID, author or tag');
+        $searchInput.attr('aria-label', 'Search dataset table');
     }
 
     // Tag each column's td+th with a data-col-key attribute derived from
@@ -329,46 +342,41 @@ document.addEventListener('DOMContentLoaded', function () {
         if (!key) return;
         headerEl.setAttribute('data-col-key', key);
         this.nodes().each(function (cell) {
-            if (cell) cell.setAttribute('data-col-key', key);
+            if (!cell) return;
+            cell.setAttribute('data-col-key', key);
+            if (key === 'dataset') {
+                const link = cell.querySelector('a');
+                if (link) link.setAttribute('aria-label', 'Open dataset ' + link.textContent.trim());
+            }
+            cell.querySelectorAll('.tag').forEach(tag => {
+                tag.setAttribute('role', 'button');
+                tag.tabIndex = 0;
+                tag.setAttribute('aria-pressed', 'false');
+                tag.setAttribute('aria-label', 'Filter ' + headerEl.textContent.trim() + ' by ' + tag.textContent.trim());
+            });
         });
     });
 
-    // Screen-reader hint on each Dataset ID link — without it, SRs just
-    // announce the raw identifier ("DS000117") with no context.
-    $table.find('tbody td:first-child a').each(function () {
-        const id = (this.textContent || '').trim();
-        if (id) this.setAttribute('aria-label', 'Open dataset ' + id + ' details');
+    $table.on('keydown', 'tbody .tag', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            this.click();
+        }
     });
 
-    // Click-to-filter on tag chips: clicking a tag filters the table to
-    // rows whose same column contains that EXACT tag (not a substring).
-    // Each tag in a multi-tag cell is wrapped in its own `<span>`, so the
-    // ">TAG<" bracket pair uniquely identifies a complete tag text and
-    // won't bleed "Clinical" into "Clinical Intervention" rows (which
-    // contain `>Clinical</span> <span …>Intervention<` — "Clinical" is
-    // followed by `<` either way, but also `>Intervention<` is there
-    // separately, so we match on the bracketed text specifically).
+    // Delimit complete tag values in the filter representation, independent of HTML.
     const escapeRe = s => String(s).replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+    const tagPattern = value => '(?:^|\\|)' + escapeRe(value) + '(?:\\||$)';
     $table.on('click', 'tbody .tag', function (e) {
         e.preventDefault();
         const cell = this.closest('td');
-        if (!cell) return;
-        const colKey = cell.dataset.colKey;
-        if (!colKey) return;
-        const col = dataTable.column('th[data-col-key="' + colKey + '"]');
-        if (!col.length) return;
-        const val = (this.textContent || '').trim();
-        if (!val) return;
-        // Match `>VALUE<` which only appears around the text of a
-        // complete tag span. For cells containing a single plain text
-        // token (no <span>) we also allow the value as the entire cell.
-        const regex = '>' + escapeRe(val) + '<|^' + escapeRe(val) + '$';
-        const current = col.search();
-        if (current === regex) {
-            col.search('').draw();
-        } else {
-            col.search(regex, true, false).draw();
-        }
+        const value = this.textContent.trim();
+        if (!cell || !value) return;
+        const col = dataTable.column(dataTable.cell(cell).index().column);
+        const pattern = tagPattern(value);
+        col.search(col.search() === pattern ? '' : pattern, true, false).draw();
+        if (this.isConnected) this.focus({preventScroll: true});
+        else clearChip.focus({preventScroll: true});
     });
 
     // Mount a "Clear filters" chip in the toolbar. Hidden at rest, shown
@@ -387,11 +395,13 @@ document.addEventListener('DOMContentLoaded', function () {
         dataTable.columns().every(function () { this.search(''); });
         // Reset global search
         dataTable.search('');
+        $searchInput.val('');
         // Reset SearchPanes selections if the plugin is initialised
         if (dataTable.searchPanes && typeof dataTable.searchPanes.clearSelections === 'function') {
             try { dataTable.searchPanes.clearSelections(); } catch (e) {}
         }
         dataTable.draw();
+        $searchInput.trigger('focus');
     });
     const buttonsHost = $table.closest('.dataTables_wrapper').find('.dt-buttons')[0];
     if (buttonsHost) buttonsHost.appendChild(clearChip);
@@ -399,9 +409,11 @@ document.addEventListener('DOMContentLoaded', function () {
     // Capture the original Total row values on first draw so we can restore
     // them when all filters are cleared. The Tfoot is in the DOM before
     // DataTables takes over, so these reads give us the "unfiltered" state.
-    const $tfootCells = $table.find('tfoot tr').children();
-    const originalTotal = {};
-    $tfootCells.each(function (i) { originalTotal[i] = this.innerText; });
+    const originalTotal = new Map();
+    dataTable.columns().every(function () {
+        const cell = this.footer();
+        if (cell) originalTotal.set(cell, cell.textContent);
+    });
 
     // Helper: sum of integers parsed from a column's rendered cells that
     // are currently in the filtered / searched subset. Note the options
@@ -433,30 +445,10 @@ document.addEventListener('DOMContentLoaded', function () {
         if (!t || t === '—') return 0;
         return parseInt(t.replace(/,/g, ''), 10);
     };
-    const parseBytesFromSparkbar = cell => {
-        const lab = cell.querySelector('.sparkbar-label');
-        if (!lab) return 0;
-        const t = lab.textContent.trim();
-        if (!t || t === '—') return 0;
-        const m = t.match(/([\d,.]+)\s*(TB|GB|MB|KB|B)/i);
-        if (!m) return 0;
-        const factor = { B:1, KB:1024, MB:1024**2, GB:1024**3, TB:1024**4, PB:1024**5 }[m[2].toUpperCase()] || 1;
-        return parseFloat(m[1].replace(/,/g, '')) * factor;
-    };
+    const parseBytesFromSparkbar = cell => parseSizeToBytes(cell.textContent);
     const parseIntFromText = cell => {
         const t = (cell.textContent || '').trim().replace(/\*/g, '').replace(/,/g, '');
         return parseInt(t, 10);
-    };
-
-    // Resolve column key -> DOM tfoot cell on demand. The tfoot is reordered
-    // the first time DataTables redraws (row sort) and its cells need to be
-    // matched via the header order, not via "whatever tbody's first row
-    // looks like at init".
-    const getFootCell = (key) => {
-        const visibleHeaders = [...$table.find('thead tr:last-child th')];
-        const idx = visibleHeaders.findIndex(th => th.dataset.colKey === key);
-        if (idx === -1) return null;
-        return $table.find('tfoot tr').children()[idx] || null;
     };
 
     // Re-render Total row to reflect current (possibly filtered) subset.
@@ -464,12 +456,10 @@ document.addEventListener('DOMContentLoaded', function () {
         const visibleCount = dataTable.rows({ search: 'applied' }).count();
         const allCount = dataTable.rows().count();
         const isFiltered = visibleCount < allCount;
-        const firstCell = $tfootCells[0];
-        if (firstCell) {
-            firstCell.innerText = isFiltered
-                ? `Showing ${formatInt(visibleCount)} of ${formatInt(allCount)}`
-                : originalTotal[0];
-        }
+        count.textContent = `${formatInt(visibleCount)} of ${formatInt(allCount)} datasets`;
+        const firstCell = dataTable.column(0).footer();
+        if (!firstCell) return;
+        firstCell.textContent = isFiltered ? 'Filtered total' : originalTotal.get(firstCell);
         // Re-aggregate numeric columns from visible cells.
         const colMap = {
             records:  { parse: parseIntFromSparkbar,   fmt: formatInt },
@@ -480,15 +470,14 @@ document.addEventListener('DOMContentLoaded', function () {
             size:     { parse: parseBytesFromSparkbar, fmt: formatBytes },
         };
         Object.entries(colMap).forEach(([key, spec]) => {
-            const footCell = getFootCell(key);
+            const footCell = dataTable.column('th[data-col-key="' + key + '"]').footer();
             if (!footCell) return;
-            const domIdx = [...footCell.parentElement.children].indexOf(footCell);
             if (!isFiltered) {
-                footCell.innerText = originalTotal[domIdx];
+                footCell.textContent = originalTotal.get(footCell);
                 return;
             }
             const sum = sumColumn(key, spec.parse);
-            footCell.innerText = sum ? spec.fmt(sum) : '';
+            footCell.textContent = sum ? spec.fmt(sum) : '—';
         });
     };
 
@@ -496,9 +485,9 @@ document.addEventListener('DOMContentLoaded', function () {
     //  (a) the column header (adds .dt-col-filtered so CSS can tint it)
     //  (b) body tags whose text matches the active filter (adds
     //     .tag-filter-active so they read as "currently applied").
-    //  (c) the Clear-filters chip visibility + label ("Clear 2 filters").
+    //  (c) Clear filters visibility.
     //  (d) the Total row numbers reflecting the currently visible subset.
-    dataTable.on('draw.dt', function () {
+    const reflectFilters = function () {
         let activeColCount = 0;
         dataTable.columns().every(function () {
             const header = this.header();
@@ -508,39 +497,41 @@ document.addEventListener('DOMContentLoaded', function () {
             if (active) activeColCount++;
             header.classList.toggle('dt-col-filtered', active);
             if (!colKey) return;
-            // The search value is now a tag-boundary regex of the form
-            // ">Foo<|^Foo$"; recover the plain tag text "Foo" to match
-            // against tags in the column.
-            let filterText = raw;
-            const m = raw.match(/^>(.+?)<\|\^\1\$$/);
-            if (m) filterText = m[1].replace(/\\([-/\\^$*+?.()|\[\]{}])/g, '$1');
             $table.find('tbody td[data-col-key="' + colKey + '"] .tag').each(function () {
-                this.classList.toggle('tag-filter-active',
-                    active && (this.textContent || '').trim() === filterText);
+                const applied = active && raw === tagPattern(this.textContent.trim());
+                this.classList.toggle('tag-filter-active', applied);
+                this.setAttribute('aria-pressed', String(applied));
             });
         });
         const globalSearchActive = dataTable.search() !== '';
         const visibleCount = dataTable.rows({ search: 'applied' }).count();
         const allCount = dataTable.rows().count();
         const subsetActive = visibleCount < allCount;
-        // Treat global search / panes / subset narrowing as one additional
-        // "implicit" filter for the count purposes if no column filter
-        // explains the row reduction.
-        let labelCount = activeColCount;
-        if (!activeColCount && subsetActive) labelCount = 1;
-        if (globalSearchActive && !activeColCount) labelCount = 1;
-        clearChip.innerHTML = '\u2715&nbsp;Clear '
-            + (labelCount > 1 ? labelCount + ' filters' : 'filter' + (labelCount === 1 ? '' : 's'));
-        // Show chip if any filter signal is live.
         clearChip.hidden = !(activeColCount || globalSearchActive || subsetActive);
         recomputeTotalRow();
+    };
+    dataTable.on('draw.dt', reflectFilters);
+    const params = new URLSearchParams(location.search);
+    const initial = (params.get('q') || '').trim();
+    if (initial) {
+        $searchInput.val(initial);
+        dataTable.search(initial).draw();
+        $searchInput[0]?.scrollIntoView({ block: 'center' });
+    } else {
+        reflectFilters();
+    }
+    dataTable.on('search.dt', function () {
+        const url = new URL(location.href);
+        if (dataTable.search()) url.searchParams.set('q', dataTable.search());
+        else url.searchParams.delete('q');
+        if (location.href !== url.href) history.replaceState(history.state, '', url);
     });
 
     // Force a few columns to reserve space for their worst-case content
     // (compound tags like "Clinical Intervention" or "EEG + MEG"). The
     // columnDefs `width` option is ignored once DataTables has auto-sized,
     // so we set inline styles directly on the <th> and re-adjust.
-    const $typeTh = $table.find('thead th[data-col-key="type"]');
+    const $typeTh = $table.find('thead th[data-col-key="cognitive-domain"]');
     if ($typeTh.length) $typeTh.css('min-width', '13rem');
     const $recTh = $table.find('thead th[data-col-key="recording"]');
     if ($recTh.length) $recTh.css('min-width', '9rem');
@@ -553,9 +544,11 @@ document.addEventListener('DOMContentLoaded', function () {
     // scroll the table horizontally.
     const wrapper = table.closest('.dataTables_wrapper') || document.getElementById(table.id + '_wrapper');
     const figure = wrapper && wrapper.closest('.eegdash-figure');
+    const scroller = $wrapper.find('.dataTables_scrollBody')[0] || wrapper;
+    scroller.addEventListener('scroll', () => syncOverflow(), { passive: true });
     const syncOverflow = function () {
         if (!wrapper) return;
-        const sx = wrapper.scrollWidth > wrapper.clientWidth + 1;
+        const sx = scroller.scrollWidth > scroller.clientWidth + scroller.scrollLeft + 1;
         wrapper.classList.toggle('is-overflowing', sx);
         if (figure) figure.classList.toggle('is-overflowing', sx);
     };

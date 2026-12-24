@@ -80,7 +80,7 @@ html[data-theme="dark"] .highlight button.copybtn {
   border: 1px solid rgba(15, 23, 42, 0.1);
   border-radius: 12px;
   box-shadow: 0 12px 32px -8px rgba(15, 23, 42, 0.2);
-  max-height: 420px;
+  max-height: min(22rem, 45dvh);
   overflow-y: auto;
   z-index: 1000;
 }
@@ -410,4 +410,41 @@ table.dataframe td {
 table.dataframe thead th {
   font-size: 14px;
   font-weight: 600;
+}
+
+@media (max-width: 600px) {
+  .bd-header .navbar-brand.logo {
+    min-width: 0;
+    max-width: min(42vw, 10rem);
+    margin-inline: 0;
+  }
+
+  .bd-header .navbar-brand.logo img { max-width: 100%; }
+  .bd-header .navbar-header-items__end { gap: 0; }
+}
+
+.hf-search-input-wrap { position: relative; }
+.hf-autocomplete-item { overflow-wrap: anywhere; }
+.hf-ac-header { flex-wrap: wrap; }
+.hf-autocomplete-dropdown { overscroll-behavior: contain; }
+.hf-hero-copy:focus-within { z-index: 3; }
+.hf-hero-panel, .hf-hero-copy { min-width: 0; }
+
+.highlight button.copybtn:focus-visible {
+  opacity: 1;
+  outline: 3px solid var(--pst-color-primary);
+}
+
+@media (pointer: coarse) {
+  .highlight button.copybtn {
+    width: 2.25rem;
+    height: 2.25rem;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hf-hero *, .dataset-summary-page .sd-tab-set > label {
+    transition: none !important;
+  }
 }

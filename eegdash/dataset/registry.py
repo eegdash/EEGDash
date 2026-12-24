@@ -8,6 +8,7 @@ from typing import Any, Dict
 
 import pandas as pd
 
+from ._source_inference import dataset_archive_links
 from .snapshot import DatasetSnapshot
 
 logger = logging.getLogger(__name__)
@@ -446,13 +447,10 @@ def _generate_rich_docstring(
     doi = _clean_optional(doi_raw)
     doi_clean = doi.replace("doi:", "").strip() if doi else ""
 
-    openneuro_url = f"https://openneuro.org/datasets/{dataset_id}"
-    nemar_url = f"https://nemar.org/dataexplorer/detail?dataset_id={dataset_id}"
     class_name = dataset_id.upper()
-
     references_lines = [
-        f"OpenNeuro dataset: {openneuro_url}",
-        f"NeMAR dataset: {nemar_url}",
+        f"{archive} dataset: {url}"
+        for archive, url in dataset_archive_links(dataset_id).items()
     ]
     if doi_clean:
         references_lines.append(f"DOI: https://doi.org/{doi_clean}")

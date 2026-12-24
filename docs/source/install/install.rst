@@ -10,73 +10,22 @@
 Installation
 ================
 
-EEGDash requires Python 3.11 or higher.
+For metadata alone, :doc:`browse the catalog </dataset_summary>` or
+:doc:`query its Parquet files </tutorials/quickstart>`. Neither requires PyTorch.
 
-The package is on `PyPI <eegdash-pypi_>`_, and the source lives on
-`GitHub <eegdash-github_>`_.
+To load recordings, use Python 3.11 or later in a virtual environment.
+Install the `PyPI package <eegdash-pypi_>`_ with its dependencies,
+including MNE, Braindecode and PyTorch.
 
-Two install paths, depending on what you need:
+.. code-block:: shell
 
+   python -m pip install eegdash
 
-.. grid:: 2
+.. include:: tutorial_dependencies.inc
 
-    .. grid-item-card::
-        :text-align: center
-
-        .. rst-class:: font-weight-bold mb-0
-
-            Install via ``pip``
-
-        .. rst-class:: card-subtitle text-muted mt-0
-
-            For Beginners
-
-        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        .. code-block:: shell
-        
-           pip install eegdash
-        
-        .. image:: /_static/eegdash_install.gif
-           :alt: EEGDash Installer with pip
-        
-        +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-
-
-        .. button-ref:: install_pip
-            :ref-type: ref
-            :color: primary
-            :shadow:
-            :class: font-weight-bold
-
-            Installing from PyPI
-
-
-    .. grid-item-card::
-        :text-align: center
-
-        .. rst-class:: font-weight-bold mb-0
-
-           Building from source code
-
-        .. rst-class:: card-subtitle text-muted mt-0
-
-            For Advanced Users
-
-        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        .. image:: https://mne.tools/stable/_images/mne_installer_console.png
-           :alt: Terminal Window
-
-        For Python users who want the development version.
-        Follow the setup instructions for building from GitHub.
-        +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-
-        .. button-ref:: install_source
-            :ref-type: ref
-            :color: primary
-            :shadow:
-            :class: font-weight-bold
-
-            From Source Code
+:ref:`Check the installation <install_pip>` and
+:doc:`open your first recording </tutorials/quickstart>`.
+For development, :ref:`install from source <install_source>`.
 
 .. toctree::
     :hidden:

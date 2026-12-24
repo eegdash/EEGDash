@@ -497,5 +497,5 @@ sitemap_excludes = [
 sitemap_show_lastmod = True
 
 # Copy button configuration: strip common interactive prompts when copying
-copybutton_prompt_text = r">>> |\\$ |# "
+copybutton_prompt_text = r">>> |\.\.\. |\$ "
 copybutton_prompt_is_regexp = True

@@ -51,30 +51,18 @@ FigureSpec = Mapping[str, str]
 
 
 _TABLE_PROLOGUE = """\
-EEG-DaSh aggregates M/EEG recordings (EEG, MEG, and combined setups) from both
-healthy participants and clinical cohorts. Disease-bearing datasets span
-`epilepsy <https://meshb.nlm.nih.gov/record/ui?ui=D004827>`__,
-`Parkinson disease <https://meshb.nlm.nih.gov/record/ui?ui=D010300>`__,
-`dementia <https://meshb.nlm.nih.gov/record/ui?ui=D003704>`__,
-`depressive disorder <https://meshb.nlm.nih.gov/record/ui?ui=D003866>`__,
-`schizophrenia <https://meshb.nlm.nih.gov/record/ui?ui=D012559>`__ and related
-`psychotic disorders <https://meshb.nlm.nih.gov/record/ui?ui=D011618>`__,
-`traumatic brain injury <https://meshb.nlm.nih.gov/record/ui?ui=D000070642>`__,
-`alcohol use disorder <https://meshb.nlm.nih.gov/record/ui?ui=D000437>`__,
-`dyslexia <https://meshb.nlm.nih.gov/record/ui?ui=D004410>`__, and
-`obesity <https://meshb.nlm.nih.gov/record/ui?ui=D009765>`__, alongside
-neurodevelopmental and surgical cohorts. The catalog also covers resting state,
-sleep, and a range of cognitive, sensory, and motor tasks. Disease labels link
-to the NLM `MeSH <https://www.nlm.nih.gov/mesh/meshhome.html>`__ vocabulary for
-formal definitions.
+Select a tag to filter its column. Select it again to remove the filter.
+**Recording** describes the signal, **perceptual modality** the stimulus
+and **cognitive domain** the task. **Pathology** describes the study population.
 
-A large share of the archive is converted from `NEMAR <https://nemar.org/>`__,
-which contributes BIDS-formatted M/EEG datasets to the catalog.
+Tags may be inferred from study descriptions with language models. Check the
+original study before selecting a cohort. A missing tag means the catalog
+has no label for that field. `Report a correction <https://github.com/eegdash/EEGDash/issues/new>`__
+with the dataset ID and supporting source.
 """
 
 _TABLE_EPILOGUE = (
-    "Pathology, modality, and dataset type appear as color-coded tags, so the "
-    "table is quick to scan."
+    "Cite each dataset you use and check its license for required notices."
 )
 
 
@@ -141,8 +129,8 @@ DATASET_FIGURES: Final[dict[str, FigureSpec]] = {
         "title_style": "rubric",
         "chart_filename": "dataset_moabb_bubble.html",
         "caption": (
-            "Figure: Circle-packing overview of 700+ datasets (35 000+ "
-            "subjects) catalogued in EEGDash. Each small circle represents "
+            "Figure: Circle-packing overview of datasets "
+            "catalogued in EEGDash. Each small circle represents "
             "one subject, grouped by dataset and colored by recording "
             "modality. Size encodes per-subject recording duration "
             "(log-scaled minutes); opacity encodes session count (fewer "
@@ -163,19 +151,14 @@ DATASET_FIGURES: Final[dict[str, FigureSpec]] = {
         ),
     },
     "table": {
-        "title": "EEG Datasets Table",
+        "title": "Filter datasets",
         "title_style": "rubric",
         "chart_filename": "dataset_summary_table.html",
         "caption": (
-            "Sortable catalogue of EEG‑DaSh datasets. Click any column "
-            "header to sort, use the <strong>Filters</strong> chip to slice "
-            "by recording / pathology / modality / type / source, or the "
-            "<strong>Columns</strong> chip to show hidden metadata (Author, "
-            "Canonical name, Source, Sessions). The <em>Total</em> row stays "
-            "pinned at the bottom across filters.<br>Trailing <code>*</code> "
-            "in Channels / Sampling rate marks a median across multiple "
-            "recordings; em‑dashes mean the metadata hasn't been "
-            "extracted yet."
+            "Select a header to sort. Use <strong>Filters</strong> to combine "
+            "criteria or <strong>Columns</strong> to show authors, source, "
+            "canonical name and sessions. An asterisk marks a median across "
+            "recordings. A dash means metadata is unavailable."
         ),
         "prologue": _TABLE_PROLOGUE,
         "epilogue": _TABLE_EPILOGUE,

@@ -32,69 +32,24 @@ def _savemat_without_matwritewarning(path: Path, data: dict) -> None:
         savemat(str(path), data, do_compression=False)
 
 
-def test_convert_time_with_numeric_dash_dd_mm_yyyy():
-    """Numeric dash date 14-10-1925 (DD-MM-YYYY) is normalized to 14/10/1925 and delegated."""
+@pytest.mark.parametrize(
+    "date,time,expected",
+    [
+        ("14-10-1925", "12:00:00", "14/10/1925"),
+        ("10-14-1925", "00:00:00", "14/10/1925"),
+        ("1925-10-14", "01:00:00", "14/10/1925"),
+        ("not-a-date", "12:00:00", "not-a-date"),
+        ("14-Okt-1925", "12:00:00", "14/10/1925"),
+        ("14-Ott-1925", "12:00:00", "14/10/1925"),
+        ("05-Mär-2000", "09:00:00", "05/03/2000"),
+        ("14-Oct-1925", "12:00:00", "14/10/1925"),
+        ("  14-10-1925  ", "00:00:00", "14/10/1925"),
+    ],
+)
+def test_convert_time_with_numeric_dash(date, time, expected):
     orig = MagicMock(return_value=12345.0)
-    out = _convert_time_with_numeric_dash("14-10-1925", "12:00:00", orig=orig)
-    assert out == 12345.0
-    orig.assert_called_once_with("14/10/1925", "12:00:00")
-
-
-def test_convert_time_with_numeric_dash_mm_dd_yyyy():
-    """Numeric dash date 10-14-1925 (MM-DD-YYYY) is normalized and delegated."""
-    orig = MagicMock(return_value=0.0)
-    _convert_time_with_numeric_dash("10-14-1925", "00:00:00", orig=orig)
-    orig.assert_called_once_with("14/10/1925", "00:00:00")
-
-
-def test_convert_time_with_numeric_dash_iso():
-    """ISO-style YYYY-MM-DD is normalized to dd/mm/yyyy and delegated."""
-    orig = MagicMock(return_value=1.0)
-    _convert_time_with_numeric_dash("1925-10-14", "01:00:00", orig=orig)
-    orig.assert_called_once_with("14/10/1925", "01:00:00")
-
-
-def test_convert_time_with_numeric_dash_fallback():
-    """Completely unparsable date is passed through to orig unchanged."""
-    orig = MagicMock(return_value=999.0)
-    out = _convert_time_with_numeric_dash("not-a-date", "12:00:00", orig=orig)
-    assert out == 999.0
-    orig.assert_called_once_with("not-a-date", "12:00:00")
-
-
-def test_convert_time_locale_german_okt():
-    """German month abbreviation 'Okt' is normalised to numeric date."""
-    orig = MagicMock(return_value=0.0)
-    _convert_time_with_numeric_dash("14-Okt-1925", "12:00:00", orig=orig)
-    orig.assert_called_once_with("14/10/1925", "12:00:00")
-
-
-def test_convert_time_locale_italian_ott():
-    """Italian month abbreviation 'Ott' is normalised to numeric date."""
-    orig = MagicMock(return_value=0.0)
-    _convert_time_with_numeric_dash("14-Ott-1925", "12:00:00", orig=orig)
-    orig.assert_called_once_with("14/10/1925", "12:00:00")
-
-
-def test_convert_time_locale_german_maerz():
-    """German month abbreviation 'Mär' is normalised to numeric date."""
-    orig = MagicMock(return_value=0.0)
-    _convert_time_with_numeric_dash("05-Mär-2000", "09:00:00", orig=orig)
-    orig.assert_called_once_with("05/03/2000", "09:00:00")
-
-
-def test_convert_time_locale_already_english():
-    """English month abbreviation passes through dateutil unchanged."""
-    orig = MagicMock(return_value=0.0)
-    _convert_time_with_numeric_dash("14-Oct-1925", "12:00:00", orig=orig)
-    orig.assert_called_once_with("14/10/1925", "12:00:00")
-
-
-def test_convert_time_with_numeric_dash_strips_whitespace():
-    """Date string is stripped before parsing."""
-    orig = MagicMock(return_value=0.0)
-    _convert_time_with_numeric_dash("  14-10-1925  ", "00:00:00", orig=orig)
-    orig.assert_called_once_with("14/10/1925", "00:00:00")
+    assert _convert_time_with_numeric_dash(date, time, orig=orig) == orig.return_value
+    orig.assert_called_once_with(expected, time)
 
 
 def test_warn_no_coordsystem_uses_the_subject_level_one(tmp_path):
@@ -319,44 +274,27 @@ def test_warn_no_coordsystem_keeps_correct_keys_ieeg(tmp_path):
 # ---------- _repair_channels_tsv ----------
 
 
-def test_repair_channels_tsv_empty_file(tmp_path):
-    """Empty channels.tsv is removed so MNE-BIDS skips gracefully."""
-    (tmp_path / "sub-01_channels.tsv").write_text("")
+@pytest.mark.parametrize("content", ["", "   \n\n  \t  \n", "\ufeff"])
+def test_repair_channels_tsv_removes_empty_files(tmp_path, content):
+    path = tmp_path / "sub-01_channels.tsv"
+    path.write_text(content, encoding="utf-8")
     assert _repair_channels_tsv(tmp_path) is True
-    assert not (tmp_path / "sub-01_channels.tsv").exists()
+    assert not path.exists()
 
 
-def test_repair_channels_tsv_whitespace_only(tmp_path):
-    """Whitespace-only channels.tsv is removed."""
-    (tmp_path / "sub-01_channels.tsv").write_text("   \n\n  \t  \n")
-    assert _repair_channels_tsv(tmp_path) is True
-    assert not (tmp_path / "sub-01_channels.tsv").exists()
-
-
-def test_repair_channels_tsv_missing_name_column(tmp_path):
-    """First column is renamed to 'name' when header lacks it."""
-    content = "foo\ttype\tunits\nEEG1\teeg\tuV\nEEG2\teeg\tuV\n"
-    (tmp_path / "sub-01_channels.tsv").write_text(content)
-    assert _repair_channels_tsv(tmp_path) is True
-    lines = (tmp_path / "sub-01_channels.tsv").read_text().splitlines()
-    assert lines[0] == "name\ttype\tunits"
-    assert lines[1] == "EEG1\teeg\tuV"
-    assert lines[2] == "EEG2\teeg\tuV"
-
-
-def test_repair_channels_tsv_valid_file(tmp_path):
-    """Valid channels.tsv with 'name' column is left unchanged."""
-    content = "name\ttype\tunits\nEEG1\teeg\tuV\n"
-    (tmp_path / "sub-01_channels.tsv").write_text(content)
-    assert _repair_channels_tsv(tmp_path) is False
-    assert (tmp_path / "sub-01_channels.tsv").read_text() == content
-
-
-def test_repair_channels_tsv_header_only(tmp_path):
-    """Header-only channels.tsv with 'name' is left unchanged."""
-    content = "name\ttype\tunits\n"
-    (tmp_path / "sub-01_channels.tsv").write_text(content)
-    assert _repair_channels_tsv(tmp_path) is False
+@pytest.mark.parametrize("header", ["name", "foo"])
+@pytest.mark.parametrize(
+    "rows", ["", "EEG1\teeg\tuV\n", "EEG1\teeg\tuV\nEEG2\teeg\tuV\n"]
+)
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_repair_channels_tsv_preserves_rows(tmp_path, header, rows, encoding):
+    path = tmp_path / "sub-01_channels.tsv"
+    content = f"{header}\ttype\tunits\n{rows}"
+    path.write_text(content, encoding=encoding)
+    assert _repair_channels_tsv(tmp_path) is (header != "name")
+    assert path.read_text(encoding="utf-8-sig") == f"name\ttype\tunits\n{rows}"
+    if header == "name":
+        assert path.read_bytes() == content.encode(encoding)
 
 
 def test_repair_channels_tsv_nonexistent_dir(tmp_path):
@@ -368,20 +306,6 @@ def test_repair_channels_tsv_no_channels_files(tmp_path):
     """Returns False when no *_channels.tsv files exist."""
     (tmp_path / "sub-01_events.tsv").write_text("onset\tduration\n")
     assert _repair_channels_tsv(tmp_path) is False
-
-
-def test_repair_channels_tsv_bom_valid(tmp_path):
-    """BOM + valid header is left unchanged."""
-    content = "name\ttype\tunits\nEEG1\teeg\tuV\n"
-    (tmp_path / "sub-01_channels.tsv").write_text(content, encoding="utf-8-sig")
-    assert _repair_channels_tsv(tmp_path) is False
-
-
-def test_repair_channels_tsv_bom_empty(tmp_path):
-    """BOM-only file (no real content) is removed."""
-    (tmp_path / "sub-01_channels.tsv").write_bytes(b"\xef\xbb\xbf")
-    assert _repair_channels_tsv(tmp_path) is True
-    assert not (tmp_path / "sub-01_channels.tsv").exists()
 
 
 def test_repair_channels_tsv_multiple_files(tmp_path):
@@ -635,3 +559,48 @@ def test_fix_negative_annotation_durations_clamps():
     assert list(cropped.description) == ["a", "b"]
     np.testing.assert_array_equal(cropped.duration, [1.0, 0.0])
     assert mne.Annotations.crop is orig  # restored
+
+
+@pytest.mark.parametrize("nested", [True, False], ids=["struct", "flat"])
+@pytest.mark.parametrize("external", [True, False], ids=["fdt", "inline"])
+def test_epoch_fallback_preserves_channel_order_and_units(tmp_path, nested, external):
+    path = tmp_path / "epochs.set"
+    data = np.arange(400, dtype=np.float32).reshape(2, 100, 2)
+    eeg = dict(nbchan=2, pnts=100, trials=2, srate=100, data=data)
+    if external:
+        eeg["data"] = "epochs.fdt"
+        data.ravel(order="F").tofile(path.with_suffix(".fdt"))
+    if nested:
+        eeg["chanlocs"] = [{"labels": "Pz"}, {"labels": "Cz"}]
+    _savemat_without_matwritewarning(path, {"EEG": eeg} if nested else eeg)
+    with patch("mne.io.read_epochs_eeglab", side_effect=KeyError("eventtype")):
+        raw = _load_raw_from_eeglab_epochs(path)
+    assert raw.ch_names == (["Pz", "Cz"] if nested else ["EEG001", "EEG002"])
+    assert raw.info["sfreq"] == 100
+    np.testing.assert_allclose(
+        raw.get_data(), np.hstack([data[:, :, 0], data[:, :, 1]]) * 1e-6
+    )
+
+
+@pytest.mark.parametrize(
+    "fields,message",
+    [
+        ({"trials": 0}, "Invalid dimensions"),
+        ({"data": "missing.fdt"}, "No .fdt file"),
+        ({"data": "short.fdt"}, "FDT size mismatch"),
+        ({"data": [0, 1]}, "Data element count mismatch"),
+        ({"data": np.zeros(400), "srate": 101}, "too short"),
+        ({}, "No data source"),
+    ],
+)
+def test_epoch_fallback_rejects_invalid_data(tmp_path, fields, message):
+    path = tmp_path / "epochs.set"
+    (tmp_path / "short.fdt").touch()
+    _savemat_without_matwritewarning(
+        path, dict(nbchan=2, pnts=100, trials=2, srate=100) | fields
+    )
+    with (
+        patch("mne.io.read_epochs_eeglab", side_effect=IndexError),
+        pytest.raises(ValueError, match=message),
+    ):
+        _load_raw_from_eeglab_epochs(path)

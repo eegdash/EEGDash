@@ -154,7 +154,7 @@ def extract_features(dataset, extractors):
 pytest tests/
 
 # Run with coverage
-pytest tests/ --cov=eegdash --cov-report=html
+pytest tests/ --cov=eegdash --cov-report=html --cov-precision=2 --cov-fail-under=90
 
 # Run specific test file
 pytest tests/test_api.py -v
@@ -168,7 +168,7 @@ pytest tests/test_api.py::test_eegdash_find -v
 **Required:**
 - All new features must include unit tests
 - Bug fixes should include regression tests
-- Aim for >80% code coverage
+- Keep library line coverage at or above 90% in the default test suite
 
 **Test structure:**
 

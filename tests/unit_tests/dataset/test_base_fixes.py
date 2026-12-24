@@ -26,6 +26,7 @@ from mne_bids import BIDSPath, write_raw_bids
 from scipy import io
 
 from eegdash.dataset.base import EEGDashRaw
+from eegdash.dataset.exceptions import DataIntegrityError
 
 SFREQ = 100.0
 MEAS_DATE = datetime(2020, 1, 1, 10, 0, 0, tzinfo=UTC)
@@ -249,3 +250,38 @@ def test_mne_bids_reads_what_it_tolerates(tmp_path, fault):
         raw = ds._load_raw()
 
     assert raw.ch_names == ["Fz", "Cz", "Pz"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"--corrupted--", b"/annex/objects/ab/cd", b".git/annex/objects/file"],
+)
+def test_placeholder_data_refused_before_header_repair(tmp_path, content):
+    root = tmp_path / "ds"
+    rel = "sub-01/eeg/sub-01_task-rest_eeg.vhdr"
+    header = root / rel
+    header.parent.mkdir(parents=True)
+    header.with_suffix(".eeg").write_bytes(content)
+    ds = _eegdashraw(root, tmp_path, rel, {"subject": "01", "task": "rest"})
+    with pytest.raises(DataIntegrityError, match="git-annex placeholder"):
+        _ = ds.raw
+    assert not header.exists()
+
+
+@pytest.mark.parametrize("subject", ["sub-1", "sub-SD_001", "SUB-01"])
+def test_participant_repair_keeps_values_with_their_subject(tmp_path, subject):
+    root = tmp_path / "ds"
+    _write_bids(root)
+    (root / "sub-02").mkdir()
+    path = root / "participants.tsv"
+    path.write_text(f"participant_id\tage\n{subject}\t37\nsub-03\t52\n")
+    ds = _eegdashraw(
+        root,
+        tmp_path,
+        "sub-01/eeg/sub-01_task-rest_eeg.vhdr",
+        {"subject": "01", "task": "rest"},
+    )
+    assert ds.raw.ch_names == ["Fz", "Cz", "Pz"]
+    assert (
+        path.read_text() == "participant_id\tage\nsub-01\t37\nsub-03\t52\nsub-02\tn/a\n"
+    )

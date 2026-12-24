@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import pytest
+
 from eegdash.header_check import (
     Channel,
     check,
     header_size,
+    main,
     parse_header,
     read_local,
     sidecar_units,
@@ -127,3 +130,30 @@ def test_read_nemar_reads_one_published_version(monkeypatch):
     assert [(c.name, c.unit) for c in channels] == [("Fp1", "uV")]
     assert sidecar == {"Fp1": "uV"}
     assert recordings["sub-02/eeg/sub-02_task-a_eeg.bdf"][1] == {}
+
+
+@pytest.mark.parametrize(
+    "unit,kind,status", [("µV", "", 0), ("V", "prefix", 0), ("rad", "sidecar", 1)]
+)
+def test_header_cli_reports_only_substantive_errors(
+    tmp_path, capsys, unit, kind, status
+):
+    for subject in ["sub-01", "sub-02"]:
+        folder = tmp_path / subject / "eeg"
+        folder.mkdir(parents=True)
+        for run in [1, 2]:
+            stem = f"{subject}_task-rest_run-{run}"
+            (folder / f"{stem}_eeg.edf").write_bytes(
+                make_header([("Cz", "uV", -50, 50)])
+            )
+            (folder / f"{stem}_channels.tsv").write_text(f"name\tunits\nCz\t{unit}\n")
+    assert main(["demo", "--local", str(tmp_path), "--max-per-subject", "1"]) == status
+    output = capsys.readouterr().out
+    assert (
+        f"2 recordings checked, {2 * status} with channel unit or scale errors"
+        in output
+    )
+    if kind:
+        assert f"[{kind}]" in output and "2 files" in output
+    else:
+        assert "[" not in output

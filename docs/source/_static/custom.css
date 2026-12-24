@@ -2186,18 +2186,6 @@ html[data-theme="dark"] .hf-search-submit {
 
 .hf-quickstart .highlight button.copybtn {
   opacity: 1;
-  border-color: rgba(248, 250, 252, 0.4);
-  background-color: rgba(15, 23, 42, 0.85);
-  color: #f8fafc;
-}
-
-.hf-quickstart .highlight button.copybtn:hover {
-  background-color: rgba(30, 41, 59, 0.9);
-}
-
-.hf-quickstart .highlight button.copybtn:focus-visible {
-  outline: 2px solid rgba(248, 250, 252, 0.7);
-  outline-offset: 2px;
 }
 
 .hf-card-note {

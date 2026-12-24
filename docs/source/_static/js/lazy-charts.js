@@ -23,10 +23,21 @@
   function loadPlotly() {
     if (state !== 'idle') return;
     state = 'loading';
+    var retry = document.querySelector('.chart-retry');
+    if (retry) retry.remove();
     var s = document.createElement('script');
     s.src = PLOTLY_SRC;
     s.onload = function () { state = 'loaded'; drain(); };
-    s.onerror = function () { state = 'idle'; };
+    s.onerror = function () {
+      state = 'idle';
+      s.remove();
+      var retry = document.createElement('button');
+      retry.className = 'chart-retry';
+      retry.type = 'button';
+      retry.textContent = 'Charts could not load. Retry';
+      retry.onclick = function () { retry.remove(); loadPlotly(); };
+      document.querySelector('.sd-tab-set').before(retry);
+    };
     document.head.appendChild(s);
   }
   function bind() {
@@ -36,14 +47,24 @@
     if (!window.__plotlyQueue) return;
     var set = document.querySelector('.sd-tab-set');
     if (!set) return;
-    // The first tab ("Dataset Table") needs no Plotly; any other does.
-    set.addEventListener('change', function (ev) {
-      var input = ev.target;
-      if (!input || input.type !== 'radio') return;
-      var label = set.querySelector('label[for="' + input.id + '"]');
-      var name = label && label.textContent ? label.textContent.trim() : '';
-      if (name && name !== 'Dataset Table') loadPlotly();
+    // On small screens eleven labels take a full screen before the table.
+    var inputs = Array.from(set.querySelectorAll(':scope > input[type="radio"]'));
+    if (!inputs.length) return;
+    var select = document.createElement('select');
+    select.className = 'catalog-view';
+    select.setAttribute('aria-label', 'Catalog view');
+    inputs.forEach(function (input) {
+      select.add(new Option(input.labels[0].textContent.trim(), input.id, false, input.checked));
+      input.addEventListener('change', function () {
+        select.value = input.id;
+        if (input !== inputs[0]) loadPlotly();
+      });
     });
+    select.addEventListener('change', function () {
+      inputs[select.selectedIndex].click();
+    });
+    set.before(select);
+    if (select.selectedIndex > 0) loadPlotly();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);
   else bind();

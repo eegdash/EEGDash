@@ -35,6 +35,10 @@ from sphinx.util import logging
 
 import eegdash.dataset as dataset_module
 from eegdash.dataset import EEGDashDataset
+from eegdash.dataset._source_inference import (
+    dataset_archive_links,
+    infer_source_from_dataset_id,
+)
 from eegdash.dataset.snapshot import DatasetSnapshot
 
 from ._constants import (
@@ -898,12 +902,13 @@ def _build_dataset_context(
             modality = ", ".join(str(m) for m in modality_raw)
         else:
             modality = _clean_value(modality_raw)
-    if not modality:
-        modality = _clean_value((row or {}).get("modality of exp"))
 
-    source = _clean_value((row or {}).get("source"))
-    if not source:
-        source = "OpenNeuro"
+    source = (
+        _clean_value((row or {}).get("source"))
+        or _clean_value(details.get("source"))
+        or infer_source_from_dataset_id(dataset_id)
+        or "Unknown"
+    )
 
     title = _collapse_whitespace(_clean_value(details.get("title")))
     if not title or title.lower().endswith((".tsv", ".json")):
@@ -979,6 +984,7 @@ def _build_dataset_context(
     nemar_id = ""
     if dataset_id.startswith("nm"):
         nemar_id = dataset_id
+    archives = dataset_archive_links(dataset_id)
 
     return {
         "class_name": class_name,
@@ -1011,8 +1017,8 @@ def _build_dataset_context(
         "tag_modality": _clean_value((row or {}).get("modality of exp")),
         "tag_type": _clean_value((row or {}).get("type of exp")),
         "source": source,
-        "openneuro_url": f"https://openneuro.org/datasets/{dataset_id}",
-        "nemar_url": f"https://nemar.org/dataexplorer/detail?dataset_id={dataset_id}",
+        "openneuro_url": archives.get("OpenNeuro", ""),
+        "nemar_url": archives.get("NEMAR", ""),
         "metadata_fields": DEFAULT_METADATA_FIELDS,
         "format": dataset_format,
         "readme": _clean_value(details.get("readme")),

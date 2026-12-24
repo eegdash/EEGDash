@@ -89,6 +89,16 @@ def nemar_twin_of(dataset_id: str) -> str | None:
     return None
 
 
+def dataset_archive_links(dataset_id: str) -> dict[str, str]:
+    """Public study pages for the catalog ID, including mirrored studies."""
+    links = {}
+    if re.fullmatch(r"(ds|on)\d+", dataset_id):
+        links["OpenNeuro"] = f"https://openneuro.org/datasets/ds{dataset_id[2:]}"
+    if re.fullmatch(r"(nm|on)\d+", dataset_id):
+        links["NEMAR"] = f"https://nemar.org/dataset/{dataset_id}"
+    return links
+
+
 def _competition_base(dataset_id: str) -> str | None:
     """Public bucket of an HBN ``EEG2025r<n>[mini]`` competition release.
 

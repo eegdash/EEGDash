@@ -136,3 +136,10 @@ def test_stats_section_renders_duration_only_dataset(section_module):
 
     assert "Dataset Statistics" in rst
     assert "Total recording duration" in rst
+
+
+def test_short_duration_matches_sidebar(section_module):
+    context = {"total_duration_s": 12.5}
+    assert section_module._editorial_duration_label(context) == "12.5 s"
+    assert "12.5 s" in section_module._format_recording_stats_section(context)
+    assert section_module._editorial_duration_label({}) == "Unknown"

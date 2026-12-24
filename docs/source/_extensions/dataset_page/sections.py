@@ -33,6 +33,7 @@ from typing import Mapping, Sequence
 
 from sphinx.util import logging
 
+from eegdash.dataset._source_inference import dataset_archive_links
 from eegdash.dataset.snapshot import DatasetSnapshot
 from eegdash.schemas import AGE_UNITS_PER_YEAR
 
@@ -189,13 +190,12 @@ def _format_badges(items: Sequence[tuple[str, str]], outline: bool = False) -> s
 
 def _format_hero_section(context: Mapping[str, object]) -> str:
     title = str(context.get("title", "")).strip()
-    source = str(context.get("source", "")).strip() or "OpenNeuro"
+    source = str(context.get("source", "")).strip() or "Unknown"
 
     if title:
         tagline = f"*{title}*"
     else:
         tagline = f"Dataset from {source}."
-    tagline = f"{tagline}\n\nAccess recordings and metadata through EEGDash."
 
     authors = context.get("authors") or []
     authors_text = (
@@ -209,7 +209,11 @@ def _format_hero_section(context: Mapping[str, object]) -> str:
     else:
         doi_link = ""
 
-    citation_block = f"**Citation:** {authors_text} ({year}). *{title}*. {doi_link}"
+    citation_block = (
+        f"**Citation:** {authors_text} ({year}). *{title}*. {doi_link}"
+        if title and authors
+        else f"**Citation:** Check the original study for citation details. {doi_link}"
+    )
 
     citation_count = context.get("nemar_citation_count", "")
     all_badges = [
@@ -244,8 +248,6 @@ def _stat_line(
 
 
 def _format_highlights_section(context: Mapping[str, object]) -> str:
-    openneuro_url = str(context.get("openneuro_url", ""))
-    nemar_url = str(context.get("nemar_url", ""))
     dataset_id = str(context.get("dataset_id", ""))
 
     cards = [
@@ -288,8 +290,8 @@ def _format_highlights_section(context: Mapping[str, object]) -> str:
                 _stat_line(
                     "Pathology", context.get("pathology"), field_type="pathology"
                 ),
-                _stat_line("Modality", context.get("tag_modality")),
-                _stat_line("Type", context.get("tag_type")),
+                _stat_line("Perceptual modality", context.get("tag_modality")),
+                _stat_line("Cognitive domain", context.get("tag_type")),
             ],
         ),
         (
@@ -314,8 +316,10 @@ def _format_highlights_section(context: Mapping[str, object]) -> str:
             "",
             [
                 _stat_line("Source", context.get("source")),
-                f"OpenNeuro: `{dataset_id} <{openneuro_url}>`__",
-                f"NeMAR: `{dataset_id} <{nemar_url}>`__",
+                *(
+                    f"`{name} <{url}>`__"
+                    for name, url in dataset_archive_links(dataset_id).items()
+                ),
             ],
         ),
     ]
@@ -361,8 +365,8 @@ def _format_quickstart_section(context: Mapping[str, object]) -> str:
         "      :sync: start\n\n"
         "      **Install**\n\n"
         "      .. code-block:: bash\n\n"
-        "         pip install eegdash\n\n"
-        "      **Access the data**\n\n"
+        "         python -m pip install eegdash\n\n"
+        "      Opening the first recording downloads its files. Check the license first.\n\n"
         "      .. code-block:: python\n\n"
         f"         from eegdash.dataset import {class_name}\n\n"
         f'         dataset = {class_name}(cache_dir="./data")\n'
@@ -371,22 +375,24 @@ def _format_quickstart_section(context: Mapping[str, object]) -> str:
         "         print(raw.info)\n\n"
         "   .. tab-item:: Query & Filter\n"
         "      :sync: query\n\n"
-        "      **Filter by subject**\n\n"
+        "      Find a subject ID from this study before filtering. This reads metadata only.\n\n"
         "      .. code-block:: python\n\n"
-        f'         dataset = {class_name}(cache_dir="./data", subject="01")\n\n'
-        "      **Advanced query**\n\n"
+        "         from eegdash import EEGDash\n\n"
+        "         client = EEGDash()\n"
+        f'         rows = client.find(dataset="{dataset_id}", limit=1)\n'
+        '         if rows and rows[0].get("subject"):\n'
+        f'             records = client.find(dataset="{dataset_id}", subject=rows[0]["subject"])\n'
+        "             print(len(records))\n\n"
+        "      **Inspect the first recording**\n\n"
         "      .. code-block:: python\n\n"
-        f"         dataset = {class_name}(\n"
-        '             cache_dir="./data",\n'
-        '             query={"subject": {"$in": ["01", "02"]}},\n'
-        "         )\n\n"
-        "      **Iterate recordings**\n\n"
-        "      .. code-block:: python\n\n"
-        "         for rec in dataset:\n"
-        "             print(rec.subject, rec.raw.info['sfreq'])\n\n"
+        f"         from eegdash.dataset import {class_name}\n\n"
+        f'         dataset = {class_name}(cache_dir="./data")\n'
+        "         print(len(dataset.datasets))  # Recording count\n"
+        "         if dataset.datasets:\n"
+        "             print(dataset.datasets[0].raw.info['sfreq'])\n\n"
         "   .. tab-item:: Cite This Dataset\n"
         "      :sync: cite\n\n"
-        "      If you use this dataset in your research, please cite the original authors.\n\n"
+        "      Cite the original authors and dataset version. Check the source for required notices and license terms. Verify the BibTeX fields before use.\n\n"
         "      **BibTeX**\n\n"
         "      .. code-block:: bibtex\n\n"
         f"{bibtex_block}\n"
@@ -466,13 +472,9 @@ def _format_dataset_info_section(context: Mapping[str, object]) -> str:
     doi = _clean_value(context.get("doi"))
     doi_clean = _normalize_doi(doi)
     doi_text = f"`{doi} <https://doi.org/{doi_clean}>`__" if doi_clean else "Unknown"
-    openneuro_url = str(context.get("openneuro_url", ""))
-    nemar_url = str(context.get("nemar_url", ""))
     source_url = _clean_value(context.get("source_url"))
-
     source_links = [
-        f"`OpenNeuro <{openneuro_url}>`__",
-        f"`NeMAR <{nemar_url}>`__",
+        f"`{name} <{url}>`__" for name, url in dataset_archive_links(dataset_id).items()
     ]
     if source_url:
         source_links.append(f"`Source URL <{source_url}>`__")
@@ -1439,18 +1441,8 @@ def _format_recording_stats_section(context: Mapping[str, object]) -> str:
     # E. Total recording duration
     # ------------------------------------------------------------------
     if has_duration:
-        try:
-            total_s = float(total_duration_s)
-            total_h = int(total_s // 3600)
-            remaining_m = int((total_s % 3600) // 60)
-            if total_h >= 24:
-                duration_str = f"{total_h} h"
-            else:
-                duration_str = (
-                    f"{total_h} h {remaining_m} min"
-                    if total_h
-                    else f"{remaining_m} min"
-                )
+        duration_str = _editorial_duration_label(context)
+        if duration_str != "Unknown":
             duration_html = (
                 ".. raw:: html\n\n"
                 '   <div class="eegdash-stats-section" style="margin-bottom:1rem;">\n'
@@ -1458,8 +1450,6 @@ def _format_recording_stats_section(context: Mapping[str, object]) -> str:
                 "   </div>\n\n"
             )
             parts.append(duration_html)
-        except (TypeError, ValueError):
-            pass
 
     # ------------------------------------------------------------------
     # F. BIDS-annotated channel retention
@@ -1877,8 +1867,6 @@ def _format_traces_section(context: Mapping[str, object]) -> str:
         scope_bits.append(f"{n_records} recordings")
     scope_str = " and ".join(scope_bits) if scope_bits else "many recordings"
 
-    openneuro_url = f"https://openneuro.org/datasets/{dataset_id}"
-
     modality_names = {
         "eeg": "EEG",
         "ieeg": "iEEG",
@@ -1896,8 +1884,7 @@ def _format_traces_section(context: Mapping[str, object]) -> str:
         '     <p class="trace-viewer-caption">\n'
         "       Showing <strong>one</strong> representative recording out of\n"
         f"       <strong>{scope_str}</strong> in this dataset.\n"
-        f'       Browse the full set on <a href="{openneuro_url}" target="_blank" rel="noopener">OpenNeuro</a>;\n'
-        f"       drop any other <code>_{suffix}.{{set,edf,bdf,vhdr}}</code> file onto the\n"
+        f"       Drop another <code>_{suffix}.{{set,edf,bdf,vhdr}}</code> file onto the\n"
         f"       viewer (or pass <code>?{suffix}=&lt;url&gt;</code>) to inspect it.\n"
         "     </p>\n"
         "     <iframe\n"
@@ -1918,14 +1905,13 @@ def _format_see_also_section(
     class_name: str = "",
     related: Sequence[str] = (),
 ) -> str:
-    dataset_lower = dataset_id.lower()
-    nemar_url = f"https://nemar.org/dataexplorer/detail?dataset_id={dataset_lower}"
-    openneuro_url = f"https://openneuro.org/datasets/{dataset_lower}"
     lines = [
         "* :class:`eegdash.dataset.EEGDashDataset`",
         "* :mod:`eegdash.dataset`",
-        f"* `OpenNeuro dataset page <{openneuro_url}>`__",
-        f"* `NeMAR dataset page <{nemar_url}>`__",
+        *(
+            f"* `{name} dataset page <{url}>`__"
+            for name, url in dataset_archive_links(dataset_id).items()
+        ),
     ]
     # Cross-link up to 5 related datasets (same modality) to improve
     # internal link density across the dataset pages.
@@ -1965,7 +1951,7 @@ def _format_dataset_meta_section(
     modality = _clean_value(context.get("modality")) or "EEG"
     n_subjects = _clean_value(context.get("n_subjects"))
     n_records = _clean_value(context.get("n_records"))
-    source = _clean_value(context.get("source")) or "OpenNeuro"
+    source = _clean_value(context.get("source")) or "Unknown"
 
     parts = [f"{modality} dataset"]
     if n_subjects and n_subjects not in ("—", "0"):
@@ -2145,7 +2131,7 @@ def _short_study_label(context: Mapping[str, object]) -> str:
 def _editorial_source_label(value: str) -> str:
     """Title-case a source identifier (``openneuro`` → ``OpenNeuro``)."""
     if not value:
-        return "OpenNeuro"
+        return "Unknown"
     key = value.strip().lower()
     return _SOURCE_LABEL_MAP.get(key, value.strip().title())
 
@@ -2153,7 +2139,7 @@ def _editorial_source_label(value: str) -> str:
 def _editorial_modality_label(value: str) -> str:
     """Convert a lowercase modality token to the canonical display form."""
     if not value:
-        return "EEG"
+        return "Unknown"
     cleaned = value.strip()
     key = cleaned.lower()
     if key in _MODALITY_LABEL_MAP:
@@ -2197,7 +2183,7 @@ def _editorial_sfreq_label(context: Mapping[str, object]) -> str:
 
 
 def _editorial_duration_label(context: Mapping[str, object]) -> str:
-    """Round duration to a clean ``XX.X h`` value (or ``Y min`` when short)."""
+    """Show short recordings in seconds and distinguish missing durations."""
     total_duration_s = context.get("total_duration_s")
     seconds: float | None = None
     if total_duration_s is not None:
@@ -2211,9 +2197,11 @@ def _editorial_duration_label(context: Mapping[str, object]) -> str:
             try:
                 seconds = float(raw) * 3600.0
             except (TypeError, ValueError):
-                return raw
-    if seconds is None or seconds <= 0:
-        return "—"
+                return "Unknown"
+    if seconds is None or not math.isfinite(seconds) or seconds <= 0:
+        return "Unknown"
+    if seconds < 60:
+        return f"{seconds:.3g} s"
     hours = seconds / 3600.0
     if hours < 1:
         return f"{int(round(seconds / 60))} min"
@@ -2321,24 +2309,22 @@ def _editorial_updated_label(iso_timestamp: str) -> str:
 
 
 def _format_editorial_kicker_section(context: Mapping[str, object]) -> str:
-    """Editorial kicker + issue strip rendered above the H1."""
+    """Study and archive identifiers above the page title."""
     class_name = str(context.get("class_name", "")).strip()
     short_label = _short_study_label(context)
     source = _editorial_source_label(_clean_value(context.get("source")))
     n_subjects = _value_or_unknown(_clean_value(context.get("n_subjects")), "subjects")
     n_records = _value_or_unknown(_clean_value(context.get("n_records")), "recordings")
     license_text = _value_or_unknown(_clean_value(context.get("license")), "license")
-    digits = "".join(c for c in class_name if c.isdigit())
-    issue_num = digits.lstrip("0") or digits or "—"
     block = (
         '<div class="eegdash-ed-issue">'
-        f'<div class="crumb">EEGdash'
+        f'<div class="crumb">EEGDash'
         f'<span class="crumb-sep">›</span>{source}'
         f'<span class="crumb-sep">›</span><b>{class_name}</b></div>'
-        f"<div>Iss. {issue_num} · {n_subjects} subjects · "
+        f"<div>{n_subjects} subjects · "
         f"{n_records} recordings · {license_text}</div>"
         "</div>"
-        f'<div class="eegdash-ed-kicker">Dataset Brief · {short_label}</div>'
+        f'<div class="eegdash-ed-kicker">{html.escape(short_label)}</div>'
     )
     return _editorial_html(block)
 
@@ -2378,13 +2364,9 @@ def _format_editorial_fieldcard_section(context: Mapping[str, object]) -> str:
 
     citations = _editorial_citation_label(context.get("nemar_citation_count"))
     hf_info = context.get("huggingface") or {}
-    hf_available = bool(hf_info.get("available"))
-    hf_url = str(hf_info.get("url") or "https://huggingface.co/EEGDash")
-    hf_label = (
-        f'<a href="{hf_url}">EEGDash/{context.get("dataset_id")}</a>'
-        if hf_available
-        else f'<a href="{hf_url}">org listing</a>'
-    )
+    hf_url = str(hf_info.get("url") or "")
+    hf_available = bool(hf_info.get("available") and hf_url)
+    hf_label = f'<a href="{hf_url}">EEGDash/{context.get("dataset_id")}</a>'
 
     tags = context.get("tags") or {}
     tag_pathology = _humanise_tag_value(
@@ -2422,21 +2404,24 @@ def _format_editorial_fieldcard_section(context: Mapping[str, object]) -> str:
     )
     paper_action_href = f"https://doi.org/{paper_doi}" if paper_doi else paper_url
 
-    openneuro_url = str(context.get("openneuro_url") or "")
+    archives = dataset_archive_links(str(context.get("dataset_id", "")))
+    license_url = _license_text_to_url(license_text)
+    license_text = html.escape(license_text)
+    if license_url:
+        license_text = f'<a href="{license_url}">{license_text}</a>'
     croissant_url = (
         f"../../_static/dataset_generated/croissant/{class_name}.croissant.json"
     )
-    actions = f'<a href="{openneuro_url}">OpenNeuro</a>'
+    actions = "".join(f'<a href="{url}">{name}</a>' for name, url in archives.items())
     if paper_action_href:
         actions += f'<a href="{paper_action_href}">Read paper</a>'
     actions += (
-        f'<a href="{hf_url}">{"🤗 HF" if hf_available else "🤗 Org"}</a>'
-        f'<a href="{croissant_url}" download>Croissant</a>'
-    )
+        f'<a href="{hf_url}">Hugging Face</a>' if hf_available else ""
+    ) + f'<a href="{croissant_url}" download>Croissant</a>'
 
     block = (
         '<aside class="eegdash-ed-rail">'
-        "<h4>Field card</h4>"
+        "<h4>Dataset details</h4>"
         "<dl>"
         '<dt class="hdr">Identity</dt><dd class="hdrpad"></dd>'
         f"<dt>Dataset</dt><dd>{class_name}</dd>"
@@ -2467,22 +2452,16 @@ def _format_editorial_fieldcard_section(context: Mapping[str, object]) -> str:
 
     block += (
         '<dt class="hdr">BIDS</dt><dd class="hdrpad"></dd>'
-        f"<dt>BIDSVersion</dt><dd>{bids_version}</dd>"
+        f"<dt>BIDS version</dt><dd>{bids_version}</dd>"
         f"<dt>Sidecars</dt><dd>{sidecar_line}</dd>"
-        f"<dt>Events ann.</dt><dd>{hed_label}</dd>"
+        f"<dt>Event tags</dt><dd>{hed_label}</dd>"
         f"<dt>Metadata</dt><dd>{metadata_line}</dd>"
     )
     if s3_base:
         block += f"<dt>Storage</dt><dd><code>{s3_base}</code></dd>"
 
-    if (
-        tag_modality
-        and tag_type
-        and tag_modality.strip().lower() == tag_type.strip().lower()
-    ):
-        tag_type = ""
     if tag_pathology or tag_type or tag_modality:
-        block += '<dt class="hdr">Tags</dt><dd class="hdrpad"></dd>'
+        block += '<dt class="hdr">Study tags</dt><dd class="hdrpad"></dd><dt>Evidence</dt><dd>May include automated labels. Check the study description.</dd>'
 
         if tag_pathology:
             block += (
@@ -2492,18 +2471,20 @@ def _format_editorial_fieldcard_section(context: Mapping[str, object]) -> str:
             )
         if tag_modality:
             block += (
-                "<dt>Paradigm</dt><dd>"
+                "<dt>Perceptual modality</dt><dd>"
                 + _rail_tag_dd(tag_modality, "dataset-modality")
                 + "</dd>"
             )
         if tag_type:
             block += (
-                "<dt>Type</dt><dd>" + _rail_tag_dd(tag_type, "dataset-type") + "</dd>"
+                "<dt>Cognitive domain</dt><dd>"
+                + _rail_tag_dd(tag_type, "dataset-type")
+                + "</dd>"
             )
 
     reach_rows: list[str] = []
-    if hf_available or hf_url:
-        reach_rows.append(f"<dt>HF mirror</dt><dd>{hf_label}</dd>")
+    if hf_available:
+        reach_rows.append(f"<dt>Mirror</dt><dd>{hf_label}</dd>")
     if citations and citations != "—":
         reach_rows.append(f"<dt>Citations</dt><dd>{citations}</dd>")
     if reach_rows:
@@ -2515,7 +2496,7 @@ def _format_editorial_fieldcard_section(context: Mapping[str, object]) -> str:
     if doi_clean:
         block += (
             '<div class="doi">'
-            "<span>Persistent identifier</span>"
+            "<span>Dataset DOI</span>"
             f'<a href="https://doi.org/{doi_clean}">{doi_clean}</a>'
             "</div>"
         )
@@ -2804,8 +2785,8 @@ def _format_editorial_access_modes_section(
         f"../../_static/dataset_generated/croissant/{class_name}.croissant.json"
     )
     hf_info = context.get("huggingface") or {}
-    hf_available = bool(hf_info.get("available"))
-    hf_url = str(hf_info.get("url") or "https://huggingface.co/EEGDash")
+    hf_url = str(hf_info.get("url") or "")
+    hf_available = bool(hf_info.get("available") and hf_url)
 
     # Canonical inventory references — every external term in the
     # access-modes table maps to its upstream documentation. Keeping
@@ -2951,8 +2932,6 @@ def _format_editorial_access_modes_section(
 def _format_editorial_provenance_section(context: Mapping[str, object]) -> str:
     """Provenance strip — five-column band placed before the See Also footer."""
     class_name = str(context.get("class_name", "")).strip()
-    openneuro_url = str(context.get("openneuro_url", ""))
-    nemar_url = str(context.get("nemar_url", ""))
     paper_url = _clean_value(context.get("paper_url"))
     license_text = _value_or_unknown(_clean_value(context.get("license")), "license")
     doi_clean = _normalize_doi(_clean_value(context.get("doi")))
@@ -2981,13 +2960,14 @@ def _format_editorial_provenance_section(context: Mapping[str, object]) -> str:
 
     hf_info = context.get("huggingface") or {}
     hf_url = str(hf_info.get("url") or "https://huggingface.co/EEGDash")
-    hf_link_label = "HuggingFace" if hf_info.get("available") else "HF org"
-
     mirrors = [
-        f'<a href="{openneuro_url}">OpenNeuro</a>',
-        f'<a href="{nemar_url}">NEMAR</a>',
-        f'<a href="{hf_url}">{hf_link_label}</a>',
+        f'<a href="{url}">{name}</a>'
+        for name, url in dataset_archive_links(
+            str(context.get("dataset_id", ""))
+        ).items()
     ]
+    if hf_info.get("available") and hf_info.get("url"):
+        mirrors.append(f'<a href="{hf_url}">Hugging Face</a>')
     if paper_url:
         mirrors.append(f'<a href="{paper_url}">Paper</a>')
 
@@ -3031,7 +3011,7 @@ def _format_editorial_footnotes_section(
     authors = context.get("authors") or []
     year = _clean_value(context.get("year"))
     doi_clean = _normalize_doi(_clean_value(context.get("doi")))
-    source = _clean_value(context.get("source")) or "OpenNeuro"
+    source = _clean_value(context.get("source")) or "Unknown"
 
     if authors:
         author_str = ", ".join(a.replace("*", "") for a in authors[:5])

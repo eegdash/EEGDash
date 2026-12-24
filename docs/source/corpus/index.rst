@@ -24,12 +24,12 @@ EEGDash Corpus
 
    .. rst-class:: corpus-authors
 
-   Kuber Shahi¹ · Bruno Aristimunha²˒¹ · Arnaud Delorme¹
+   Kuber Shahi · Bruno Aristimunha · Arnaud Delorme
 
    .. rst-class:: corpus-affils
 
-   ¹ Swartz Center for Computational Neuroscience, University of California
-   San Diego, USA · ² Yneuro, Paris, France — the paper:
+   Swartz Center for Computational Neuroscience, University of California
+   San Diego, USA ·
    `arXiv:2611.06356 <https://arxiv.org/abs/2611.06356>`__
 
    .. corpus-figure:: hero-wave
@@ -43,12 +43,20 @@ EEGDash Corpus
      <a href="#cite">Cite</a>
    </nav></div>
 
+The :doc:`EEGDash catalog </dataset_summary>` indexes recordings from many
+archives. The EEGDash Python package searches that index and loads data.
+The Corpus is a separate, versioned selection of EEG recordings prepared
+for training. New catalog entries do not change an existing release.
+
+Check each source license and cite the underlying studies as well as
+the release you used.
+
 .. note::
 
-   ``eegdash-corpus-reve-v0`` holds the same 77 datasets as the paper's corpus,
-   ``eegdash-corpus-v0``, converted again with EEGDash's converter, plus Zhou2016
-   (``nm000115``). The paper's results, on that corpus, stand; the scores of REVE retrained on reve-v0 are on
-   :ref:`corpus-pretraining-reve`.
+   The paper used ``eegdash-corpus-v0``. The paper's results, on that corpus, stand.
+   For ``eegdash-corpus-reve-v0`` we converted those 77 datasets again and
+   added Zhou2016 (``nm000115``). See :ref:`corpus-pretraining-reve` for the
+   results of retraining REVE on this release.
 
 Key Takeaways
 =============

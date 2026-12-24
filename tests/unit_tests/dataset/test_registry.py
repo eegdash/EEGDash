@@ -614,3 +614,19 @@ def test_registered_classes_are_baseconcatdataset_compatible(tmp_path):
         assert (
             tuple(inspect.signature(cls.__init__).parameters) == _EXPECTED_INIT_PARAMS
         )
+
+
+@pytest.mark.parametrize("prefix", ["ds", "on", "nm"])
+def test_archive_references(tmp_path, prefix):
+    from eegdash.dataset.registry import register_openneuro_datasets
+
+    summary = tmp_path / "summary.csv"
+    dataset = prefix + "000247"
+    summary.write_text(f"dataset,n_subjects\n{dataset},6\n")
+    classes = register_openneuro_datasets(
+        summary, namespace={}, base_class=DummyBase, from_api=False
+    )
+    doc = classes[dataset.upper()].__doc__
+    assert ("openneuro.org/datasets/ds000247" in doc) == (prefix != "nm")
+    assert ("openneuro.org" in doc) == (prefix != "nm")
+    assert (f"nemar.org/dataset/{dataset}" in doc) == (prefix != "ds")

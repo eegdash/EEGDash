@@ -3,11 +3,10 @@
 Metadata and BIDS entities
 ==========================
 
-EEG-BIDS is the contract that lets EEGDash advertise 950+ datasets as a single
-queryable catalogue. Every recording the library knows about has been
-described using the same vocabulary — *subject*, *session*, *task*, *run*,
-acquisition system, electrode montage, units, sampling frequency — so that
-filters work the same way regardless of the originating lab or repository.
+EEGDash uses EEG-BIDS fields such as *subject*, *session*, *task* and *run*
+to search across archives. Studies vary in how much detail they report.
+Filtering by sampling frequency, for example, can exclude recordings
+whose sampling rate is unknown.
 This page explains what those entities mean, how they map to EEGDash query
 keywords, and where participant-level metadata enters the picture.
 
@@ -127,8 +126,7 @@ layer:
 1. **Cross-dataset queries are cheap.** Asking "every resting-state
    recording with at least 64 channels and a sampling rate above 250 Hz"
    is a single MongoDB query because every dataset is indexed by the
-   same fields. Without BIDS this would require writing 950+ ad hoc
-   loaders.
+   same fields.
 
 2. **Splits are honest.** The leakage and evaluation pages
    (:doc:`leakage_and_evaluation`) rely on the fact that ``subject`` and

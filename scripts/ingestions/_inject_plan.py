@@ -14,6 +14,7 @@ from _fingerprint import fingerprint_from_records
 from _http import get_client, request_json
 from _records_io import load_json, records_path
 from _source_id import _source_from_dataset_id
+from verified_timing import restore_timing
 
 
 @dataclass
@@ -234,6 +235,7 @@ def load_records(dataset_dir: Path) -> list[dict]:
         for r in records:
             r = _flatten_entities(r)
             r.setdefault("dataset", dataset_id)
+            restore_timing(r)
             out.append(r)
         return out
 

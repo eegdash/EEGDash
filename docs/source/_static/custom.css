@@ -2980,6 +2980,7 @@ html[data-theme="dark"] .hf-callout .hf-logo-cloud {
   }
 
   .hf-hero-card.hf-quickstart { padding: 1rem; }
+  .sd-tab-set.hf-code-tabs .sd-tab-content { padding: 0.4rem; }
   .hf-hero-title { font-size: clamp(1.85rem, 8vw, 2.35rem); }
   .hf-hero-lede { font-size: 1rem; }
   .hf-search-advanced kbd { display: none; }
@@ -3594,17 +3595,27 @@ html[data-theme="dark"] footer.bd-footer {
   box-shadow: inset 0 0 0 1px rgba(0, 108, 163, 0.08);
 }
 
+.hf-quickstart .highlight:has(button.copybtn) {
+  padding-right: 2.75rem;
+}
+
 .hf-quickstart .highlight pre {
   margin: 0;
-  padding: 0.9rem 1rem;
+  padding: 0.9rem 0.3rem 0.9rem 0.75rem;
+  border: 0;
+  background: transparent;
   color: #0f172a !important;
-  font-size: 1.15rem;
+}
+
+.hf-quickstart .highlight-bash pre {
+  white-space: pre-wrap;
+  text-wrap: balance;
 }
 
 .hf-quickstart .highlight code,
 .hf-quickstart .highlight span {
   color: #0f172a !important;
-  font-size: 1.15rem;
+  font-size: inherit;
 }
 
 .hf-quickstart .highlight .k,

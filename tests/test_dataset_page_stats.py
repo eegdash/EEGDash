@@ -143,3 +143,17 @@ def test_short_duration_matches_sidebar(section_module):
     assert section_module._editorial_duration_label(context) == "12.5 s"
     assert "12.5 s" in section_module._format_recording_stats_section(context)
     assert section_module._editorial_duration_label({}) == "Unknown"
+
+
+def test_study_exports_reference_the_published_catalog(section_module):
+    context = {"class_name": "ON000247", "dataset_id": "on000247"}
+    for render in (
+        section_module._format_editorial_fieldcard_section,
+        section_module._format_editorial_access_modes_section,
+        section_module._format_editorial_provenance_section,
+        section_module._format_editorial_colophon_section,
+    ):
+        rst = render(context)
+        assert "/api/eegdash/catalog/croissant.json" in rst
+        assert "ON000247.croissant.json" not in rst
+        assert "#dataset-information" not in rst

@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 # (profiles/, data/, ...). Disable setuptools auto-discovery
 # and ship the bare modules explicitly so `pip install -e .` works.
 [tool.setuptools]
+packages = ["verified_timing"]
 py-modules = [
     "_bids",
     "_clone_config",
@@ -29,6 +30,9 @@ py-modules = [
     "_snirf_parser",
     "_validate",
 ]
+
+[tool.setuptools.package-data]
+verified_timing = ["measurements.json"]
 
 [project]
 name = "eegdash-ingestions"

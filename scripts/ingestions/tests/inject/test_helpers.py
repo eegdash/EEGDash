@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -8,6 +9,8 @@ import httpx
 import pytest
 import respx
 from _helpers import load_inject
+
+import verified_timing
 
 # ─── load_dataset / load_records / load_montages ──────────────────────────
 
@@ -460,3 +463,46 @@ def test_find_digested_datasets(tmp_path: Path, setup_fn, expected_names):
     inject = load_inject()
     found = inject.find_digested_datasets(tmp_path)
     assert sorted(d.name for d in found) == sorted(expected_names)
+
+
+def test_verified_timing_requires_unchanged_sources(tmp_path, monkeypatch):
+    record = {
+        "bids_relpath": "test.vhdr",
+        "storage": {
+            "raw_key": "test.vhdr",
+            "backend": "nemar",
+            "annex_keys": {"test.vhdr": "header", "test.eeg": "data"},
+        },
+        "duration_seconds": 1.0,
+        "_metadata_provenance": {"duration_seconds": "sidecar_arithmetic"},
+    }
+    dataset = tmp_path.name
+    identity = json.dumps(
+        [dataset, "test.vhdr", record["storage"]["annex_keys"]], sort_keys=True
+    )
+    key = hashlib.sha256(identity.encode()).hexdigest()
+    values = {
+        "sampling_frequency": 256,
+        "duration_seconds": 20,
+        "stale_sidecar_duration": 1.0,
+    }
+    monkeypatch.setitem(verified_timing._MEASUREMENTS, dataset, {key: values})
+    digest = tmp_path / f"{dataset}_records.json"
+    digest.write_text(json.dumps([record]))
+    inject = load_inject()
+    restored = inject.load_records(tmp_path)[0]
+    assert restored["duration_seconds"] == 20
+    assert restored["sampling_frequency"] == 256
+    assert restored["_metadata_provenance"]["duration_seconds"] == "verified_timing"
+    assert "ntimes" not in restored
+
+    digest.write_text(json.dumps([restored]))
+    assert inject.load_records(tmp_path) == [restored]
+    record["duration_seconds"] = 3
+    digest.write_text(json.dumps([record]))
+    with pytest.raises(ValueError, match="conflicting duration_seconds"):
+        inject.load_records(tmp_path)
+
+    record["storage"]["annex_keys"]["test.eeg"] = "different"
+    digest.write_text(json.dumps([record]))
+    assert inject.load_records(tmp_path)[0]["duration_seconds"] == 3

@@ -25,6 +25,7 @@ from eegdash.corpus_convert import (
 from eegdash.corpus_merge import merge_parts
 from eegdash.corpus_shards import (
     pack_subjects,
+    plan_shards,
     scan_dataset,
     shard_rows,
     subject_bytes,
@@ -95,7 +96,7 @@ def test_only_aligned_scalp_electrodes_are_added(tmp_path, layout):
     path.write_text(
         "name\tx\ty\tz\n"
         + "".join(rows)
-        + "CB1\t100\t120\t130\nEOG\t130\t130\t110\nbad\tn/a\t0\t0\n"
+        + "CB1\t100\t120\t130\nEOG\t130\t130\t110\nbad\tn/a\t0\t0\norigin\t0\t0\t0\n"
     )
     channels = ["EEG cb1", "EOG", "bad", *names]
     raw = mne.io.RawArray(
@@ -170,6 +171,15 @@ def test_scan_and_convert_then_merge(cache, bank, tmp_path):
     assert (out / "_DONE").read_text() == marker
     with pytest.raises(ValueError, match="different recipe or dataset selection"):
         convert_shard(DSID, ["02"], cache, out, **kw)
+    with pytest.raises(ValueError, match="electrode bank"):
+        convert_shard(
+            DSID,
+            ["01"],
+            cache,
+            out,
+            bank=Bank(CH, np.zeros((len(CH), 3))),
+            accept_unverified=True,
+        )
     release = merge_parts([out], tmp_path / "rel", "demo", link="copy")
     import zarr
 
@@ -185,9 +195,14 @@ def test_held_out_refused(cache, bank, tmp_path):
 # 5001 samples at 500 Hz pass the duration check, then resample to 2000 samples
 @pytest.mark.parametrize(
     "sfreq, n_times, outcome",
-    [(200, 2000, "too_short"), (500, 5001, "too_short"), (200, 2001, "kept")],
+    [
+        (199, 3000, "sfreq_lt_200"),
+        (200, 2000, "too_short"),
+        (500, 5001, "too_short"),
+        (200, 2001, "kept"),
+    ],
 )
-def test_a_recording_of_one_window_or_less_is_skipped(bank, sfreq, n_times, outcome):
+def test_duration_and_sample_rate_limits(bank, sfreq, n_times, outcome):
     rng = np.random.default_rng(0)
     raw = mne.io.RawArray(
         rng.normal(0, 20e-6, (len(CH), n_times)),
@@ -465,3 +480,77 @@ def test_the_command_line_refuses_with_a_message(plan, capsys, argv, code, messa
         result = err.code
     captured = capsys.readouterr()
     assert result == code and message in captured.out + captured.err
+
+
+@pytest.mark.parametrize("task,expected", [("rest", 500), ("other", 250)])
+def test_inherited_sidecar_or_header(tmp_path, task, expected):
+    root = tmp_path / DSID
+    make_bids(root, [("01", "01", 2)])
+    next(root.rglob("*_eeg.json")).unlink()
+    (root / f"task-{task}_eeg.json").write_text(
+        json.dumps({"SamplingFrequency": 500, "RecordingDuration": 2})
+    )
+    (row,) = scan_dataset(tmp_path, DSID)
+    assert (row["sfreq"], row["ntimes"]) == (expected, 2 * expected)
+
+
+@pytest.mark.parametrize("subject", ["01", "02"])
+def test_inherit_only_same_subject_electrodes(tmp_path, subject):
+    path = tmp_path / "sub-01" / f"sub-{subject}_electrodes.tsv"
+    path.parent.mkdir()
+    path.touch()
+    result = corpus_convert.find_electrodes_tsv(
+        tmp_path, "sub-01/eeg/sub-01_task-rest_eeg.edf"
+    )
+    assert result == (path if subject == "01" else None)
+
+
+@pytest.mark.parametrize("kind,reason", [("misc", "no_eeg"), ("eeg", "lt3_resolvable")])
+def test_unmapped_channels(bank, kind, reason):
+    raw = mne.io.RawArray(np.zeros((1, 3000)), mne.create_info(["unknown"], 250, kind))
+    assert preprocess_recording(raw, bank).reason == reason
+
+
+@pytest.mark.parametrize("offline", [True, False])
+@pytest.mark.parametrize("error", ["empty iterable", "malformed record"])
+def test_discovery_errors(tmp_path, offline, error):
+    from unittest.mock import patch
+
+    empty = error.startswith("empty")
+    where = str(tmp_path / DSID) if offline else "EEGDash catalog"
+    with patch("eegdash.EEGDashDataset", side_effect=ValueError(error)) as dataset:
+        with pytest.raises(
+            SystemExit if empty else ValueError, match=where if empty else error
+        ):
+            corpus_convert.discover_records(tmp_path, DSID, None, offline)
+    dataset.assert_called_once_with(
+        cache_dir=str(tmp_path), dataset=DSID, download=not offline, n_jobs=1
+    )
+
+
+def test_online_shards(tmp_path):
+    rows, summary = plan_shards(tmp_path, tmp_path, online_ids=[DSID])
+    assert summary[DSID] == {"status": "online", "n_shards": 1}
+    assert rows[0]["subjects"] == "all"
+    with pytest.raises(ValueError, match="held-out"):
+        plan_shards(tmp_path, tmp_path, online_ids=["ds004362"])
+
+
+def test_refuse_unsafe_part_paths(tmp_path, bank):
+    root = tmp_path / "source"
+    out = tmp_path / "part"
+    out.mkdir()
+    for target, reason in [(root / "part", "outside"), (out, "incomplete")]:
+        with pytest.raises(ValueError, match=reason):
+            convert_shard(DSID, None, tmp_path, target, bank=bank, bids_root=root)
+
+
+def test_no_part_when_no_usable_recordings(tmp_path, bank):
+    root = tmp_path / "source"
+    out = tmp_path / "part"
+    with pytest.raises(SystemExit, match="no recordings"):
+        convert_shard(DSID, None, tmp_path, out, bank=bank, bids_root=root)
+    make_bids(root, [("01", "01", 2)])
+    with pytest.raises(ValueError, match="no session written.*too_short"):
+        convert_shard(DSID, None, tmp_path, out, bank=bank, bids_root=root)
+    assert not out.exists()

@@ -57,9 +57,21 @@ def test_salvage_exact_samples(tmp_path, layout, dtype):
 
 
 @pytest.mark.parametrize(
-    "damage", ["no_channels", "wrong_count", "units", "rate", "no_samples"]
+    "damage,message",
+    [
+        ("no_channels", "channels.tsv"),
+        ("wrong_count", "dimensions"),
+        ("units", "channel units"),
+        ("rate", "sampling rate"),
+        ("no_samples", "sample tail"),
+        ("duplicate", "duplicate channel"),
+        ("type", "channel type"),
+        ("frequency", "channel sampling"),
+        ("epoched", "epoched"),
+        ("endian", "little-endian"),
+    ],
 )
-def test_refuse_unknown_metadata_or_no_samples(tmp_path, damage):
+def test_refuse_unknown_metadata_or_no_samples(tmp_path, damage, message):
     path, _ = _cut(tmp_path, keep=0 if damage == "no_samples" else 7)
     channels = path.with_name("sub-01_task-x_channels.tsv")
     if damage == "no_channels":
@@ -70,7 +82,27 @@ def test_refuse_unknown_metadata_or_no_samples(tmp_path, damage):
         channels.write_text(channels.read_text().replace("µV", "n/a"))
     elif damage == "rate":
         path.with_suffix(".json").write_text('{"SamplingFrequency": 200}')
-    with pytest.raises(Exception):
+    elif damage == "duplicate":
+        channels.write_text(channels.read_text().replace("Fz", "EOG"))
+    elif damage == "type":
+        channels.write_text(channels.read_text().replace("EEG", "unknown"))
+    elif damage == "frequency":
+        channels.write_text(
+            channels.read_text()
+            .replace("units", "units\tsampling_frequency")
+            .replace("µV", "µV\t200")
+        )
+    elif damage == "epoched":
+        path.with_suffix(".json").write_text(
+            '{"SamplingFrequency":100,"RecordingType":"epoched"}'
+        )
+    elif damage == "endian":
+        blob = path.read_bytes()
+        path.write_bytes(blob[:126] + b"MI" + blob[128:])
+    error = FileNotFoundError if damage == "no_channels" else ValueError
+    with pytest.raises(error, match=message):
+        read_raw_truncated_eeglab(path)
+    with pytest.raises((AttributeError, OSError, ValueError, TypeError, IndexError)):
         get_reader(".set")(path, verbose="error")
 
 
@@ -203,3 +235,19 @@ def test_intact_calibration_parity_or_explicit_refusal(tmp_path, unit):
         with pytest.warns(RuntimeWarning, match="DataIntegrity"):
             raw = read_raw_truncated_eeglab(path)
         np.testing.assert_allclose(raw.get_data(), intact[:, :7])
+
+
+@pytest.mark.parametrize(
+    "fields,message",
+    [
+        ({"data": np.ones((3, 5), dtype=int)}, "float matrix"),
+        ({"data": np.ones((3, 5, 2))}, "2-D continuous"),
+        ({"nbchan": [3, 4]}, "Invalid EEG scalar"),
+        ({"nbchan": 3}, "before embedded EEG data"),
+    ],
+)
+def test_reject_invalid_mat_fields(tmp_path, fields, message):
+    path = tmp_path / "invalid.set"
+    savemat(path, fields)
+    with pytest.raises(ValueError, match=message):
+        read_raw_truncated_eeglab(path)

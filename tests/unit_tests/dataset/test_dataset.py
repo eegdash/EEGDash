@@ -4,9 +4,12 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from joblib import Parallel
 
 from eegdash.api import EEGDash
 from eegdash.dataset import EEGChallengeDataset, EEGDashDataset
+from eegdash.dataset.base import EEGDashRaw
+from eegdash.schemas import create_record
 
 # These tests hit the live metadata API and S3 and can be slow/flaky on
 # constrained networks. By default, run a small smoke subset; opt into the full
@@ -132,133 +135,71 @@ def test_eeg_dash_integration(
     assert raw is not None
 
 
-def test_dataset_gaps(tmp_path):
-    # Trigger dataset.py 317, 319, 514, 528
-    # Bypass __init__ to avoid setup issues
-    with patch("eegdash.dataset.dataset.EEGDashDataset.__init__", return_value=None):
-        ds = EEGDashDataset()
-        ds.cache_dir = tmp_path
-        ds.eeg_dash_instance = MagicMock()
-        ds._normalize_records = lambda x: x
-        ds._description_precedence = "record"
-
-        # 514: Trigger v2 format validation error
-        invalid_record = {"data_name": "bad_rec"}
-        ds.eeg_dash_instance.find.return_value = [invalid_record]
-        with patch(
-            "eegdash.dataset.dataset.validate_record", return_value=["missing stuff"]
-        ):
-            with pytest.raises(ValueError, match="v2 format"):
-                EEGDashDataset._find_datasets(
-                    ds, query={}, description_fields=[], base_dataset_kwargs={}
-                )
-
-        # 528: Trigger participant_tsv merge
-        valid_record = {"dataset": "ds001", "participant_tsv": {"age": 25}}
-        ds.eeg_dash_instance.find.return_value = [valid_record]
-        with patch("eegdash.dataset.dataset.validate_record", return_value=[]):
-            with patch("eegdash.bids_metadata.merge_participants_fields") as mock_merge:
-                with patch("eegdash.dataset.dataset.EEGDashRaw"):
-                    EEGDashDataset._find_datasets(
-                        ds, query={}, description_fields=[], base_dataset_kwargs={}
-                    )
-                    assert mock_merge.called
+def test_search_validates_records_and_merges_participants(tmp_path):
+    api = MagicMock()
+    api.find.return_value = [{"data_name": "bad_rec"}]
+    with pytest.raises(ValueError, match="v2 format.*missing: storage.*bad_rec"):
+        EEGDashDataset(cache_dir=tmp_path, dataset="ds001", eeg_dash_instance=api)
+    record = create_record(
+        dataset="ds001",
+        bids_relpath="sub-01/eeg/sub-01_eeg.edf",
+        storage_base="s3://bucket",
+    )
+    api.find.return_value = [record | {"participant_tsv": {"Age": 25}}]
+    ds = EEGDashDataset(
+        cache_dir=tmp_path,
+        dataset="ds001",
+        eeg_dash_instance=api,
+        description_fields=["age"],
+    )
+    assert ds.query == {"dataset": "ds001"}
+    assert ds.datasets[0].description["age"] == 25
 
 
-def test_datasets_init_gap():
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    # 4 lines missing in __init__?
-    # Usually related to super init or basic setup?
-    # We can just try to instantiate with minimum args
-    # Patching the CLASS method
+def test_offline_missing_participant_does_not_drop_recordings(tmp_path):
+    root = tmp_path / "ds001"
+    root.mkdir()
+    records = [
+        create_record(
+            dataset=root.name,
+            bids_relpath=f"sub-{i}/eeg/sub-{i}_eeg.edf",
+            storage_backend="local",
+            storage_base=str(root),
+            subject=i,
+        )
+        for i in ("01", "02")
+    ]
     with (
-        patch.object(EEGDashDataset, "_find_datasets", return_value=[MagicMock()]),
-        patch.object(EEGDash, "get_dataset", return_value=None),
+        patch(
+            "eegdash.dataset.dataset.discover_local_bids_records", return_value=records
+        ),
+        patch("eegdash.dataset.dataset.EEGBIDSDataset") as bids,
     ):
-        ds = EEGDashDataset(query={}, cache_dir=".", dataset="ds001")
-        assert ds.query == {"dataset": "ds001"}
+        lookup = bids.return_value.subject_participant_tsv
+        lookup.side_effect = [OSError("bad sidecar"), {"age": 25}]
+        ds = EEGDashDataset(
+            cache_dir=tmp_path,
+            dataset=root.name,
+            download=False,
+            description_fields=["subject", "age"],
+        )
+    assert [r.description["subject"] for r in ds.datasets] == ["01", "02"]
+    assert ds.datasets[1].description["age"] == 25
+    assert lookup.call_count == 2
 
 
-def test_dataset_init_exception_gap(tmp_path):
-    # Cover lines 297-298 in dataset.py: Exception handling in loop
-
-    # Create valid dataset dir for checks
-    cache = tmp_path
-    (cache / "ds001").mkdir()
-
-    with patch("eegdash.dataset.dataset.discover_local_bids_records") as mock_find:
-        # Mock records
-        mock_find.return_value = [
-            {"path": "s1", "bidspath": "foo/bar", "dataset": "ds001"},
-            {"path": "s2", "bidspath": "foo/baz", "dataset": "ds001"},
-        ]
-
-        with patch("eegdash.dataset.dataset.EEGDashRaw"):
-            with patch("eegdash.dataset.dataset.EEGBIDSDataset") as mock_bids_cls:
-                mock_bids = mock_bids_cls.return_value
-                mock_bids.subject_participant_tsv.return_value = {}
-
-                # merge_participants_fields raises inside build_description's offline
-                # enrichment path; the per-record exception must be swallowed.
-                with patch(
-                    "eegdash.bids_metadata.merge_participants_fields",
-                    side_effect=Exception("Boom"),
-                ):
-                    ds = EEGDashDataset(
-                        cache_dir=cache,
-                        dataset="ds001",
-                        check_files=False,
-                        download=False,
-                    )
-                    # Should swallow exception and continue
-                    assert len(ds.datasets) == 2
-
-
-def test_dataset_init_kwargs_gap(tmp_path):
-    # Cover lines 317, 319 in dataset.py: database and auth_token init
-    with patch(
-        "eegdash.dataset.dataset.EEGDashDataset._find_datasets",
-        return_value=[MagicMock()],
-    ):
-        with patch("eegdash.api.EEGDash") as mock_api:
-            # Must provide cache_dir
+@pytest.mark.parametrize("default", [True, False])
+def test_cache_created_before_offline_error(tmp_path, default):
+    cache = tmp_path / "cache"
+    assert not cache.exists()
+    with patch("eegdash.dataset.dataset.get_default_cache_dir", return_value=cache):
+        with pytest.raises(
+            ValueError, match="Offline mode is enabled, but local data_dir"
+        ):
             EEGDashDataset(
-                cache_dir=tmp_path,
-                dataset="ds001",
-                query={"subject": "sub-01"},
-                database="mydb",
-                auth_token="mytoken",
+                dataset="missing", cache_dir=None if default else cache, download=False
             )
-
-            # Check if EEGDash was init with correct kwargs
-            call_args = mock_api.call_args[1]
-            assert call_args["database"] == "mydb"
-            assert call_args["auth_token"] == "mytoken"
-
-
-def test_cache_dir_does_not_exist_creates(tmp_path, caplog):
-    """Test that missing cache_dir triggers warning and creation."""
-    import logging
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    nonexistent_dir = tmp_path / "nonexistent_cache_dir"
-    assert not nonexistent_dir.exists()
-
-    # Create dataset with nonexistent cache_dir - need to provide dataset
-    # The warning is a logger.warning, not a Warning, so use caplog
-    with caplog.at_level(logging.WARNING):
-        try:
-            EEGDashDataset(
-                dataset="ds002778", cache_dir=str(nonexistent_dir), download=False
-            )
-        except Exception:
-            # It's fine if it fails for other reasons - we just need to hit line 189, 192
-            pass
-
-    # Check that the directory was created
-    assert nonexistent_dir.exists()
+    assert cache.is_dir()
 
 
 def test_iterate_local_with_participants_exception(tmp_path):
@@ -274,26 +215,6 @@ def test_iterate_local_with_participants_exception(tmp_path):
     assert result == {"key": "value"}
 
 
-def test_normalize_records_with_list():
-    """Test _normalize_records with list input."""
-    from unittest.mock import patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    # Test _normalize_records directly via a static method-like call
-    # The function normalizes the records - if given list, returns list
-    records = [{"data_name": "test", "s3_url": "s3://test"}]
-
-    # Create instance with required attributes
-    with patch.object(EEGDashDataset, "__init__", lambda self: None):
-        ds = EEGDashDataset.__new__(EEGDashDataset)
-        ds.s3_bucket = None  # Set required attribute
-        ds._dedupe_records = False  # Set required attribute
-        normalized = ds._normalize_records(records)
-        assert isinstance(normalized, list)
-        assert normalized == records
-
-
 def test_dataset_find_key_nested(tmp_path):
     """Test find_key_in_nested_dict recursion."""
     from eegdash.bids_metadata import find_key_in_nested_dict
@@ -305,178 +226,108 @@ def test_dataset_find_key_nested(tmp_path):
     assert find_key_in_nested_dict(data, "z") is None
 
 
-def test_dataset_normalize_records_dedupe(tmp_path):
-    """Test record deduplication logic."""
-    from unittest.mock import patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    d = tmp_path / "ds999"
-    d.mkdir()
-
-    valid_record = {
-        "dataset": "ds999",
-        "data_name": "sub-01_task-rest_eeg.set",
-        "bidspath": "ds999/sub-01/eeg/sub-01_task-rest_eeg.set",
-        "bids_relpath": "sub-01/eeg/sub-01_task-rest_eeg.set",
-        "subject": "01",
-        "task": "rest",
-        "storage": {"base": str(d), "backend": "local"},
-    }
-
-    with patch("eegdash.dataset.dataset.discover_local_bids_records") as mock_discover:
-        mock_discover.return_value = [valid_record]
+@pytest.mark.parametrize("key", ["bids_relpath", "bidspath", "data_name"])
+def test_deduplication_keeps_last_and_preserves_order(tmp_path, key):
+    records = [
+        {key: "dup.vhdr", "ver": 1},
+        {"bidspath": "other.vhdr"},
+        {key: "dup.vhdr", "ver": 2},
+        {"ver": 3},
+        {"ver": 4},
+    ]
+    with patch("eegdash.dataset.dataset.EEGDashRaw"):
         ds = EEGDashDataset(
-            cache_dir=str(tmp_path),
-            dataset="ds999",
+            cache_dir=tmp_path,
+            dataset="ds",
+            records=records,
             download=False,
             _dedupe_records=True,
         )
-
-    records = [
-        {"bidspath": "path1", "data_name": "n1"},
-        {"bidspath": "path1", "data_name": "n1"},  # Duplicate
-        {"bidspath": "path2", "data_name": "n2"},
-    ]
-    normalized = ds._normalize_records(records)
-    assert len(normalized) == 2
+    assert ds.records == records[1:]
 
 
 def test_normalize_records_filters_invalid_extensions(tmp_path):
-    """Test _normalize_records filters out records with invalid extensions."""
-    d = tmp_path / "ds999"
-    d.mkdir()
-
-    valid_record = {
-        "dataset": "ds999",
-        "data_name": "sub-01_task-rest_eeg.set",
-        "bidspath": "ds999/sub-01/eeg/sub-01_task-rest_eeg.set",
-        "bids_relpath": "sub-01/eeg/sub-01_task-rest_eeg.set",
-        "subject": "01",
-        "task": "rest",
-        "storage": {"base": str(d), "backend": "local"},
-    }
-
-    with patch("eegdash.dataset.dataset.discover_local_bids_records") as mock_discover:
-        mock_discover.return_value = [valid_record]
-        ds = EEGDashDataset(
-            cache_dir=str(tmp_path),
-            dataset="ds999",
-            download=False,
-            _suppress_comp_warning=True,
-        )
-
-    # Records with various extensions - some valid, some invalid
+    extensions = [".set", ".tsv", ".edf", ".EDF", "", None, ".vhdr", ".json", ".eeg"]
     records = [
-        {"data_name": "file1.set", "extension": ".set"},  # valid EEG
-        {"data_name": "file2.json", "extension": ".json"},  # invalid (sidecar)
-        {"data_name": "file3.tsv", "extension": ".tsv"},  # invalid (sidecar)
-        {"data_name": "file4.edf", "extension": ".edf"},  # valid EEG
-        {"data_name": "file5.EDF", "extension": ".EDF"},  # valid EEG (uppercase)
-        {"data_name": "file6", "extension": ""},  # no extension - kept
-        {"data_name": "file7"},  # no extension field - kept
+        dict(
+            dataset="ds1",
+            bids_relpath=f"f{i}{ext or ''}",
+            storage={"base": str(tmp_path), "backend": "local"},
+        )
+        for i, ext in enumerate(extensions)
+    ]
+    for record, ext in zip(records, extensions):
+        if ext is not None:
+            record["extension"] = ext
+    ds = EEGDashDataset(cache_dir=tmp_path, records=records, download=False)
+    assert [r.get("extension") for r in ds.records] == [
+        ".set",
+        ".edf",
+        ".EDF",
+        "",
+        None,
+        ".vhdr",
+        ".eeg",
     ]
 
-    normalized = ds._normalize_records(records)
 
-    # Should filter out .json and .tsv, keep .set, .edf, .EDF, and no-extension
-    assert len(normalized) == 5
-    extensions = [r.get("extension", "") for r in normalized]
-    assert ".json" not in extensions
-    assert ".tsv" not in extensions
-    assert ".set" in extensions
-    assert ".edf" in extensions
-    assert ".EDF" in extensions
-
-
-def test_dataset_s3_bucket_injection(tmp_path):
-    """Test S3 bucket injection."""
-    from unittest.mock import patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    d = tmp_path / "ds999"
-    d.mkdir()
-
-    valid_record = {
-        "dataset": "ds999",
-        "data_name": "sub-01_task-rest_eeg.set",
-        "bidspath": "ds999/sub-01/eeg/sub-01_task-rest_eeg.set",
-        "bids_relpath": "sub-01/eeg/sub-01_task-rest_eeg.set",
-        "subject": "01",
-        "task": "rest",
-        "storage": {"base": str(d), "backend": "local"},
-    }
-
-    with patch("eegdash.dataset.dataset.discover_local_bids_records") as mock_discover:
-        mock_discover.return_value = [valid_record]
-        ds = EEGDashDataset(
-            cache_dir=str(tmp_path),
-            dataset="ds999",
-            download=False,
-            s3_bucket="s3://custom",
-        )
-
-    records = [{"file": "f1"}]
-    normalized = ds._normalize_records(records)
-    assert normalized[0]["storage"]["base"] == "s3://custom"
-    assert normalized[0]["storage"]["backend"] == "s3"
+@pytest.mark.parametrize("bucket", [None, "s3://custom"])
+def test_bucket_override_preserves_records(tmp_path, bucket):
+    record = create_record(
+        dataset="ds1", bids_relpath="test.edf", storage_base="s3://original"
+    )
+    ds = EEGDashDataset(
+        cache_dir=tmp_path, records=[record], s3_bucket=bucket, download=False
+    )
+    assert isinstance(ds.records, list) and ds.records == [record]
+    assert ds.datasets[0].s3file == f"{bucket or 's3://original'}/test.edf"
+    if bucket:
+        assert ds._normalize_records([{"file": "f1"}])[0]["storage"] == {
+            "base": bucket,
+            "backend": "s3",
+        }
 
 
 def test_dataset_download_all_offline(tmp_path):
-    """Test download_all returns early if download=False."""
-    from unittest.mock import patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    d = tmp_path / "ds999"
-    d.mkdir()
-
-    valid_record = {
-        "dataset": "ds999",
-        "data_name": "sub-01_task-rest_eeg.set",
-        "bidspath": "ds999/sub-01/eeg/sub-01_task-rest_eeg.set",
-        "bids_relpath": "sub-01/eeg/sub-01_task-rest_eeg.set",
-        "subject": "01",
-        "task": "rest",
-        "storage": {"base": str(d), "backend": "local"},
-    }
-
-    with patch("eegdash.dataset.dataset.discover_local_bids_records") as mock_discover:
-        mock_discover.return_value = [valid_record]
-        ds = EEGDashDataset(cache_dir=str(tmp_path), dataset="ds999", download=False)
-
-    # Should not raise error or try to download
-    ds.download_all()
+    record = dict(
+        dataset="ds1",
+        bids_relpath="f.edf",
+        storage={"base": "s3://bucket", "backend": "s3", "raw_key": "f.edf"},
+    )
+    ds = EEGDashDataset(cache_dir=tmp_path, records=[record], download=False)
+    with (
+        patch.object(ds.datasets[0], "_download_required_files") as fetch,
+        patch.object(ds, "_download_dataset_files") as metadata,
+    ):
+        ds.download_all()
+    fetch.assert_not_called()
+    metadata.assert_not_called()
 
 
-def test_dataset_lazy_loader(tmp_path):
-    """Test lazy loading of EEGDash instance."""
-    from unittest.mock import patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    # We patch eegdash.api.EEGDash because that's where it is imported from
-    with patch("eegdash.api.EEGDash") as MockDash:
-        MockDash.return_value.find.return_value = []  # Return empty
-        try:
-            # Provide s3_bucket to force usage of non-offline path if records/db issues
-            # Actually, if download=True (default), it goes to _find_datasets logic.
-            # We need to ensure logic flow reaches import.
+@pytest.mark.parametrize("provided", [True, False])
+def test_empty_search_fails_with_query(tmp_path, provided):
+    with patch("eegdash.api.EEGDash") as factory:
+        api = MagicMock() if provided else factory.return_value
+        api.find.return_value = []
+        with pytest.raises(
+            ValueError, match="No datasets found matching the query.*ds_empty"
+        ):
             EEGDashDataset(
-                cache_dir=str(tmp_path), query={"dataset": "ds_lazy"}, download=True
+                cache_dir=tmp_path,
+                database="mydb",
+                auth_token="mytoken",
+                dataset="ds_empty",
+                eeg_dash_instance=api if provided else None,
             )
-        except ValueError:
-            pass
-        MockDash.assert_called()
+        api.find.assert_called_once()
+        if provided:
+            factory.assert_not_called()
+        else:
+            factory.assert_called_once_with(database="mydb", auth_token="mytoken")
 
 
 def test_dataset_save(tmp_path):
     """Test save method delegation."""
-    from unittest.mock import patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
     d = tmp_path / "ds999"
     d.mkdir()
 
@@ -502,25 +353,16 @@ def test_dataset_save(tmp_path):
 
 def test_challenge_dataset_errors():
     """Test EEGChallengeDataset error conditions."""
-    import pytest
-
-    from eegdash.dataset.dataset import EEGChallengeDataset
-
     with pytest.raises(ValueError, match="Unknown release"):
         EEGChallengeDataset(release="R999", cache_dir="/tmp")
 
     with pytest.raises(ValueError, match="Query using the parameters "):
         EEGChallengeDataset(release="R1", cache_dir="/tmp", query={"dataset": "ds123"})
 
-    # Requires more mocks to potentially reach these lines if they check local files/API
-    # Assuming these tests are robust enough as written from original source
-
 
 @pytest.mark.network
 def test_challenge_dataset_defaults():
     """Test EEGChallengeDataset defaults."""
-    from eegdash.dataset.dataset import EEGChallengeDataset
-
     ds = EEGChallengeDataset(release="R1", cache_dir="/tmp", mini=True)
     assert ds.query["subject"]  # Should be populated with mini subjects
     assert ds.s3_bucket.startswith("s3://nmdatasets/NeurIPS25/R1_mini")
@@ -529,107 +371,68 @@ def test_challenge_dataset_defaults():
     assert ds_full.s3_bucket.startswith("s3://nmdatasets/NeurIPS25/R1_L100")
 
 
-def test_challenge_dataset_subjects_logic(tmp_path):
-    # Verify logic by mocking the low-level get_client used by EEGDash
-    # eegdash.api imports get_client from .http_api_client
-    from unittest.mock import patch
-
-    from eegdash.dataset.dataset import EEGChallengeDataset
-
-    with patch.dict(
-        "eegdash.dataset.dataset.RELEASE_TO_OPENNEURO_DATASET_MAP", {"R1": "ds1"}
-    ):
-        with patch.dict(
+@pytest.mark.parametrize(
+    "options,expected",
+    [
+        ({"subjects": ["s1"]}, {"$in": ["s1"]}),
+        ({"subject": "s2"}, "s2"),
+        ({"query": {"subject": "s1"}}, "s1"),
+        ({"query": {"subject": ["s1"]}}, {"$in": ["s1"]}),
+        ({"query": {"subject": ("s1",)}}, {"$in": ["s1"]}),
+        ({"query": {"subject": {"$in": ["s2"]}}}, {"$in": ["s2"]}),
+        ({"query": {"subject": None}}, {"$in": ["s1", "s2"]}),
+    ],
+)
+def test_challenge_dataset_subjects_logic(tmp_path, options, expected):
+    with (
+        patch.dict(
             "eegdash.dataset.dataset.SUBJECT_MINI_RELEASE_MAP", {"R1": ["s1", "s2"]}
-        ):
-            # Patch get_client in eegdash.api to return a mock DB client
-            with patch("eegdash.api.get_client") as mock_get_client:
-                mock_db = mock_get_client.return_value
-                # EEGDash.find calls self._client.find() and wraps it in list()
-                # So we need to return an iterable (e.g. list) of records
-                mock_db.find.return_value = [
-                    {
-                        "dataset": "ds1",
-                        "data_name": "ds1_sub-01_task-rest_eeg.set",
-                        "bidspath": "ds1/sub-01/eeg/sub-01_task-rest_eeg.set",
-                        "bids_relpath": "sub-01/eeg/sub-01_task-rest_eeg.set",
-                        "storage": {
-                            "backend": "s3",
-                            "base": "s3://bucket",
-                            "raw_key": "k",
-                        },
-                        "subject": "s1",
-                        "session": "1",
-                        "run": "1",
-                        "task": "rest",
-                        "modality": "eeg",
-                        "suffix": "eeg",
-                        "extension": ".set",
-                    }
-                ]
-
-                # 1. Subjects kwarg
-                EEGChallengeDataset(
-                    release="R1",
-                    cache_dir=str(tmp_path),
-                    subjects=["s1"],
-                    download=True,
-                )
-
-                # Verify db.find was called.
-                args, kwargs = mock_db.find.call_args
-                query = args[0]
-                assert query["subject"] == {"$in": ["s1"]}
-
-                # 2. Subject string
-                EEGChallengeDataset(
-                    release="R1", cache_dir=str(tmp_path), subject="s2", download=True
-                )
-                args, kwargs = mock_db.find.call_args
-                query = args[0]
-                assert query["subject"] == "s2"
-
-                # 3. Subject list from query
-                EEGChallengeDataset(
-                    release="R1",
-                    cache_dir=str(tmp_path),
-                    query={"subject": ["s1"]},
-                    download=True,
-                )
-                args, kwargs = mock_db.find.call_args
-                query = args[0]
-                assert query["subject"]["$in"] == ["s1"]
+        ),
+        patch("eegdash.api.get_client") as get,
+    ):
+        client = get.return_value
+        client.find.return_value = [
+            {
+                "dataset": "EEG2025R1mini",
+                "bids_relpath": "f.set",
+                "storage": {"base": "s3://bucket", "backend": "s3"},
+            }
+        ]
+        ds = EEGChallengeDataset(
+            release="R1", cache_dir=tmp_path, s3_bucket="s3://custom", **options
+        )
+        assert client.find.call_args.args[0]["subject"] == expected
+        assert ds.s3_bucket == "s3://custom"
 
 
-def test_dataset_download_all_njobs(tmp_path):
-    # Coverage for download_all branches
-    from unittest.mock import patch
-
-    from eegdash.dataset.dataset import EEGDashDataset, EEGDashRaw
-
-    record = {
-        "dataset": "ds_dl",
-        "data_name": "ds_dl_f.set",
-        "bidspath": "ds_dl/f.set",
-        "bids_relpath": "f.set",
-        "storage": {"base": "s3://b", "backend": "s3", "raw_key": "f.set"},
-    }
-
-    with patch("eegdash.api.EEGDash") as MockDash:
-        MockDash.return_value.find.return_value = [record]
-        with patch("eegdash.dataset.dataset.downloader.get_s3_filesystem"):
-            ds = EEGDashDataset(cache_dir=str(tmp_path), dataset="ds_dl", download=True)
-
-            # Patch the method on the CLASS so Parallel/Delayed sees it
-            with patch.object(EEGDashRaw, "_download_required_files") as mock_dl:
-                # Test n_jobs=1
-                ds.download_all(n_jobs=1)
-                assert mock_dl.call_count == 1
-
-                # Test n_jobs=2 (Parallel branch)
-                mock_dl.reset_mock()
-                ds.download_all(n_jobs=2)
-                assert mock_dl.call_count == 1
+@pytest.mark.parametrize("workers", [None, 1, 2])
+def test_download_all_selects_only_missing_files(tmp_path, workers):
+    records = [
+        create_record(
+            dataset="ds1",
+            bids_relpath=f"{i}.edf",
+            storage_base="s3://bucket",
+            dep_keys=[f"{i}.json"],
+        )
+        for i in range(3)
+    ]
+    ds = EEGDashDataset(cache_dir=tmp_path, records=records, n_jobs=1, download=True)
+    missing, partial, cached = ds.datasets
+    partial.filecache.touch()
+    cached.filecache.touch()
+    (ds.data_dir / "2.json").touch()
+    with (
+        patch.object(EEGDashRaw, "_download_required_files", autospec=True) as fetch,
+        patch.object(ds, "_download_dataset_files") as metadata,
+        patch("eegdash.dataset.dataset.Parallel", wraps=Parallel) as pool,
+    ):
+        ds.download_all(n_jobs=workers)
+    assert sorted(c.args[0].filecache for c in fetch.call_args_list) == [
+        missing.filecache,
+        partial.filecache,
+    ]
+    metadata.assert_called_once()
+    assert pool.call_count == int(workers == 2)
 
 
 def test_dataset_download_all_includes_nemar(tmp_path):
@@ -640,10 +443,6 @@ def test_dataset_download_all_includes_nemar(tmp_path):
     git-annex symlink, not a fetchable object), so they were wrongly skipped
     by the ``_raw_uri is None`` guard and ``download_all`` never fetched them.
     """
-    from unittest.mock import patch
-
-    from eegdash.dataset.dataset import EEGDashDataset, EEGDashRaw
-
     record = {
         "dataset": "nm000999",
         "data_name": "nm000999_sub-01_task-x_eeg.edf",
@@ -662,16 +461,17 @@ def test_dataset_download_all_includes_nemar(tmp_path):
     assert ds.datasets[0]._raw_uri is None
     assert ds.datasets[0]._storage_backend == "nemar"
 
-    with patch.object(EEGDashRaw, "_download_required_files") as mock_dl:
+    with (
+        patch.object(EEGDashRaw, "_download_required_files") as mock_dl,
+        patch.object(ds.datasets[0], "_fetch_nemar_companion") as companion,
+    ):
         ds.download_all(n_jobs=1)
-        assert mock_dl.call_count == 1
+        mock_dl.assert_called_once()
+        companion.assert_called_once()
 
 
 def test_dataset_offline_enrichment(tmp_path):
     # Coverage for lines 284-298 in dataset.py (Offline mode enrichment)
-    from unittest.mock import patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
 
     d = tmp_path / "ds_offline"
     d.mkdir()
@@ -704,31 +504,18 @@ def test_dataset_offline_enrichment(tmp_path):
         assert ds.datasets[0].description["age"] == "25"
 
 
-def test_dataset_various_errors(tmp_path):
-    # Coverage for rare error branches
-    import pytest
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    # 1. No dataset in records fallback
-    with pytest.raises(ValueError, match="provide a 'dataset' argument"):
-        EEGDashDataset(
-            cache_dir=str(tmp_path), records=[{"bidspath": "p"}], download=True
-        )
-
-    # 2. Offline mode but directory missing
-    with pytest.raises(ValueError, match="Offline mode is enabled, but local data_dir"):
-        EEGDashDataset(cache_dir=str(tmp_path), dataset="missing_ds", download=False)
+@pytest.mark.parametrize(
+    "kwargs", [{}, {"download": False}, {"records": [{"bidspath": "p"}]}]
+)
+def test_missing_dataset_argument(tmp_path, kwargs):
+    with pytest.raises(ValueError, match="You must provide a 'dataset' argument"):
+        EEGDashDataset(cache_dir=tmp_path, **kwargs)
 
 
 def test_dataset_warning_fallback(tmp_path):
     # dataset.py 247-250 (Console fallback)
-    from unittest.mock import patch
 
-    import pytest
     from rich.console import Console
-
-    from eegdash.dataset.dataset import EEGDashDataset
 
     data_dir = tmp_path / "ds000001"
     data_dir.mkdir()
@@ -749,7 +536,6 @@ def test_dataset_warning_fallback(tmp_path):
 
 def test_dataset_recursive_search(tmp_path):
     # dataset.py 446
-    from eegdash.dataset.dataset import EEGDashDataset
 
     data = {"a": {"b_c": 1}}
 
@@ -772,197 +558,32 @@ def test_dataset_recursive_search(tmp_path):
     assert find_key_in_nested_dict([{"x": 2}], "x") == 2
 
 
-def test_dataset_init_error_no_args(tmp_path):
-    # dataset.py 216 and 332
-    from unittest.mock import MagicMock
-
-    import pytest
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    # Case 1: missing dataset -> 216
-    with pytest.raises(ValueError, match="You must provide a 'dataset' argument"):
-        EEGDashDataset(cache_dir=str(tmp_path))
-
-    # Case 2: dataset exists but no results -> 332
-    mock_client = MagicMock()
-    mock_client.find.return_value = []
-    with pytest.raises(ValueError, match="No datasets found matching the query"):
-        EEGDashDataset(
-            dataset="ds", cache_dir=str(tmp_path), eeg_dash_instance=mock_client
-        )
-
-
-def test_dataset_init_cache_defaults(tmp_path):
-    # dataset.py 181-182, 189-192
-    from unittest.mock import patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    with patch("eegdash.api.get_client"):
-        with patch(
-            "eegdash.dataset.dataset.get_default_cache_dir",
-            return_value=str(tmp_path / "def_cache"),
-        ):
-            # Ensure the data_dir for the dataset exists so it doesn't fail offline check
-            (tmp_path / "def_cache" / "ds").mkdir(parents=True, exist_ok=True)
-            # 181: cache_dir is None
-            record = {
-                "dataset": "ds",
-                "bids_relpath": "f.set",
-                "bidspath": "ds/f.set",
-                "storage": {"base": "s3", "backend": "s3"},
-                "schema_version": 2,
-            }
-            with patch(
-                "eegdash.dataset.dataset.discover_local_bids_records",
-                return_value=[record],
-            ):
-                EEGDashDataset(dataset="ds", cache_dir=None, download=False)
-                assert (tmp_path / "def_cache").exists()  # 192 hit
-
-
-def test_dataset_record_inference(tmp_path):
-    # dataset.py 212
-    from unittest.mock import patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    records = [
-        {
-            "dataset": "ds_inf",
-            "bids_relpath": "f.set",
-            "bidspath": "ds/f.set",
-            "storage": {"base": "s3", "backend": "s3"},
-            "schema_version": 2,
-        }
-    ]
-    with patch("eegdash.api.get_client"):
-        ds = EEGDashDataset(records=records, download=False, cache_dir=str(tmp_path))
-        assert ds.query["dataset"] == "ds_inf"
-
-
-def test_dataset_dedupe_none_key(tmp_path):
-    # dataset.py 362-363
-    from unittest.mock import patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    # record with no bids_relpath, bidspath, data_name
-    record = {"schema_version": 2}
-    with patch("eegdash.api.get_client"):
-        # We need to mock EEGDashRaw to avoid validation error during datasets list comp
-        with patch("eegdash.dataset.dataset.EEGDashRaw"):
-            ds = EEGDashDataset(
-                dataset="ds",
-                records=[record],
-                _dedupe_records=True,
-                download=False,
-                cache_dir=str(tmp_path),
-            )
-            assert len(ds.records) == 1
-
-
-def test_dataset_download_all_coverage(tmp_path):
-    # dataset.py 385, 390, 397
-    from unittest.mock import MagicMock, patch
-
-    import pytest
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    with patch("eegdash.api.get_client"):
-        # We need to mock _find_datasets to return something or it will raise ValueError
-        with patch.object(EEGDashDataset, "_find_datasets", return_value=[]):
-            # match with re.DOTALL implicitly or just part of it
-            with pytest.raises(
-                ValueError, match="No datasets found matching the query"
-            ):
-                EEGDashDataset(dataset="ds", download=True, cache_dir=str(tmp_path))
-
-        # Manually create one so we can call download_all
-        ds = MagicMock(spec=EEGDashDataset)
-        ds.download = True
-        ds.n_jobs = 1
-
-        # 397: no targets
-        ds.datasets = []
-        EEGDashDataset.download_all(ds)
-        ds._download_dataset_files.assert_called_once()
-        ds._download_dataset_files.side_effect = OSError("global metadata unavailable")
+def test_metadata_failure_propagates_even_with_no_remote_recordings(tmp_path):
+    ds = _dataset_with_global_files(tmp_path, None)
+    with patch.object(
+        ds,
+        "_download_dataset_files",
+        side_effect=OSError("global metadata unavailable"),
+    ):
         with pytest.raises(OSError, match="global metadata unavailable"):
-            EEGDashDataset.download_all(ds)
-        ds._download_dataset_files.side_effect = None
-
-        # 385: default n_jobs (implicitly handled if targets present)
-        mock_raw = MagicMock()
-        mock_raw._raw_uri = "s3://..."
-        mock_raw._dep_paths = []
-        mock_raw.filecache.exists.return_value = False
-        ds.datasets = [mock_raw]
-        EEGDashDataset.download_all(ds, n_jobs=None)
-        assert mock_raw._download_required_files.called
-
-        # 390: _raw_uri is None
-        mock_raw2 = MagicMock()
-        mock_raw2._raw_uri = None
-        ds.datasets = [mock_raw2]
-        EEGDashDataset.download_all(ds)
+            ds.download_all()
 
 
-def test_challenge_dataset_more_coverage(tmp_path):
-    # dataset.py 664, 667-668, 716-718
-    from unittest.mock import MagicMock, patch
-
-    from rich.console import Console
-
-    from eegdash.dataset.dataset import EEGChallengeDataset
-
-    record = {
-        "dataset": "EEG2025R1mini",
-        "subject": "NDARAC904DMU",
-        "bids_relpath": "f.set",
-        "bidspath": "EEG2025R1mini/sub-1/f.set",
-        "storage": {"base": "s3", "backend": "s3"},
-        "schema_version": 2,
-    }
-
-    # 664: $in in query subject
-    query = {"subject": {"$in": ["NDARAC904DMU"]}}
-    with patch("eegdash.api.get_client") as mock_get:
-        mock_client = MagicMock()
-        mock_client.find.return_value = [record]
-        mock_get.return_value = mock_client
-        # We need release R1
-        ds = EEGChallengeDataset(release="R1", cache_dir=str(tmp_path), query=query)
-        assert "NDARAC904DMU" in ds.query["subject"]["$in"]
-
-    # 667-668: qval is not None
-    query2 = {"subject": "NDARAC904DMU"}
-    with patch("eegdash.api.get_client") as mock_get:
-        mock_client = MagicMock()
-        mock_client.find.return_value = [record]
-        mock_get.return_value = mock_client
-        ds2 = EEGChallengeDataset(release="R1", cache_dir=str(tmp_path), query=query2)
-        assert ds2.query["subject"] == "NDARAC904DMU"
-
-    # 716-718: console fail
-    with patch.object(Console, "print", side_effect=Exception("Rich dead")):
-        with patch("eegdash.api.get_client") as mock_get:
-            mock_client = MagicMock()
-            mock_client.find.return_value = [record]
-            mock_get.return_value = mock_client
-            EEGChallengeDataset(release="R2", cache_dir=str(tmp_path))
-
-    pass
-
-    pass
-
-
-def test_dataset_init_missing_arg():
-    """Test ValueError when dataset arg is missing."""
-    with pytest.raises(ValueError, match="You must provide a 'dataset' argument"):
-        EEGDashDataset(cache_dir="/tmp", download=False)
+def test_challenge_notice_falls_back_to_logging(tmp_path):
+    with (
+        patch("rich.console.Console.print", side_effect=RuntimeError("no console")),
+        patch("eegdash.api.get_client") as get,
+        patch("eegdash.dataset.dataset.logger.warning") as warn,
+    ):
+        get.return_value.find.return_value = [
+            {
+                "dataset": "EEG2025R2mini",
+                "bids_relpath": "f.set",
+                "storage": {"base": "s3://bucket", "backend": "s3"},
+            }
+        ]
+        EEGChallengeDataset(release="R2", cache_dir=tmp_path)
+        assert any("EEG Challenge" in c.args[0] for c in warn.call_args_list)
 
 
 def test_dataset_init_infer_from_records(tmp_path):
@@ -980,412 +601,78 @@ def test_dataset_init_infer_from_records(tmp_path):
     assert ds.query["dataset"] == "ds_inferred"
 
 
-def test_find_datasets_empty_result(tmp_path):
-    """Test ValueError when query returns no datasets."""
-    mock_api = MagicMock()
-    mock_api.find.return_value = []
+@pytest.mark.parametrize(
+    "backend,task,expected",
+    [
+        ("s3", "Unknown", []),
+        ("s3", "Rest", ["Rest"]),
+        ("https", ["Rest", "Motor"], ["Rest", "Motor"]),
+        ("https", None, ["Rest", "Motor", "Other"]),
+    ],
+)
+def test_download_dataset_files(tmp_path, backend, task, expected):
+    base = f"{backend}://bucket"
+    raw = "dataset_description.json"
+    keys = [f"task-{t}_events.json" for t in ("Rest", "Motor", "Other")]
+    storage = dict(base=base, backend=backend, raw_key=raw, dep_keys=["README", *keys])
+    ds = _dataset_with_global_files(tmp_path, storage, task)
+    with patch("eegdash.downloader.download_files") as download:
+        ds.download_all()
+    download.assert_called_once()
+    pairs = download.call_args.args[0]
+    names = [raw, "README", *(f"task-{t}_events.json" for t in expected)]
+    assert sorted(pairs) == sorted(
+        (f"{base}/{key}", tmp_path / "ds1" / key) for key in names
+    )
+    assert download.call_args.kwargs["skip_existing"]
 
-    with pytest.raises(ValueError, match="No datasets found matching the query"):
-        EEGDashDataset(
-            cache_dir=tmp_path,
-            dataset="ds_empty",
-            eeg_dash_instance=mock_api,
-            download=True,
-        )
 
-
-def test_normalize_records_filtering(tmp_path):
-    """Test filtering of invalid extensions."""
-    records = [
-        {"dataset": "ds1", "bids_relpath": "f1.vhdr", "extension": ".vhdr"},
-        {"dataset": "ds1", "bids_relpath": "f2.json", "extension": ".json"},
-        {"dataset": "ds1", "bids_relpath": "f3.eeg", "extension": ".eeg"},
+def _dataset_with_global_files(tmp_path, storage, task=None):
+    api = MagicMock()
+    api.get_dataset.return_value = {"storage": storage} if storage else None
+    api.find.return_value = [
+        {
+            "dataset": "ds1",
+            "bids_relpath": "sub-01/eeg/sub-01_eeg.edf",
+            "storage": {"base": str(tmp_path / "ds1"), "backend": "local"},
+        }
     ]
-
-    with patch("eegdash.dataset.dataset.EEGDashRaw"):
-        # We use download=True to skip "offline directory check", or mock the dir
-        ds = EEGDashDataset(cache_dir=tmp_path, records=records, download=True)
-        assert len(ds.records) == 2
-        exts = [r["extension"] for r in ds.records]
-        assert ".json" not in exts
-
-
-def test_dedupe_records(tmp_path):
-    """Test/verify record deduplication logic."""
-    records = [
-        {"dataset": "ds1", "bids_relpath": "dup.vhdr", "ver": 1},
-        {"dataset": "ds1", "bids_relpath": "dup.vhdr", "ver": 2},
-        {"dataset": "ds1", "bids_relpath": "unique.vhdr", "ver": 1},
-    ]
-
-    with patch("eegdash.dataset.dataset.EEGDashRaw"):
-        ds = EEGDashDataset(
-            cache_dir=tmp_path,
-            records=records,
-            download=True,  # Skip dir check
-            _dedupe_records=True,
-        )
-        assert len(ds.records) == 2
-        dup_rec = next(r for r in ds.records if r["bids_relpath"] == "dup.vhdr")
-        assert dup_rec["ver"] == 2
+    return EEGDashDataset(
+        cache_dir=tmp_path,
+        dataset="ds1",
+        query={"task": task} if task else {},
+        eeg_dash_instance=api,
+    )
 
 
-def test_download_all_no_op(tmp_path):
-    """Test download_all returns early."""
-    (tmp_path / "ds1").mkdir()
-    with patch("eegdash.dataset.dataset.EEGDashRaw"):
-        # Mocking find records to insure non-empty dataset
-        with patch("eegdash.dataset.dataset.discover_local_bids_records") as mock_find:
-            mock_find.return_value = [
-                {
-                    "dataset": "ds1",
-                    "bidspath": "p",
-                    "storage": {"base": "b"},
-                    "bids_relpath": "p",
-                }
-            ]
-            ds = EEGDashDataset(cache_dir=tmp_path, dataset="ds1", download=False)
-            ds.download_all()
-
-
-def test_download_dataset_files(tmp_path):
-    """Test _download_dataset_files logic."""
-    mock_api = MagicMock()
-    mock_doc = {
-        "storage": {
-            "base": "s3://bucket",
-            "backend": "s3",
-            "raw_key": "raw_file",
-            "dep_keys": ["task-Rest_events.json", "other_file.txt"],
-        }
-    }
-    mock_api.get_dataset.return_value = mock_doc
-    # Must return valid v2 records
-    valid_record = {
-        "dataset": "ds1",
-        "bids_relpath": "f.vhdr",
-        "bidspath": "ds1/f.vhdr",
-        "storage": {"base": "s3://b", "backend": "s3", "raw_key": "k"},
-    }
-    mock_api.find.return_value = [valid_record]
-
-    with (
-        patch("eegdash.dataset.dataset.EEGDashRaw"),
-        patch("eegdash.downloader.download_files") as mock_dl,
-    ):
-        ds = EEGDashDataset(
-            cache_dir=tmp_path, dataset="ds1", task="TaskX", eeg_dash_instance=mock_api
-        )
-        # Mock datasets manually if needed, but here find() populates it
-        ds._download_dataset_files()
-
-        # Verify download_files was called with correct filter
-        if mock_dl.called:
-            args = mock_dl.call_args[0][0]
-            filenames = [str(src).split("/")[-1] for src, dest in args]
-            assert "task-Rest_events.json" not in filenames
-            assert "raw_file" in filenames
-
-
-def test_download_dataset_files_no_doc(tmp_path):
-    """Test _download_dataset_files returns early when dataset_doc is None."""
-    from unittest.mock import MagicMock, patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    mock_api = MagicMock()
-    valid_record = {
-        "dataset": "ds1",
-        "bids_relpath": "f.vhdr",
-        "bidspath": "ds1/f.vhdr",
-        "storage": {"base": "s3://b", "backend": "s3", "raw_key": "k"},
-    }
-    mock_api.find.return_value = [valid_record]
-    mock_api.get_dataset.return_value = None
-
-    with patch("eegdash.dataset.dataset.EEGDashRaw"):
-        ds = EEGDashDataset(
-            cache_dir=tmp_path, dataset="ds1", eeg_dash_instance=mock_api
-        )
-        ds.dataset_doc = None
-        # Should return early without error
-        ds._download_dataset_files()
-
-
-def test_download_dataset_files_invalid_backend(tmp_path):
-    """Test _download_dataset_files returns early for invalid backend."""
-    from unittest.mock import MagicMock, patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    mock_api = MagicMock()
-    mock_doc = {
-        "storage": {
-            "base": "local://path",
-            "backend": "local",  # not s3 or https
-            "raw_key": "raw_file",
-        }
-    }
-    mock_api.get_dataset.return_value = mock_doc
-    valid_record = {
-        "dataset": "ds1",
-        "bids_relpath": "f.vhdr",
-        "bidspath": "ds1/f.vhdr",
-        "storage": {"base": "s3://b", "backend": "s3", "raw_key": "k"},
-    }
-    mock_api.find.return_value = [valid_record]
-
-    with (
-        patch("eegdash.dataset.dataset.EEGDashRaw"),
-        patch("eegdash.downloader.download_files") as mock_dl,
-    ):
-        ds = EEGDashDataset(
-            cache_dir=tmp_path, dataset="ds1", eeg_dash_instance=mock_api
-        )
-        ds._download_dataset_files()
-        # download_files should NOT be called for invalid backend
-        mock_dl.assert_not_called()
-
-
-def test_download_dataset_files_task_list_filter(tmp_path):
-    """Test _download_dataset_files with task filter as list."""
-    from unittest.mock import MagicMock, patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    mock_api = MagicMock()
-    mock_doc = {
-        "storage": {
-            "base": "s3://bucket",
-            "backend": "s3",
-            "raw_key": "raw_file",
-            "dep_keys": ["task-Rest_events.json", "task-Motor_events.json"],
-        }
-    }
-    mock_api.get_dataset.return_value = mock_doc
-    valid_record = {
-        "dataset": "ds1",
-        "bids_relpath": "f.vhdr",
-        "bidspath": "ds1/f.vhdr",
-        "storage": {"base": "s3://b", "backend": "s3", "raw_key": "k"},
-    }
-    mock_api.find.return_value = [valid_record]
-
-    with (
-        patch("eegdash.dataset.dataset.EEGDashRaw"),
-        patch("eegdash.downloader.download_files") as mock_dl,
-    ):
-        # Pass task as a list
-        ds = EEGDashDataset(
-            cache_dir=tmp_path,
-            dataset="ds1",
-            task=["Rest", "Motor"],
-            eeg_dash_instance=mock_api,
-        )
-        ds._download_dataset_files()
-
-        if mock_dl.called:
-            args = mock_dl.call_args[0][0]
-            filenames = [str(src).split("/")[-1] for src, dest in args]
-            # Both task files should be included
-            assert "task-Rest_events.json" in filenames
-            assert "task-Motor_events.json" in filenames
-
-
-def test_download_dataset_files_existing_skipped(tmp_path):
-    """Test _download_dataset_files skips existing files."""
-    from unittest.mock import MagicMock, patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    mock_api = MagicMock()
-    mock_doc = {
-        "storage": {
+@pytest.mark.parametrize(
+    "storage",
+    [
+        None,
+        {"base": "local://path", "backend": "local", "raw_key": "raw_file"},
+        {"base": "s3://bucket", "backend": "s3"},
+        {
             "base": "s3://bucket",
             "backend": "s3",
             "raw_key": "raw_file",
             "dep_keys": ["dep.json"],
-        }
-    }
-    mock_api.get_dataset.return_value = mock_doc
-    valid_record = {
-        "dataset": "ds1",
-        "bids_relpath": "f.vhdr",
-        "bidspath": "ds1/f.vhdr",
-        "storage": {"base": "s3://b", "backend": "s3", "raw_key": "k"},
-    }
-    mock_api.find.return_value = [valid_record]
-
-    # Create the data directory and files so they exist
-    ds_dir = tmp_path / "ds1"
-    ds_dir.mkdir()
-    (ds_dir / "raw_file").touch()
-    (ds_dir / "dep.json").touch()
-
-    with (
-        patch("eegdash.dataset.dataset.EEGDashRaw"),
-        patch("eegdash.downloader.download_files") as mock_dl,
-    ):
-        ds = EEGDashDataset(
-            cache_dir=tmp_path, dataset="ds1", eeg_dash_instance=mock_api
-        )
-        ds._download_dataset_files()
-        # Files exist so download_files won't be called with them
-        if mock_dl.called:
-            args = mock_dl.call_args[0][0]
-            assert len(args) == 0
-
-
-def test_download_all_with_missing_deps(tmp_path):
-    """Test download_all downloads when dep_paths don't exist."""
-    from unittest.mock import MagicMock, patch
-
-    from eegdash.dataset.dataset import EEGDashDataset, EEGDashRaw
-
-    valid_record = {
-        "dataset": "ds1",
-        "bids_relpath": "f.vhdr",
-        "bidspath": "ds1/f.vhdr",
-        "storage": {"base": "s3://b", "backend": "s3", "raw_key": "k"},
-    }
-
-    mock_api = MagicMock()
-    mock_api.find.return_value = [valid_record]
-    mock_api.get_dataset.return_value = None
-
-    with patch("eegdash.dataset.dataset.downloader.get_s3_filesystem"):
-        ds = EEGDashDataset(
-            cache_dir=tmp_path, dataset="ds1", eeg_dash_instance=mock_api
-        )
-
-        # Create mock raw dataset with missing deps
-        mock_raw = MagicMock(spec=EEGDashRaw)
-        mock_raw._raw_uri = "s3://bucket/file"
-        mock_raw.filecache = MagicMock()
-        mock_raw.filecache.exists.return_value = True
-        mock_raw._dep_paths = [tmp_path / "missing_dep"]  # Doesn't exist
-
-        ds.datasets = [mock_raw]
-        ds._download_dataset_files = MagicMock()
-
-        ds.download_all(n_jobs=1)
-        mock_raw._download_required_files.assert_called_once()
-        assert ds._download_dataset_files.called
-
-
-def test_download_all_parallel_execution(tmp_path):
-    """Test download_all with parallel execution (n_jobs > 1)."""
-    from unittest.mock import MagicMock, patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    valid_record = {
-        "dataset": "ds1",
-        "bids_relpath": "f.vhdr",
-        "bidspath": "ds1/f.vhdr",
-        "storage": {"base": "s3://b", "backend": "s3", "raw_key": "k"},
-    }
-
-    mock_api = MagicMock()
-    mock_api.find.return_value = [valid_record]
-    mock_api.get_dataset.return_value = None
-
-    with patch("eegdash.dataset.dataset.downloader.get_s3_filesystem"):
-        ds = EEGDashDataset(
-            cache_dir=tmp_path, dataset="ds1", eeg_dash_instance=mock_api
-        )
-
-        # Create mock raw datasets without spec to allow arbitrary attributes
-        mock_raw1 = MagicMock()
-        mock_raw1._raw_uri = "s3://bucket/file1"
-        mock_raw1.filecache.exists.return_value = False
-        mock_raw1._dep_paths = []
-
-        mock_raw2 = MagicMock()
-        mock_raw2._raw_uri = "s3://bucket/file2"
-        mock_raw2.filecache.exists.return_value = False
-        mock_raw2._dep_paths = []
-
-        ds.datasets = [mock_raw1, mock_raw2]
-        ds._download_dataset_files = MagicMock()
-
-        with patch("eegdash.dataset.dataset.Parallel") as mock_parallel:
-            mock_parallel.return_value = MagicMock(
-                side_effect=lambda tasks: [
-                    func(*args, **kwargs) for func, args, kwargs in tasks
-                ]
-            )
-            ds.download_all(n_jobs=2)
-            mock_parallel.assert_called_once()
-            mock_raw1._download_required_files.assert_called_once()
-            mock_raw2._download_required_files.assert_called_once()
-
-
-def test_challenge_dataset_subjects_tuple_in_query(tmp_path):
-    """Test EEGChallengeDataset with subjects as tuple in query."""
-    from unittest.mock import MagicMock, patch
-
-    from eegdash.dataset.dataset import EEGChallengeDataset
-
-    record = {
-        "dataset": "EEG2025R1mini",
-        "subject": "NDARAC904DMU",
-        "bids_relpath": "f.set",
-        "bidspath": "EEG2025R1mini/sub-1/f.set",
-        "storage": {"base": "s3", "backend": "s3"},
-        "schema_version": 2,
-    }
-
-    # Query with subjects as tuple - tests line 752-753 in dataset.py
-    query = {"subject": ("NDARAC904DMU",)}
-    with patch("eegdash.api.get_client") as mock_get:
-        mock_client = MagicMock()
-        mock_client.find.return_value = [record]
-        mock_get.return_value = mock_client
-        ds = EEGChallengeDataset(release="R1", cache_dir=str(tmp_path), query=query)
-        # The subject ends up in $in format after build_query_from_kwargs
-        subject_val = ds.query["subject"]
-        if isinstance(subject_val, dict):
-            assert "NDARAC904DMU" in subject_val["$in"]
-        else:
-            assert "NDARAC904DMU" in subject_val
-
-
-def test_challenge_dataset_subjects_list_in_query(tmp_path):
-    """Test EEGChallengeDataset with subjects as list in query."""
-    from unittest.mock import MagicMock, patch
-
-    from eegdash.dataset.dataset import EEGChallengeDataset
-
-    record = {
-        "dataset": "EEG2025R1mini",
-        "subject": "NDARAC904DMU",
-        "bids_relpath": "f.set",
-        "bidspath": "EEG2025R1mini/sub-1/f.set",
-        "storage": {"base": "s3", "backend": "s3"},
-        "schema_version": 2,
-    }
-
-    # Query with subjects as list - tests line 752-753 in dataset.py
-    query = {"subject": ["NDARAC904DMU"]}
-    with patch("eegdash.api.get_client") as mock_get:
-        mock_client = MagicMock()
-        mock_client.find.return_value = [record]
-        mock_get.return_value = mock_client
-        ds = EEGChallengeDataset(release="R1", cache_dir=str(tmp_path), query=query)
-        subject_val = ds.query["subject"]
-        if isinstance(subject_val, dict):
-            assert "NDARAC904DMU" in subject_val["$in"]
-        else:
-            assert "NDARAC904DMU" in subject_val
+        },
+    ],
+    ids=["no-document", "local", "no-keys", "cached"],
+)
+def test_no_dataset_download(tmp_path, storage):
+    ds = _dataset_with_global_files(tmp_path, storage)
+    ds.data_dir.mkdir(exist_ok=True)
+    if storage and storage["backend"] == "s3":
+        for key in ["raw_file", "dep.json"]:
+            (ds.data_dir / key).write_text("cached")
+    with patch("eegdash.downloader.download_files") as download:
+        ds.download_all()
+    download.assert_not_called()
 
 
 def test_challenge_dataset_invalid_subject_in_mini(tmp_path):
     """Test EEGChallengeDataset raises for invalid subject in mini mode."""
-    import pytest
-
-    from eegdash.dataset.dataset import EEGChallengeDataset
-
     with pytest.raises(ValueError, match="not part of the mini release"):
         EEGChallengeDataset(
             release="R1", cache_dir=str(tmp_path), mini=True, subject="INVALID_SUBJECT"
@@ -1394,10 +681,6 @@ def test_challenge_dataset_invalid_subject_in_mini(tmp_path):
 
 def test_dataset_get_dataset_exception(tmp_path):
     """Test dataset_doc is None when get_dataset raises."""
-    from unittest.mock import MagicMock, patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
     mock_api = MagicMock()
     valid_record = {
         "dataset": "ds1",
@@ -1416,43 +699,6 @@ def test_dataset_get_dataset_exception(tmp_path):
         assert ds.dataset_doc is None
 
 
-def test_normalize_records_dedupe_with_bids_relpath_key(tmp_path):
-    """Test deduplication using bids_relpath as key."""
-    from unittest.mock import patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
-    d = tmp_path / "ds1"
-    d.mkdir()
-
-    valid_record = {
-        "dataset": "ds1",
-        "bids_relpath": "sub-01/eeg.set",
-        "bidspath": "ds1/sub-01/eeg.set",
-        "storage": {"base": str(d), "backend": "local"},
-    }
-
-    with patch("eegdash.dataset.dataset.discover_local_bids_records") as mock_discover:
-        mock_discover.return_value = [valid_record]
-        ds = EEGDashDataset(
-            cache_dir=str(tmp_path),
-            dataset="ds1",
-            download=False,
-            _dedupe_records=True,
-        )
-
-    records = [
-        {"bids_relpath": "path1", "ver": 1},
-        {"bids_relpath": "path1", "ver": 2},  # Duplicate by bids_relpath
-        {"bidspath": "path2", "ver": 1},  # Falls back to bidspath
-    ]
-    normalized = ds._normalize_records(records)
-    assert len(normalized) == 2
-    # Should keep the newest (ver=2) for duplicates
-    dup_rec = next(r for r in normalized if r.get("bids_relpath") == "path1")
-    assert dup_rec["ver"] == 2
-
-
 def test_cumulative_sizes_recomputes_after_length_change(tmp_path):
     """Test that cumulative_sizes dynamically recomputes when dataset lengths change.
 
@@ -1462,10 +708,6 @@ def test_cumulative_sizes_recomputes_after_length_change(tmp_path):
     differs.  cumulative_sizes must reflect the updated lengths so that
     __getitem__ routes to the correct sub-dataset at boundaries.
     """
-    from unittest.mock import MagicMock, patch
-
-    from eegdash.dataset.dataset import EEGDashDataset
-
     valid_record = {
         "dataset": "ds1",
         "bids_relpath": "f.vhdr",

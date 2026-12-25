@@ -1,141 +1,66 @@
-from pathlib import Path
+import inspect
+import json
+import logging
+import math
+from unittest.mock import patch
 
+import pandas as pd
 import pytest
+
+from eegdash.dataset.registry import (
+    _parse_canonical_names,
+    _resolve_author_year,
+    register_openneuro_datasets,
+)
+from eegdash.dataset.snapshot import DatasetSnapshot
 
 
 class DummyBase:
-    pass
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
 
 
-def test_register_openneuro_datasets(tmp_path: Path):
-    from eegdash.dataset.registry import register_openneuro_datasets
-
-    summary = tmp_path / "dataset_summary.csv"
-    summary.write_text(
-        "\n".join(
-            [
-                "dataset,num_subjects,num_sessions,num_runs,num_channels,sampling_rate,duration,size",
-                "ds002718,18,18,1,74,250,14.844,1.2GB",
-                "ds000001,1,1,1,1,1,1,100MB",
-            ]
+@pytest.mark.parametrize("query", [None, {"task": "rest"}])
+def test_registered_class_keeps_its_dataset(tmp_path, query):
+    ns = _register(tmp_path, [{"dataset": "ds_one"}, {"dataset": "ds_two"}])
+    for name in ("ds_one", "ds_two"):
+        obj = ns[name.upper()](
+            cache_dir=tmp_path, query=query, s3_bucket="s3://custom", download=False
         )
-    )
-    namespace = {}
-    registered = register_openneuro_datasets(
-        summary, namespace=namespace, base_class=DummyBase
-    )
-
-    assert set(registered) == {"DS002718", "DS000001"}
-    ds_class = registered["DS002718"]
-    assert ds_class is namespace["DS002718"]
-    assert issubclass(ds_class, DummyBase)
-    assert ds_class._dataset == "ds002718"
-
-
-from unittest.mock import patch
-
-
-def test_dynamic_class_init_with_query_update(tmp_path):
-    """Test that dynamic class __init__ updates query correctly (line 89)."""
-    from eegdash.dataset.registry import register_openneuro_datasets
-
-    # Create a CSV with a dataset
-    csv_path = tmp_path / "summary.csv"
-    csv_path.write_text("dataset,n_subjects\nds_test,10\n")
-
-    # Create a dummy base class to capture the init call
-    class DummyBase:
-        def __init__(self, query=None, cache_dir=None, s3_bucket=None, **kwargs):
-            self.query = query
-            self.cache_dir = cache_dir
-            self.s3_bucket = s3_bucket
-            self.kwargs = kwargs
-
-    # Register with CSV (no API)
-    ns = {}
-    register_openneuro_datasets(
-        summary_file=str(csv_path),
-        from_api=False,
-        namespace=ns,
-        base_class=DummyBase,
-    )
-
-    # Get the dynamically created class
-    assert "DS_TEST" in ns
-    DynamicClass = ns["DS_TEST"]
-
-    # Line 74: empty dataset_id continues (already tested)
-    # Line 89: query update branch - pass a query to merge
-    obj = DynamicClass(cache_dir="/tmp", query={"task": "rest"})
-
-    # The query should have both dataset and task
-    assert obj.query["dataset"] == "ds_test"
-    assert obj.query["task"] == "rest"
-
-
-def test_dynamic_class_init_without_query(tmp_path):
-    """Test dynamic class __init__ without query parameter."""
-    from eegdash.dataset.registry import register_openneuro_datasets
-
-    csv_path = tmp_path / "summary.csv"
-    csv_path.write_text("dataset,n_subjects\nds_noquery,5\n")
-
-    class DummyBase:
-        def __init__(self, query=None, cache_dir=None, s3_bucket=None, **kwargs):
-            self.query = query
-            self.cache_dir = cache_dir
-
-    ns = {}
-    register_openneuro_datasets(
-        summary_file=str(csv_path),
-        from_api=False,
-        namespace=ns,
-        base_class=DummyBase,
-    )
-
-    DynamicClass = ns["DS_NOQUERY"]
-    obj = DynamicClass(cache_dir="/tmp")
-
-    # Only dataset in query
-    assert obj.query == {"dataset": "ds_noquery"}
+        assert obj.kwargs == dict(
+            cache_dir=tmp_path,
+            query={"dataset": name, **(query or {})},
+            s3_bucket="s3://custom",
+            download=False,
+        )
 
 
 def test_empty_dataset_id_skipped(tmp_path):
-    """Test that empty dataset IDs are skipped (line 74)."""
-    import pandas as pd
-
-    from eegdash.dataset.registry import register_openneuro_datasets
-
-    # Create DataFrame with empty dataset directly
-    df = pd.DataFrame({"dataset": ["", "ds_valid", "  "], "n_subjects": [10, 20, 5]})
-    csv_path = tmp_path / "summary.csv"
-    df.to_csv(csv_path, index=False)
-
-    class DummyBase:
-        def __init__(self, **kwargs):
-            pass
-
-    ns = {}
-    register_openneuro_datasets(
-        summary_file=str(csv_path),
-        from_api=False,
-        namespace=ns,
-        base_class=DummyBase,
+    ns = _register(
+        tmp_path,
+        [{"dataset": value, "n_subjects": 2} for value in ["", "ds_valid", "  "]],
     )
+    assert ns["__all__"] == ["DS_VALID"]
+    assert set(ns) == {"DS_VALID", "__all__"}
 
-    # Only DS_VALID should be registered, empty ones skipped
-    assert "DS_VALID" in ns
-    # The test passes if we got here - line 74 was hit for empty datasets
 
-    pass
-
-    pass
+@pytest.mark.parametrize("export", [False, True])
+def test_aliases_exported_once(tmp_path, export):
+    csv = tmp_path / "summary.csv"
+    ns = {}
+    assert register_openneuro_datasets(csv, namespace=ns) == {}
+    pd.DataFrame([{"dataset": "ds1", "canonical_name": '["DS1","Alias"]'}]).to_csv(
+        csv, index=False
+    )
+    registered = register_openneuro_datasets(csv, namespace=ns, add_to_all=export)
+    assert set(registered) == {"DS1", "Alias"}
+    assert ns["DS1"] is ns["Alias"] is registered["DS1"]
+    assert ns["DS1"].canonical_name == ["Alias"]
+    assert ns.get("__all__", []) == (["DS1", "Alias"] if export else [])
 
 
 def test_registry_docstring_generation():
     """Test rich docstring generation with various missing fields."""
-    import pandas as pd
-
     from eegdash.dataset.dataset import EEGDashDataset
     from eegdash.dataset.registry import _generate_rich_docstring
 
@@ -161,162 +86,45 @@ def test_registry_docstring_generation():
     assert "https://doi.org/10.1000/1" in doc
 
 
-def test_registry_registers_all_datasets_no_denylist():
-    """Every dataset the API returns is registered — the denylist was removed.
-
-    The ``EXCLUDED_DATASETS`` filter (and the ``test``/``test_dataset``
-    id guard) was intentionally dropped; ingestion + the live API are
-    now trusted, so no id is filtered out at registration time.
-    """
-    import json
-    from unittest.mock import MagicMock, patch
-
-    from eegdash.dataset.registry import register_openneuro_datasets
-
-    mock_data = {
+def test_registry_registers_all_datasets_no_denylist(tmp_path):
+    """Even formerly blocked IDs and the test dataset must bind their own queries."""
+    ids = ["ABUDUKADI", "test", "valid", "ds_dyn"]
+    data = {
         "success": True,
-        "datasets": [
-            {"dataset_id": "ABUDUKADI", "row": {"dataset": "ABUDUKADI"}},
-            {"dataset_id": "test", "row": {"dataset": "test"}},
-            {"dataset_id": "valid", "row": {"dataset": "valid"}},
-        ],
+        "datasets": [{"dataset_id": i, "row": {"dataset": i}} for i in ids],
     }
-
+    namespace = {}
     with (
-        patch("urllib.request.urlopen") as mock_urlopen,
-        patch("eegdash.dataset.snapshot.get_default_cache_dir") as mock_cache_dir,
+        patch("urllib.request.urlopen") as urlopen,
+        patch("eegdash.dataset.snapshot.get_default_cache_dir", return_value=tmp_path),
     ):
-        mock_cache_dir.return_value = MagicMock()
-        mock_cache_dir.return_value.__truediv__.return_value.exists.return_value = False
-
-        mock_response = MagicMock()
-        mock_response.read.return_value = json.dumps(mock_data).encode("utf-8")
-        mock_response.__enter__ = MagicMock(return_value=mock_response)
-        mock_response.__exit__ = MagicMock(return_value=False)
-        mock_urlopen.return_value = mock_response
-
-        namespace = {}
-        register_openneuro_datasets(from_api=True, namespace=namespace)
-
-        assert "VALID" in namespace
-        assert "ABUDUKADI" in namespace
-        assert "TEST" in namespace
+        urlopen.return_value.__enter__.return_value.read.return_value = json.dumps(
+            data
+        ).encode()
+        classes = register_openneuro_datasets(
+            from_api=True, namespace=namespace, base_class=DummyBase
+        )
+    assert set(classes) == {i.upper() for i in ids}
+    for name in ids:
+        obj = namespace[name.upper()](cache_dir=tmp_path)
+        assert obj.kwargs["query"] == {"dataset": name}
+        assert obj.kwargs["cache_dir"] == tmp_path
 
 
-def test_registry_make_init_closure(tmp_path):
-    import json
-    from unittest.mock import MagicMock, patch
-
-    from eegdash.dataset.registry import register_openneuro_datasets
-
-    mock_data = {
-        "success": True,
-        "datasets": [{"dataset_id": "ds_dyn", "row": {"dataset": "ds_dyn"}}],
-    }
-
-    with (
-        patch("urllib.request.urlopen") as mock_urlopen,
-        patch("eegdash.dataset.snapshot.get_default_cache_dir") as mock_cache_dir,
-    ):
-        mock_cache_dir.return_value = MagicMock()
-        mock_cache_dir.return_value.__truediv__.return_value.exists.return_value = False
-
-        mock_response = MagicMock()
-        mock_response.read.return_value = json.dumps(mock_data).encode("utf-8")
-        mock_response.__enter__ = MagicMock(return_value=mock_response)
-        mock_response.__exit__ = MagicMock(return_value=False)
-        mock_urlopen.return_value = mock_response
-
-        # We can pass a dummy base class to register_openneuro_datasets to make it easier
-        class DummyBase:
-            def __init__(self, **kwargs):
-                self.kwargs = kwargs
-
-        ns2 = {}
-        register_openneuro_datasets(from_api=True, namespace=ns2, base_class=DummyBase)
-        DS_Class2 = ns2["DS_DYN"]
-
-        obj = DS_Class2(cache_dir="/tmp")
-        assert obj.kwargs["query"] == {"dataset": "ds_dyn"}
-        assert obj.kwargs["cache_dir"] == "/tmp"
-
-
-def test_register_fallback_to_csv(tmp_path):
-    """Test fallback to CSV if API fails.
-
-    Post-B1 ``register_openneuro_datasets`` consults
-    :class:`DatasetSnapshot` directly; patch that seam so the build
-    surfaces an API failure (source == "package-csv") and the function
-    falls through to the explicit ``summary_file`` parameter.
-    """
-    from datetime import datetime, timezone
-
-    import pandas as pd
-
-    from eegdash.dataset.registry import register_openneuro_datasets
-    from eegdash.dataset.snapshot import DatasetSnapshot
-
-    # Create a simple summary CSV
-    csv_path = tmp_path / "summary.csv"
-    csv_path.write_text("dataset,n_subjects\nds001,5")
-
-    failed_snapshot = DatasetSnapshot(
-        rows=pd.DataFrame(),
-        aggregations={},
-        montages={},
-        source="package-csv",
-        fetched_at=datetime.now(timezone.utc),
-        api_errors=["API Error"],
-    )
-    with patch(
-        "eegdash.dataset.snapshot.DatasetSnapshot.build",
-        return_value=failed_snapshot,
-    ):
-        # Should read from CSV via the explicit summary_file parameter
-        registered = register_openneuro_datasets(summary_file=csv_path, from_api=True)
-        assert "DS001" in registered
-
-
-def test_register_api_success():
-    """Test success path from API.
-
-    Patch the snapshot seam so ``register_openneuro_datasets`` sees a
-    live snapshot and consumes its rows.
-    """
-    from datetime import datetime, timezone
-
-    import pandas as pd
-
-    from eegdash.dataset.registry import register_openneuro_datasets
-    from eegdash.dataset.snapshot import DatasetSnapshot
-
-    live_snapshot = DatasetSnapshot(
-        rows=pd.DataFrame([{"dataset": "ds002", "n_subjects": 10}]),
-        aggregations={},
-        montages={},
-        source="live",
-        fetched_at=datetime.now(timezone.utc),
-    )
-    with patch(
-        "eegdash.dataset.snapshot.DatasetSnapshot.build",
-        return_value=live_snapshot,
-    ):
-        registered = register_openneuro_datasets(from_api=True)
-        assert "DS002" in registered
-
-
-# ---------------------------------------------------------------------------
-# Canonical-name aliases
-# ---------------------------------------------------------------------------
-import logging
-import math
-
-import pandas as pd
-
-from eegdash.dataset.registry import (
-    _parse_canonical_names,
-    register_openneuro_datasets,
+@pytest.mark.parametrize(
+    "source,expected", [("live", "DS_0"), ("package-csv", "DS001")]
 )
+def test_registry_prefers_live_then_explicit_summary(
+    tmp_path, gate_snapshot, source, expected
+):
+    csv = tmp_path / "summary.csv"
+    csv.write_text("dataset,n_subjects\nds001,5")
+    snapshot = gate_snapshot(source=source, dataset_count=1)
+    with patch.object(DatasetSnapshot, "build", return_value=snapshot):
+        registered = register_openneuro_datasets(
+            summary_file=csv, namespace={}, from_api=True
+        )
+    assert set(registered) == {expected}
 
 
 @pytest.mark.parametrize(
@@ -463,7 +271,6 @@ def test_canonical_name_in_docstring(tmp_path):
 # ---------------------------------------------------------------------------
 # _resolve_author_year: shared precedence rule for the author-year column
 # ---------------------------------------------------------------------------
-from eegdash.dataset.registry import _resolve_author_year  # noqa: E402
 
 
 @pytest.mark.parametrize(
@@ -536,90 +343,36 @@ def test_identity_block_suppresses_author_year_in_canonical(tmp_path):
     assert ":Canonical: —" in doc
 
 
-# =============================================================================
-# Shared-contract invariant across auto-generated dataset classes.
-#
-# The UX-eval section claims "consistency guaranteed by construction": every
-# dataset class exposes the same interface because they are all stamped from a
-# single ``type()`` template. These tests assert that invariant directly --
-# same constructor signature, same base type, same required class attributes --
-# using signature inspection only. Nothing is instantiated, so no network or
-# data download is required and the tests stay fast and offline.
-# =============================================================================
-
-import inspect  # noqa: E402
-
-# The constructor contract every registered class must expose, in order.
-_EXPECTED_INIT_PARAMS = ("self", "cache_dir", "query", "s3_bucket", "kwargs")
-
-
-def _register_many(tmp_path, dataset_ids):
-    """Register several datasets (against DummyBase) and return the classes."""
-    rows = [{"dataset": ds_id} for ds_id in dataset_ids]
-    ns = _register(tmp_path, rows)
-    return ns, [ns[ds_id.upper()] for ds_id in dataset_ids]
-
-
-def test_registered_classes_share_constructor_signature(tmp_path):
-    """Every auto-generated class exposes the identical __init__ signature."""
-    _, classes = _register_many(tmp_path, ["ds_alpha", "ds_beta", "ds_gamma"])
-    signatures = {
-        cls.__name__: tuple(inspect.signature(cls.__init__).parameters)
-        for cls in classes
-    }
-    # All classes share one signature, and it is the documented contract.
-    distinct = set(signatures.values())
-    assert distinct == {_EXPECTED_INIT_PARAMS}, (
-        f"dataset classes disagree on constructor signature: {signatures}"
-    )
-
-
-def test_registered_classes_share_base_type_and_attributes(tmp_path):
-    """Every class inherits the shared base and carries the contract attrs."""
-    _, classes = _register_many(tmp_path, ["ds_one", "ds_two"])
-    for cls in classes:
-        # Shared base type (the by-construction guarantee).
-        assert issubclass(cls, DummyBase)
-        # Required class-level contract attributes are present and typed.
-        assert isinstance(cls._dataset, str) and cls._dataset
-        assert isinstance(cls.canonical_name, list)
-
-
-def test_registered_classes_are_baseconcatdataset_compatible(tmp_path):
-    """Against the real default base, classes are BaseConcatDataset subclasses.
-
-    This is the interface the UX-eval prose actually claims: each generated
-    class returns a ``BaseConcatDataset``-compatible object. We assert the
-    type relationship via the class hierarchy (no instantiation, no network).
-    """
+@pytest.mark.parametrize("base", [None, DummyBase])
+def test_registered_classes_share_constructor_and_attributes(tmp_path, base):
     from braindecode.datasets import BaseConcatDataset
     from eegdash.dataset.dataset import EEGDashDataset
 
-    # Register against the real default base class (EEGDashDataset), which is
-    # itself a BaseConcatDataset subclass. register_openneuro_datasets() only
-    # builds classes via type(); it never instantiates or touches the network.
-    csv_path = tmp_path / "summary.csv"
-    pd.DataFrame([{"dataset": "ds_real1"}, {"dataset": "ds_real2"}]).to_csv(
-        csv_path, index=False
+    path = tmp_path / "summary.csv"
+    path.write_text(
+        "dataset,num_subjects,num_channels,sampling_rate\nds002718,18,74,250\nds000001,1,1,1\n"
     )
     ns = {}
-    register_openneuro_datasets(summary_file=csv_path, namespace=ns)
-
-    classes = [ns["DS_REAL1"], ns["DS_REAL2"]]
-    assert classes, "expected datasets to be registered against the real base"
-    for cls in classes:
-        assert issubclass(cls, EEGDashDataset)
-        assert issubclass(cls, BaseConcatDataset)
-        # The shared constructor contract holds for the real base too.
-        assert (
-            tuple(inspect.signature(cls.__init__).parameters) == _EXPECTED_INIT_PARAMS
+    classes = register_openneuro_datasets(path, namespace=ns, base_class=base)
+    assert set(classes) == {"DS002718", "DS000001"}
+    for name, cls in classes.items():
+        assert cls is ns[name]
+        assert issubclass(cls, base or EEGDashDataset)
+        if base is None:
+            assert issubclass(cls, BaseConcatDataset)
+        assert cls._dataset == name.lower()
+        assert isinstance(cls.canonical_name, list)
+        assert tuple(inspect.signature(cls.__init__).parameters) == (
+            "self",
+            "cache_dir",
+            "query",
+            "s3_bucket",
+            "kwargs",
         )
 
 
 @pytest.mark.parametrize("prefix", ["ds", "on", "nm"])
 def test_archive_references(tmp_path, prefix):
-    from eegdash.dataset.registry import register_openneuro_datasets
-
     summary = tmp_path / "summary.csv"
     dataset = prefix + "000247"
     summary.write_text(f"dataset,n_subjects\n{dataset},6\n")

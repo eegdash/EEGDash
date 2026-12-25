@@ -186,7 +186,8 @@ def register_openneuro_datasets(
     rows: list[tuple[str, pd.Series]] = []
     ds_class_names: set[str] = set()
     for _, row_series in df.iterrows():
-        ds_id = str(row_series.get("dataset", "")).strip()
+        value = row_series.get("dataset")
+        ds_id = "" if pd.isna(value) else str(value).strip()
         if not ds_id:
             continue
         rows.append((ds_id, row_series))

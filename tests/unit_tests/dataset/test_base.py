@@ -7,77 +7,32 @@ import pytest
 from eegdash.dataset.base import EEGDashRaw
 
 
-def test_len_with_ntimes_and_sfreq():
-    """Test length calculation when ntimes exists and raw is accessed."""
-    from eegdash.dataset.base import EEGDashRaw
+@pytest.mark.parametrize(
+    "ntimes,sfreq,description", [(10, 100, None), (2688, 256, {"subject": "01"})]
+)
+def test_length_and_repr_before_and_after_load(tmp_path, ntimes, sfreq, description):
+    import numpy as np
 
-    # Create mock with ntimes in record and accessed raw
-    mock_raw = MagicMock()
-    mock_raw.__len__ = MagicMock(return_value=5000)
+    from eegdash.schemas import create_record
 
-    recording = EEGDashRaw.__new__(EEGDashRaw)
-    recording._raw = mock_raw
-    recording._skipped = False
-    recording.record = {"ntimes": 10.5, "sampling_frequency": 500}
-
-    # Access length - should use len(self._raw) since _raw exists
-    length = len(recording)
-    assert length == 5000
-
-
-def test_len_without_raw_with_ntimes_sfreq():
-    """Test length calculation from ntimes when raw not loaded."""
-    from eegdash.dataset.base import EEGDashRaw
-
-    recording = EEGDashRaw.__new__(EEGDashRaw)
-    recording._raw = None
-    recording._skipped = False
-    recording.record = {"ntimes": 10, "sampling_frequency": 100}
-
-    # Should return int(ntimes) = 10
-    length = len(recording)
-    assert length == 10
-
-
-def test_eegdashraw_len_with_sfreq_ntimes(tmp_path):
-    """Test __len__ returns ntimes when raw not loaded."""
-    from eegdash.dataset.base import EEGDashRaw
-
-    # Create proper BIDS directory structure
-    ds_dir = tmp_path / "ds_test"
-    ds_dir.mkdir()
-    sub_dir = ds_dir / "sub-01" / "eeg"
-    sub_dir.mkdir(parents=True)
-
-    record = {
-        "dataset": "ds_test",
-        "data_name": "ds_test_sub-01_task-rest_eeg.set",
-        "bidspath": "ds_test/sub-01/eeg/sub-01_task-rest_eeg.set",
-        "bids_relpath": "sub-01/eeg/sub-01_task-rest_eeg.set",
-        "storage": {
-            "backend": "local",
-            "base": str(ds_dir),
-            "raw_key": "sub-01/eeg/sub-01_task-rest_eeg.set",
-        },
-        "subject": "01",
-        "session": None,
-        "run": None,
-        "task": "rest",
-        "modality": "eeg",
-        "suffix": "eeg",
-        "datatype": "eeg",
-        "extension": ".set",
-        "ntimes": 2688,  # samples
-        "sfreq": 256,  # Hz
-        "sampling_frequency": 256,
-        "entities_mne": {"subject": "01", "task": "rest"},
-        "entities": {"subject": "01", "task": "rest"},
-    }
-
-    raw_obj = EEGDashRaw(record=record, cache_dir=tmp_path)
-
-    # Should return int(ntimes) = 2688
-    assert len(raw_obj) == 2688
+    record = create_record(
+        dataset="ds_test",
+        storage_backend="local",
+        storage_base=str(tmp_path / "ds_test"),
+        bids_relpath="sub-01/eeg/sub-01_task-rest_eeg.set",
+        subject="01",
+        task="rest",
+        ntimes=ntimes,
+        sampling_frequency=sfreq,
+    )
+    ds = EEGDashRaw(record, cache_dir=tmp_path, description=description)
+    with patch.object(ds, "_ensure_raw", side_effect=AssertionError("unexpected load")):
+        assert len(ds) == ntimes
+        assert str(ntimes) in repr(ds)
+    ds.raw = mne.io.RawArray(np.zeros((1, 5000)), mne.create_info(["Fz"], sfreq, "eeg"))
+    assert len(ds) == 5000
+    assert ds._make_mne_info() is ds.raw.info
+    assert "5000" in repr(ds)
 
 
 def test_nemar_download_required_files_uses_annex_object_uri(tmp_path):
@@ -943,7 +898,7 @@ def test_load_raw_vhdr_fallback_failure_chains_exceptions(mock_validate, tmp_pat
 # ─── Tests for new error handlers ───────────────────────────────────────
 
 
-def _make_local_eegdashraw(tmp_path, dataset_id, bids_relpath, ext=".edf", **extra):
+def _make_local_eegdashraw(tmp_path, dataset_id, bids_relpath, **options):
     """Helper: create an EEGDashRaw with a local backend and minimal record."""
     from eegdash.dataset.base import EEGDashRaw
 
@@ -960,11 +915,11 @@ def _make_local_eegdashraw(tmp_path, dataset_id, bids_relpath, ext=".edf", **ext
             "base": str(tmp_path / dataset_id),
             "raw_key": bids_relpath,
         },
-        "entities": extra.get("entities", {"subject": "01", "task": "rest"}),
-        "entities_mne": extra.get("entities_mne", {"subject": "01", "task": "rest"}),
+        "entities": {"subject": "01", "task": "rest"},
+        "entities_mne": {"subject": "01", "task": "rest"},
     }
     with patch("eegdash.dataset.base.validate_record", return_value=None):
-        return EEGDashRaw(record, cache_dir=str(tmp_path))
+        return EEGDashRaw(record, cache_dir=str(tmp_path), **options)
 
 
 def _make_remote_eegdashraw(tmp_path, dataset_id, bids_relpath, **extra):
@@ -1295,64 +1250,40 @@ def test_load_raw_downloads_bids_split_continuation_and_preserves_split_entity(
 # ── Error 4: CTF .ds directory completeness ──
 
 
-@patch("eegdash.dataset.base.validate_record", return_value=None)
-def test_ensure_ctf_directory_complete_passes_when_files_exist(mock_validate, tmp_path):
-    """CTF check should pass when .meg4 and .res4 exist."""
-    from eegdash.dataset.base import EEGDashRaw
-
-    dataset_id = "ds005279"
-    bids_relpath = "sub-01/meg/sub-01_task-rest_meg.ds"
-    ds_dir = tmp_path / dataset_id / "sub-01" / "meg" / "sub-01_task-rest_meg.ds"
-    ds_dir.mkdir(parents=True)
-    (ds_dir / "sub-01_task-rest_meg.meg4").touch()
-    (ds_dir / "sub-01_task-rest_meg.res4").touch()
-
-    record = {
-        "dataset": dataset_id,
-        "bids_relpath": bids_relpath,
-        "storage": {
-            "backend": "local",
-            "base": str(tmp_path / dataset_id),
-            "raw_key": bids_relpath,
-        },
-        "entities": {"subject": "01", "task": "rest"},
-        "entities_mne": {"subject": "01", "task": "rest"},
-    }
-
-    ds = EEGDashRaw(record, cache_dir=str(tmp_path))
-    # Should not raise — files exist
-    ds._ensure_ctf_directory_complete()
-
-
-@patch("eegdash.dataset.base.validate_record", return_value=None)
-def test_ensure_ctf_directory_incomplete_raises(mock_validate, tmp_path):
-    """CTF check should raise DataIntegrityError when files are missing."""
-    from eegdash.dataset.base import EEGDashRaw
+@pytest.mark.parametrize("remote", [False, True])
+@pytest.mark.parametrize("complete", [False, True])
+def test_ctf_requires_both_files(tmp_path, remote, complete):
     from eegdash.dataset.exceptions import DataIntegrityError
 
-    dataset_id = "ds005279"
-    bids_relpath = "sub-01/meg/sub-01_task-rest_meg.ds"
-    ds_dir = tmp_path / dataset_id / "sub-01" / "meg" / "sub-01_task-rest_meg.ds"
-    ds_dir.mkdir(parents=True)
-    # Only create .res4, missing .meg4
-    (ds_dir / "sub-01_task-rest_meg.res4").touch()
-
-    record = {
-        "dataset": dataset_id,
-        "bids_relpath": bids_relpath,
-        "storage": {
-            "backend": "local",
-            "base": str(tmp_path / dataset_id),
-            "raw_key": bids_relpath,
-        },
-        "entities": {"subject": "01", "task": "rest"},
-        "entities_mne": {"subject": "01", "task": "rest"},
-    }
-
-    ds = EEGDashRaw(record, cache_dir=str(tmp_path))
-
-    with pytest.raises(DataIntegrityError, match="CTF .ds directory incomplete"):
-        ds._ensure_ctf_directory_complete()
+    rel = "sub-01/meg/sub-01_task-rest_meg.ds"
+    factory = _make_remote_eegdashraw if remote else _make_local_eegdashraw
+    ds = factory(tmp_path, "ds005279", rel)
+    folder = ds.filecache
+    if folder.is_file():
+        folder.unlink()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "raw.res4").touch()
+    meg = folder / "raw.meg4"
+    if complete and not remote:
+        meg.touch()
+    with patch("eegdash.dataset.base.downloader") as downloader:
+        fs = downloader.get_s3_filesystem.return_value
+        fs.ls.return_value = ["bucket/raw.meg4"] if complete else []
+        downloader.download_files.side_effect = lambda pairs, **kw: pairs[0][1].touch()
+        if complete:
+            ds._ensure_ctf_directory_complete()
+            assert meg.is_file()
+        else:
+            with pytest.raises(
+                DataIntegrityError, match="CTF .ds directory incomplete.*meg4"
+            ):
+                ds._ensure_ctf_directory_complete()
+        if remote and complete:
+            downloader.download_files.assert_called_once_with(
+                [("s3://bucket/raw.meg4", meg)], filesystem=fs, skip_existing=True
+            )
+        else:
+            downloader.download_files.assert_not_called()
 
 
 # ── _load_raw_direct standalone tests ──
@@ -1394,7 +1325,6 @@ def test_load_raw_snirf_array_error_raises_data_integrity_error(tmp_path):
         tmp_path,
         "ds005929",
         "sub-01/nirs/sub-01_task-rest_nirs.snirf",
-        ext=".snirf",
     )
 
     with patch(
@@ -1408,58 +1338,39 @@ def test_load_raw_snirf_array_error_raises_data_integrity_error(tmp_path):
 # ── Projector channels not found → direct reader + del_proj ──
 
 
-def test_load_raw_projector_channels_not_found_retries(tmp_path):
-    """ValueError('projector channels not found') falls back to direct reader and del_proj."""
-    ds = _make_local_eegdashraw(
-        tmp_path, "ds006545", "sub-01/meg/sub-01_task-rest_meg.fif", ext=".fif"
-    )
-
-    mock_raw = MagicMock()
-    mock_raw.info = {"projs": [MagicMock()]}
-
-    with patch(
-        "mne_bids.read_raw_bids",
-        side_effect=ValueError("projector channels not found in data"),
-    ):
-        with patch(
-            "eegdash.dataset.base._load_raw_direct", return_value=mock_raw
-        ) as mock_direct:
-            result = ds._load_raw()
-
-    mock_direct.assert_called_once_with(ds.filecache)
-    mock_raw.del_proj.assert_called_once()
-    assert result is mock_raw
-
-
-def test_load_raw_projector_type_conflict_retries(tmp_path):
-    """RuntimeError('in projector') falls back to direct reader and del_proj."""
-    ds = _make_local_eegdashraw(
-        tmp_path, "ds002712", "sub-01/meg/sub-01_task-rest_meg.fif", ext=".fif"
-    )
-
-    mock_raw = MagicMock()
-    mock_raw.info = {"projs": [MagicMock()]}
-
-    with patch(
-        "mne_bids.read_raw_bids",
-        side_effect=RuntimeError(
-            'Cannot change channel type for channel MEG0113 in projector "PCA-v1"'
+@pytest.mark.parametrize(
+    "dataset,error",
+    [
+        ("ds006545", ValueError("projector channels not found in data")),
+        (
+            "ds002712",
+            RuntimeError(
+                'Cannot change channel type for channel MEG0113 in projector "PCA-v1"'
+            ),
         ),
+    ],
+)
+@pytest.mark.parametrize("has_projs", [True, False])
+def test_projector_retry_only_removes_existing_projections(
+    tmp_path, dataset, error, has_projs
+):
+    ds = _make_local_eegdashraw(
+        tmp_path, dataset, "sub-01/meg/sub-01_task-rest_meg.fif"
+    )
+    raw = MagicMock(info={"projs": [object()] if has_projs else []})
+    with (
+        patch("mne_bids.read_raw_bids", side_effect=error),
+        patch("eegdash.dataset.base._load_raw_direct", return_value=raw) as direct,
     ):
-        with patch(
-            "eegdash.dataset.base._load_raw_direct", return_value=mock_raw
-        ) as mock_direct:
-            result = ds._load_raw()
-
-    mock_direct.assert_called_once_with(ds.filecache)
-    mock_raw.del_proj.assert_called_once()
-    assert result is mock_raw
+        assert ds._load_raw() is raw
+    direct.assert_called_once_with(ds.filecache)
+    assert raw.del_proj.call_count == int(has_projs)
 
 
 def test_load_raw_recordingtype_epoched_falls_back_to_direct(tmp_path):
     """nm000256: sidecar says RecordingType 'epoched' on a continuous BDF."""
     ds = _make_local_eegdashraw(
-        tmp_path, "nm000256", "sub-01/eeg/sub-01_task-stim02_eeg.bdf", ext=".bdf"
+        tmp_path, "nm000256", "sub-01/eeg/sub-01_task-stim02_eeg.bdf"
     )
 
     mock_raw = MagicMock()
@@ -1482,7 +1393,7 @@ def test_load_raw_recordingtype_epoched_falls_back_to_direct(tmp_path):
 def test_load_raw_recordingtype_epoched_eeglab_trials_concatenated(tmp_path):
     """ds004771: RecordingType 'epoched' on a .set that holds 445 trials."""
     ds = _make_local_eegdashraw(
-        tmp_path, "ds004771", "sub-026/eeg/sub-026_task-PY_eeg.set", ext=".set"
+        tmp_path, "ds004771", "sub-026/eeg/sub-026_task-PY_eeg.set"
     )
 
     mock_raw = MagicMock()
@@ -1588,7 +1499,7 @@ def test_load_raw_runtime_error_unrecoverable_raises_data_integrity(
     from eegdash.dataset.exceptions import DataIntegrityError
 
     ds = _make_local_eegdashraw(
-        tmp_path, "ds_corrupt", "sub-01/meg/sub-01_task-rest_meg.fif", ext=".fif"
+        tmp_path, "ds_corrupt", "sub-01/meg/sub-01_task-rest_meg.fif"
     )
 
     with patch(
@@ -1609,7 +1520,7 @@ def test_load_raw_runtime_error_unrecoverable_raises_data_integrity(
 def test_load_raw_fiffv_coil_none_keyerror_falls_back(tmp_path):
     """KeyError('FIFFV_COIL_NONE') from montage falls back to direct reader."""
     ds = _make_local_eegdashraw(
-        tmp_path, "ds003690", "sub-01/eeg/sub-01_task-rest_eeg.set", ext=".set"
+        tmp_path, "ds003690", "sub-01/eeg/sub-01_task-rest_eeg.set"
     )
 
     mock_raw = MagicMock()
@@ -1842,27 +1753,31 @@ def test_load_raw_falls_back_on_file_not_found(tmp_path):
     mock_direct.assert_called_once_with(ds.filecache)
 
 
-def test_load_raw_retries_on_coordsystem_key_error(tmp_path):
-    """KeyError('iEEGCoordinateSystem') triggers coordsystem retry."""
-    ds = _make_s3_raw(tmp_path, ".edf")
-    mock_raw = MagicMock()
-
-    with (
-        patch.object(
-            ds,
-            "_read_raw_bids",
-            side_effect=KeyError("iEEGCoordinateSystem"),
-        ),
-        patch.object(
-            ds,
-            "_retry_with_generated_coordsystem",
-            return_value=mock_raw,
-        ) as mock_retry,
-    ):
-        result = ds._load_raw()
-
-    mock_retry.assert_called_once()
-    assert result is mock_raw
+@pytest.mark.parametrize(
+    "key,sidecar",
+    [
+        ("iEEGCoordinateSystem", "sub-01_electrodes.tsv"),
+        ("name", "sub-01_task-rest_channels.tsv"),
+    ],
+)
+@pytest.mark.parametrize("present", [False, True])
+def test_retry_only_after_sidecar_repair(tmp_path, key, sidecar, present):
+    ds = _make_local_eegdashraw(tmp_path, "ds", "sub-01/ieeg/sub-01_task-rest_ieeg.edf")
+    path = ds.filecache.with_name(sidecar)
+    if present:
+        path.write_text("label\ttype\nA\tSEEG\n")
+    raw = MagicMock()
+    with patch.object(ds, "_read_raw_bids", side_effect=[KeyError(key), raw]) as read:
+        if present:
+            assert ds._load_raw() is raw
+            if key == "name":
+                assert path.read_text() == "name\ttype\nA\tSEEG\n"
+            else:
+                assert key in path.with_name("sub-01_coordsystem.json").read_text()
+        else:
+            with pytest.raises(KeyError, match=key):
+                ds._load_raw()
+        assert read.call_count == 1 + present
 
 
 @patch("eegdash.dataset.base.validate_record", return_value=None)
@@ -1901,89 +1816,50 @@ def test_load_raw_falls_back_for_non_numeric_run_edf(mock_validate, tmp_path):
     mock_direct.assert_called_once_with(edf_path)
 
 
-# ── EEGLAB epoch files (trials > 1) → read_epochs_eeglab handler ──
-
-
-def test_load_raw_eeglab_epochs_trial_error_uses_epoch_loader(tmp_path):
-    """TypeError('number of trials is') triggers _load_raw_from_eeglab_epochs."""
-    ds = _make_local_eegdashraw(
-        tmp_path, "ds_epoch", "sub-01/eeg/sub-01_task-rest_eeg.set"
-    )
-
-    mock_raw = MagicMock()
-    with patch(
-        "mne_bids.read_raw_bids",
-        side_effect=TypeError("number of trials is 40, not 1"),
-    ):
-        with patch(
+@pytest.mark.parametrize(
+    "relpath,original,reader,message",
+    [
+        (
+            "eeg/sub-01_task-rest_eeg.set",
+            TypeError("number of trials is 40, not 1"),
             "eegdash.dataset.base._load_raw_from_eeglab_epochs",
-            return_value=mock_raw,
-        ) as mock_epoch:
-            result = ds._load_raw()
-
-    mock_epoch.assert_called_once_with(ds.filecache)
-    assert result is mock_raw
-
-
-def test_load_raw_eeglab_epochs_fallback_failure_raises_data_integrity(tmp_path):
-    """When epoch loader also fails, DataIntegrityError is raised."""
-    from eegdash.dataset.exceptions import DataIntegrityError
-
-    ds = _make_local_eegdashraw(
-        tmp_path, "ds_epoch_bad", "sub-01/eeg/sub-01_task-rest_eeg.set"
-    )
-
-    with patch(
-        "mne_bids.read_raw_bids",
-        side_effect=TypeError("number of trials is 10, not 1"),
-    ):
-        with patch(
-            "eegdash.dataset.base._load_raw_from_eeglab_epochs",
-            side_effect=ValueError("corrupted epoch data"),
-        ):
-            with pytest.raises(DataIntegrityError, match="Cannot read epoched EEGLAB"):
-                ds._load_raw()
-
-
-# ── CTF trial-size mismatch → direct reader fallback ──
-
-
-def test_load_raw_ctf_trial_size_mismatch_falls_back(tmp_path):
-    """RuntimeError about trial size mismatch retries with tolerant sample info."""
-    ds = _make_local_eegdashraw(
-        tmp_path, "ds_ctf", "sub-01/meg/sub-01_task-rest_meg.ds", ext=".ds"
-    )
-
-    mock_raw = MagicMock()
-    with patch(
-        "mne_bids.read_raw_bids",
-        side_effect=RuntimeError("Data size is not an even multiple of the trial size"),
-    ):
-        with patch("mne.io.read_raw_ctf", return_value=mock_raw) as mock_ctf:
-            result = ds._load_raw()
-
-    mock_ctf.assert_called_once()
-    assert result is mock_raw
-
-
-def test_load_raw_ctf_trial_size_mismatch_fallback_fails(tmp_path):
-    """CTF trial size mismatch + truncated fix failure → DataIntegrityError."""
-    from eegdash.dataset.exceptions import DataIntegrityError
-
-    ds = _make_local_eegdashraw(
-        tmp_path, "ds_ctf_bad", "sub-01/meg/sub-01_task-rest_meg.ds", ext=".ds"
-    )
-
-    with patch(
-        "mne_bids.read_raw_bids",
-        side_effect=RuntimeError("Data size is not an even multiple of the trial size"),
-    ):
-        with patch(
+            "Cannot read epoched EEGLAB",
+        ),
+        (
+            "meg/sub-01_task-rest_meg.ds",
+            RuntimeError("Data size is not an even multiple of the trial size"),
             "mne.io.read_raw_ctf",
-            side_effect=ValueError("cannot read CTF"),
-        ):
-            with pytest.raises(DataIntegrityError, match="CTF trial size mismatch"):
+            "CTF trial size mismatch",
+        ),
+        (
+            "meg/sub-01_task-rest_meg.ds",
+            OSError("no valid samples"),
+            "mne.io.read_raw_ctf",
+            "CTF no valid samples",
+        ),
+    ],
+    ids=["epochs", "truncated-ctf", "ctf-clock"],
+)
+@pytest.mark.parametrize("fails", [False, True])
+def test_reader_fallback(tmp_path, relpath, original, reader, message, fails):
+    from eegdash.dataset.exceptions import DataIntegrityError
+
+    ds = _make_local_eegdashraw(tmp_path, "ds", "sub-01/" + relpath)
+    with (
+        patch.object(ds, "_read_raw_bids", side_effect=original),
+        patch(reader) as read,
+    ):
+        if fails:
+            read.side_effect = ValueError("corrupt")
+            with pytest.raises(DataIntegrityError, match=message):
                 ds._load_raw()
+        else:
+            assert ds._load_raw() is read.return_value
+        read.assert_called_once()
+        if relpath.endswith(".set"):
+            read.assert_called_once_with(ds.filecache)
+        elif isinstance(original, OSError):
+            assert read.call_args.kwargs["system_clock"] == "ignore"
 
 
 # ── configparser.NoOptionError (missing MarkerFile) → repair + retry ──
@@ -1994,7 +1870,7 @@ def test_load_raw_no_option_error_non_markerfile_reraises(tmp_path):
     import configparser
 
     ds = _make_local_eegdashraw(
-        tmp_path, "ds003944", "sub-01/eeg/sub-01_task-rest_eeg.vhdr", ext=".vhdr"
+        tmp_path, "ds003944", "sub-01/eeg/sub-01_task-rest_eeg.vhdr"
     )
 
     error = configparser.NoOptionError("datafile", "Common Infos")
@@ -2003,56 +1879,32 @@ def test_load_raw_no_option_error_non_markerfile_reraises(tmp_path):
             ds._load_raw()
 
 
-# ── UnicodeDecodeError: no TSV rewrite, no retry ──
-
-
-# ── scans.tsv path mismatch → direct reader fallback ──
-
-
-def test_load_raw_scans_tsv_mismatch_falls_back_to_direct(tmp_path):
-    """'is not in list. Did you mean' falls back to direct reader."""
-    ds = _make_local_eegdashraw(
-        tmp_path, "ds005795", "sub-01/eeg/sub-01_task-rest_eeg.vhdr", ext=".vhdr"
-    )
-
-    mock_raw = MagicMock()
-    with patch(
-        "mne_bids.read_raw_bids",
-        side_effect=ValueError(
-            "eeg/sub-01_task-rest_eeg.vhdr is not in list. "
-            "Did you mean func/sub-01_task-rest_bold.nii.gz?"
+@pytest.mark.parametrize(
+    "original",
+    [
+        IndexError("empty scans.tsv"),
+        ValueError(
+            "eeg/sub-01_task-rest_eeg.vhdr is not in list. Did you mean func/sub-01_task-rest_bold.nii.gz?"
         ),
-    ):
-        with patch(
-            "eegdash.dataset.base._load_raw_direct", return_value=mock_raw
-        ) as mock_direct:
-            result = ds._load_raw()
-
-    mock_direct.assert_called_once_with(ds.filecache)
-    assert result is mock_raw
-
-
-def test_load_raw_scans_tsv_mismatch_fallback_fails_chains(tmp_path):
-    """scans.tsv mismatch direct reader failure chains exceptions."""
+    ],
+)
+@pytest.mark.parametrize("fails", [True, False])
+def test_scans_fallback_preserves_cause(tmp_path, original, fails):
     ds = _make_local_eegdashraw(
-        tmp_path, "ds005795", "sub-01/eeg/sub-01_task-rest_eeg.vhdr", ext=".vhdr"
+        tmp_path, "ds005795", "sub-01/eeg/sub-01_task-rest_eeg.vhdr"
     )
-
-    original = ValueError(
-        "eeg/sub-01_task-rest_eeg.vhdr is not in list. "
-        "Did you mean func/sub-01_task-rest_bold.nii.gz?"
-    )
-    fallback = IOError("cannot read file")
-
-    with patch("mne_bids.read_raw_bids", side_effect=original):
-        with patch(
-            "eegdash.dataset.base._load_raw_direct",
-            side_effect=fallback,
-        ):
-            with pytest.raises(IOError, match="cannot read file") as exc_info:
+    with (
+        patch.object(ds, "_read_raw_bids", side_effect=original),
+        patch("eegdash.dataset.base._load_raw_direct") as direct,
+    ):
+        if fails:
+            direct.side_effect = OSError("cannot read file")
+            with pytest.raises(OSError, match="cannot read file") as caught:
                 ds._load_raw()
-
-    assert exc_info.value.__cause__ is original
+            assert caught.value.__cause__ is original
+        else:
+            assert ds._load_raw() is direct.return_value
+        direct.assert_called_once_with(ds.filecache)
 
 
 def test_load_raw_is_not_in_list_without_did_you_mean_tries_participants(tmp_path):
@@ -2062,16 +1914,10 @@ def test_load_raw_is_not_in_list_without_did_you_mean_tries_participants(tmp_pat
     )
 
     mock_raw = MagicMock()
-    call_count = 0
-
-    def side_effect(**kwargs):
-        nonlocal call_count
-        call_count += 1
-        if call_count == 1:
-            raise ValueError("sub-01 is not in list")
-        return mock_raw
-
-    with patch("mne_bids.read_raw_bids", side_effect=side_effect):
+    with patch(
+        "mne_bids.read_raw_bids",
+        side_effect=[ValueError("sub-01 is not in list"), mock_raw],
+    ):
         with patch(
             "eegdash.dataset.base._repair_participants_tsv_ids", return_value=True
         ) as mock_repair:
@@ -2084,137 +1930,45 @@ def test_load_raw_is_not_in_list_without_did_you_mean_tries_participants(tmp_pat
 # ── on_error parameter tests ──
 
 
-def test_raw_property_on_error_warn_skips_integrity_error(tmp_path):
-    """on_error='warn' catches DataIntegrityError, sets .raw to None."""
-    from eegdash.dataset.base import EEGDashRaw
+@pytest.mark.parametrize(
+    "options", [{}, {"on_error": "raise"}], ids=["default", "raise"]
+)
+def test_raw_propagates_integrity_error(tmp_path, options):
     from eegdash.dataset.exceptions import DataIntegrityError
 
-    record = {
-        "dataset": "ds",
-        "bids_relpath": "sub-01/eeg/sub-01_task-rest_eeg.edf",
-        "storage": {
-            "backend": "local",
-            "base": str(tmp_path / "ds"),
-            "raw_key": "sub-01/eeg/sub-01_task-rest_eeg.edf",
-        },
-        "entities": {"subject": "01", "task": "rest"},
-        "entities_mne": {"subject": "01", "task": "rest"},
-    }
-    (tmp_path / "ds" / "sub-01" / "eeg").mkdir(parents=True)
-    (tmp_path / "ds" / "sub-01" / "eeg" / "sub-01_task-rest_eeg.edf").touch()
-
-    with patch("eegdash.dataset.base.validate_record", return_value=None):
-        ds = EEGDashRaw(record, cache_dir=str(tmp_path), on_error="warn")
-
-    err = DataIntegrityError(message="corrupt", record=record, issues=["bad"])
-    with patch.object(ds, "_ensure_raw", side_effect=err):
-        result = ds.raw
-
-    assert result is None
-    assert ds._skipped is True
-    assert ds._integrity_error is err
+    ds = _make_local_eegdashraw(
+        tmp_path, "ds", "sub-01/eeg/sub-01_task-rest_eeg.edf", **options
+    )
+    err = DataIntegrityError(message="corrupt", record=ds.record, issues=["bad"])
+    with (
+        patch.object(ds, "_ensure_raw", side_effect=err),
+        pytest.raises(DataIntegrityError) as caught,
+    ):
+        _ = ds.raw
+    assert caught.value is err
+    assert not ds._skipped
 
 
-def test_raw_property_on_error_raise_still_raises(tmp_path):
-    """on_error='raise' (default) propagates DataIntegrityError."""
-    from eegdash.dataset.base import EEGDashRaw
+@pytest.mark.parametrize("mode,warnings", [("warn", 1), ("skip", 0)])
+def test_raw_skips_once_even_with_cached_length(tmp_path, mode, warnings):
     from eegdash.dataset.exceptions import DataIntegrityError
 
-    record = {
-        "dataset": "ds",
-        "bids_relpath": "sub-01/eeg/sub-01_task-rest_eeg.edf",
-        "storage": {
-            "backend": "local",
-            "base": str(tmp_path / "ds"),
-            "raw_key": "sub-01/eeg/sub-01_task-rest_eeg.edf",
-        },
-        "entities": {"subject": "01", "task": "rest"},
-        "entities_mne": {"subject": "01", "task": "rest"},
-    }
-    (tmp_path / "ds" / "sub-01" / "eeg").mkdir(parents=True)
-    (tmp_path / "ds" / "sub-01" / "eeg" / "sub-01_task-rest_eeg.edf").touch()
-
-    with patch("eegdash.dataset.base.validate_record", return_value=None):
-        ds = EEGDashRaw(record, cache_dir=str(tmp_path))
-
-    err = DataIntegrityError(message="corrupt", record=record, issues=["bad"])
-    with patch.object(ds, "_ensure_raw", side_effect=err):
-        with pytest.raises(DataIntegrityError):
-            _ = ds.raw
-
-
-def test_raw_property_on_error_skip_silent(tmp_path):
-    """on_error='skip' silently sets .raw to None, no warning logged."""
-    from eegdash.dataset.base import EEGDashRaw
-    from eegdash.dataset.exceptions import DataIntegrityError
-
-    record = {
-        "dataset": "ds",
-        "bids_relpath": "sub-01/eeg/sub-01_task-rest_eeg.edf",
-        "storage": {
-            "backend": "local",
-            "base": str(tmp_path / "ds"),
-            "raw_key": "sub-01/eeg/sub-01_task-rest_eeg.edf",
-        },
-        "entities": {"subject": "01", "task": "rest"},
-        "entities_mne": {"subject": "01", "task": "rest"},
-    }
-    (tmp_path / "ds" / "sub-01" / "eeg").mkdir(parents=True)
-    (tmp_path / "ds" / "sub-01" / "eeg" / "sub-01_task-rest_eeg.edf").touch()
-
-    with patch("eegdash.dataset.base.validate_record", return_value=None):
-        ds = EEGDashRaw(record, cache_dir=str(tmp_path), on_error="skip")
-
-    err = DataIntegrityError(message="corrupt", record=record, issues=["bad"])
-    with patch.object(ds, "_ensure_raw", side_effect=err):
-        with patch.object(err, "log_warning") as mock_warn:
-            result = ds.raw
-
-    assert result is None
-    assert ds._skipped is True
-    mock_warn.assert_not_called()
-
-
-def test_len_returns_zero_when_skipped():
-    """Skipped record returns 0 from __len__."""
-    from eegdash.dataset.base import EEGDashRaw
-
-    ds = EEGDashRaw.__new__(EEGDashRaw)
-    ds._raw = None
-    ds._skipped = True
-    ds.record = {"ntimes": 1000}
-
-    assert len(ds) == 0
-
-
-def test_raw_property_skipped_does_not_retry(tmp_path):
-    """Accessing .raw twice on a skipped record doesn't re-attempt loading."""
-    from eegdash.dataset.base import EEGDashRaw
-    from eegdash.dataset.exceptions import DataIntegrityError
-
-    record = {
-        "dataset": "ds",
-        "bids_relpath": "sub-01/eeg/sub-01_task-rest_eeg.edf",
-        "storage": {
-            "backend": "local",
-            "base": str(tmp_path / "ds"),
-            "raw_key": "sub-01/eeg/sub-01_task-rest_eeg.edf",
-        },
-        "entities": {"subject": "01", "task": "rest"},
-        "entities_mne": {"subject": "01", "task": "rest"},
-    }
-    (tmp_path / "ds" / "sub-01" / "eeg").mkdir(parents=True)
-    (tmp_path / "ds" / "sub-01" / "eeg" / "sub-01_task-rest_eeg.edf").touch()
-
-    with patch("eegdash.dataset.base.validate_record", return_value=None):
-        ds = EEGDashRaw(record, cache_dir=str(tmp_path), on_error="warn")
-
-    err = DataIntegrityError(message="corrupt", record=record, issues=["bad"])
-    with patch.object(ds, "_ensure_raw", side_effect=err) as mock_ensure:
-        ds.raw  # first access — triggers _ensure_raw
-        ds.raw  # second access — should NOT trigger _ensure_raw again
-
-    mock_ensure.assert_called_once()
+    ds = _make_local_eegdashraw(
+        tmp_path, "ds", "sub-01/eeg/sub-01_task-rest_eeg.edf", on_error=mode
+    )
+    ds.record["ntimes"] = 1000
+    err = DataIntegrityError(message="corrupt", record=ds.record, issues=["bad"])
+    with (
+        patch.object(ds, "_ensure_raw", side_effect=err) as load,
+        patch.object(err, "log_warning") as warn,
+    ):
+        assert len(ds) == 1000
+        assert ds.raw is None
+        assert ds.raw is None
+        assert len(ds) == 0
+    assert ds._skipped is True and ds._integrity_error is err
+    load.assert_called_once()
+    assert warn.call_count == warnings
 
 
 # ── Fallback tests ──
@@ -2819,3 +2573,82 @@ def test_make_mne_info_maps_datatype_to_channel_type(tmp_path, datatype, ch_type
     ds = _make_local_eegdashraw(tmp_path, "ds", "sub-01/eeg/sub-01_task-rest_eeg.edf")
     ds.record = {**ds.record, "datatype": datatype, "nchans": 2}
     assert ds._make_mne_info().get_channel_types() == [ch_type, ch_type]
+
+
+@pytest.mark.parametrize("name", [None, "S1_D1 760", "wrong"])
+def test_snirf_retry_only_on_mismatch(tmp_path, name):
+    ds = _make_local_eegdashraw(
+        tmp_path, "ds", "sub-01/nirs/sub-01_task-rest_nirs.snirf"
+    )
+    path = ds.filecache.with_name("sub-01_task-rest_channels.tsv")
+    other = path.with_name("sub-02_channels.tsv")
+    if name:
+        path.write_text(f"name\ttype\n{name}\tNIRSCWAMPLITUDE\n")
+        other.write_text("name\nother\n")
+    raw = MagicMock(ch_names=["S1_D1 760"])
+    raw.get_channel_types.return_value = ["fnirs_cw_amplitude"]
+    with (
+        patch("mne.io.read_raw_snirf", return_value=raw),
+        patch.object(
+            ds, "_read_raw_bids", side_effect=[LookupError("metadata"), raw]
+        ) as read,
+    ):
+        if name == "wrong":
+            assert ds._load_raw() is raw
+            assert path.read_text().splitlines()[1].split("\t")[:2] == [
+                "S1_D1 760",
+                "FNIRS_CW_AMPLITUDE",
+            ]
+        else:
+            with pytest.raises(LookupError, match="metadata"):
+                ds._load_raw()
+        assert read.call_count == 1 + (name == "wrong")
+    if name:
+        assert other.read_text() == "name\nother\n"
+
+
+@pytest.mark.parametrize("code", [404, 503])
+def test_nemar_root_probes_only_missing_files(tmp_path, code):
+    from urllib.error import HTTPError
+
+    ds = _make_remote_eegdashraw(
+        tmp_path, "nm000001", "sub-01/eeg/sub-01_task-rest_eeg.edf"
+    )
+    ds.bids_root.mkdir(parents=True, exist_ok=True)
+    (ds.bids_root / "README").write_text("cached")
+    error = HTTPError("url", code, "missing", None, None)
+    with (
+        patch(
+            "eegdash.dataset.base._resolve_one_nemar_entry", side_effect=error
+        ) as resolve,
+        patch("eegdash.dataset.base.logger.warning") as warn,
+    ):
+        ds._fetch_nemar_root_metadata()
+        assert {c.kwargs["relpath"] for c in resolve.call_args_list} == set(
+            ds._NEMAR_ROOT_METADATA_FILES
+        ) - {"README"}
+        assert warn.call_count == (0 if code == 404 else resolve.call_count)
+
+
+def test_nemar_inline_metadata_limits_probes(tmp_path):
+    ds = _make_remote_eegdashraw(
+        tmp_path, "nm000001", "sub-01/eeg/sub-01_task-rest_eeg.edf"
+    )
+    storage = ds.record["storage"]
+    storage["sidecar_inline"] = {"README": "text"}
+    with patch("eegdash.dataset.base._resolve_one_nemar_entry") as resolve:
+        ds._fetch_nemar_root_metadata()
+        storage["base"] = ""
+        ds._fetch_nemar_root_metadata()
+    resolve.assert_called_once()
+    assert resolve.call_args.kwargs["stored_sidecar"] == "text"
+
+
+def test_latin1_annotation_retry(tmp_path):
+    ds = _make_local_eegdashraw(tmp_path, "ds", "sub-01/eeg/sub-01_task-rest_eeg.edf")
+    raw = MagicMock()
+    with patch.object(
+        ds, "_read_raw_bids", side_effect=[Exception("try encoding='latin1'"), raw]
+    ) as read:
+        assert ds._load_raw() is raw
+    assert read.call_args_list == [call(), call(extra_params={"encoding": "latin1"})]

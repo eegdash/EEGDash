@@ -1,4 +1,8 @@
+import pytest
+
+from eegdash import schemas
 from eegdash.schemas import (
+    _sanitize_run_for_mne,
     create_dataset,
     create_record,
     validate_dataset,
@@ -46,35 +50,30 @@ def test_create_challenge_record():
     assert record["storage"]["base"] == "s3://nmdatasets/NeurIPS25/R5_mini_L100_bdf"
 
 
-def test_validate_record_catches_missing_fields():
-    """Test validation catches missing required fields."""
-    errors = validate_record({})
-    assert len(errors) > 0
-    assert any("dataset" in e for e in errors)
-
-    # Missing storage.base
-    partial = {
-        "dataset": "ds000001",
-        "bids_relpath": "sub-01/eeg/sub-01_eeg.vhdr",
-        "storage": {"backend": "s3", "raw_key": "test", "dep_keys": []},
-    }
-    errors = validate_record(partial)
-    assert any("storage.base" in e for e in errors)
-
-
-def test_create_record_requires_storage_base():
-    """Test that create_record raises without storage_base."""
-    import pytest
-
-    with pytest.raises(ValueError, match="storage_base is required"):
-        create_record(
-            dataset="ds000001",
-            storage_base="",
-            bids_relpath="sub-01/eeg/sub-01_eeg.vhdr",
-        )
+@pytest.mark.parametrize(
+    "record,missing",
+    [
+        ({}, ["dataset", "bids_relpath"]),
+        ({"dataset": "ds001", "bids_relpath": "x", "bidspath": "y"}, ["storage"]),
+        (
+            {
+                "dataset": "ds001",
+                "bids_relpath": "x",
+                "bidspath": "y",
+                "storage": {"backend": "local"},
+            },
+            ["storage.base"],
+        ),
+    ],
+)
+def test_validate_record_missing_fields(record, missing):
+    errors = validate_record(record)
+    for field in missing:
+        assert f"missing: {field}" in errors
 
 
-def test_numeric_run_preserved():
+@pytest.mark.parametrize("run", ["01", 1])
+def test_numeric_run_preserved(run):
     """Test numeric run is preserved in entities_mne."""
     record = create_record(
         dataset="ds000001",
@@ -82,10 +81,10 @@ def test_numeric_run_preserved():
         bids_relpath="sub-01/eeg/sub-01_task-rest_run-01_eeg.vhdr",
         subject="01",
         task="rest",
-        run="01",
+        run=run,
     )
-    assert record["entities"]["run"] == "01"
-    assert record["entities_mne"]["run"] == "01"
+    assert record["entities"]["run"] == run
+    assert record["entities_mne"]["run"] == str(run)
 
 
 def test_timestamps_auto_generated():
@@ -171,6 +170,8 @@ def test_create_dataset_full():
         study_domain="Perceptual consciousness",
         subjects_count=18,
         ages=[30, 26, 22, 29, 28, 26],
+        participants_age_units="years",
+        tags_modality=["tactile"],
         species="Human",
         dataset_modified_at="2021-04-28T15:27:09.000Z",
     )
@@ -184,6 +185,8 @@ def test_create_dataset_full():
     assert dataset["tasks"] == ["tactile detection"]
     assert dataset["total_files"] == 242
     assert dataset["demographics"]["subjects_count"] == 18
+    assert dataset["tags"]["modality"] == ["tactile"]
+    assert dataset["demographics"]["participants_age_units"] == "years"
     assert dataset["demographics"]["age_min"] == 22
     assert dataset["demographics"]["age_max"] == 30
     assert dataset["demographics"]["species"] == "Human"
@@ -212,27 +215,20 @@ def test_validate_dataset():
 
 def test_create_dataset_requires_id():
     """Test that create_dataset raises without dataset_id."""
-    import pytest
-
     with pytest.raises(ValueError, match="dataset_id is required"):
         create_dataset(dataset_id="")
 
 
-def test_manifest_file_model_path_or_name_priority():
-    """Test ManifestFileModel.path_or_name returns path first."""
-    from eegdash.schemas import ManifestFileModel
-
-    # Line 74: path_or_name returns path
-    model = ManifestFileModel(path="/path/to/file", name="name.txt")
-    assert model.path_or_name() == "/path/to/file"
-
-    # With only name
-    model2 = ManifestFileModel(name="name.txt")
-    assert model2.path_or_name() == "name.txt"
-
-    # With neither
-    model3 = ManifestFileModel()
-    assert model3.path_or_name() == ""
+@pytest.mark.parametrize(
+    "fields,expected",
+    [
+        ({"path": " /path/to/file ", "name": "name.txt"}, "/path/to/file"),
+        ({"name": " name.txt "}, "name.txt"),
+        ({}, ""),
+    ],
+)
+def test_manifest_file_model_path_or_name_priority(fields, expected):
+    assert schemas.ManifestFileModel(**fields).path_or_name() == expected
 
 
 def test_create_dataset_with_external_links():
@@ -259,52 +255,51 @@ def test_create_dataset_with_repository_stats():
     assert dataset["repository_stats"]["stars"] == 100
 
 
-def test_sanitize_run_for_mne_edge_cases():
-    """Test _sanitize_run_for_mne with various inputs."""
-    from eegdash.schemas import _sanitize_run_for_mne
-
-    # Line 513: None input
-    assert _sanitize_run_for_mne(None) is None
-
-    # Line 515: integer input
-    assert _sanitize_run_for_mne(1) == "1"
-
-    # String numeric
-    assert _sanitize_run_for_mne("5") == "5"
-
-    # String non-numeric
-    assert _sanitize_run_for_mne("run-01") is None
-
-    # Empty string
-    assert _sanitize_run_for_mne("") is None
-    assert _sanitize_run_for_mne("  ") is None
-
-
-def test_create_record_validation_errors():
-    """Test create_record raises for missing required fields."""
-    import pytest
-
-    from eegdash.schemas import create_record
-
-    # Line 588: missing required fields
-    with pytest.raises(ValueError, match="dataset is required"):
-        create_record(dataset="", storage_base="s3://", bids_relpath="file.vhdr")
-
-    with pytest.raises(ValueError, match="storage_base is required"):
-        create_record(dataset="ds001", storage_base="", bids_relpath="file.vhdr")
-
-    with pytest.raises(ValueError, match="bids_relpath is required"):
-        create_record(dataset="ds001", storage_base="s3://", bids_relpath="")
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (1, "1"),
+        ("01", "01"),
+        (" 5 ", "5"),
+        ("2", "2"),
+        (None, None),
+        ("", None),
+        ("  ", None),
+        ("run-01", None),
+        ("run1", None),
+        ("A123", None),
+        ("abc", None),
+        (3.14, None),
+        (["1"], None),
+        ({"run": 1}, None),
+    ],
+)
+def test_sanitize_run_for_mne(value, expected):
+    assert _sanitize_run_for_mne(value) == expected
 
 
-def test_sanitize_run_float():
-    """Test _sanitize_run_for_mne with float input."""
-    from eegdash.schemas import _sanitize_run_for_mne
+@pytest.mark.parametrize("field", ["dataset", "storage_base", "bids_relpath"])
+def test_create_record_validation_errors(field):
+    kwargs = dict(dataset="ds001", storage_base="s3://b", bids_relpath="f.set")
+    kwargs[field] = ""
+    with pytest.raises(ValueError, match=f"{field} is required"):
+        create_record(**kwargs)
 
-    # Line 515: return None for non-int, non-str types
-    assert _sanitize_run_for_mne(3.14) is None
-    assert _sanitize_run_for_mne(["1"]) is None
-    assert _sanitize_run_for_mne({"run": 1}) is None
+
+def test_inline_storage_limits(monkeypatch):
+    monkeypatch.setattr("eegdash.schemas._MAX_INLINE_TOTAL_BYTES", 3)
+    annex = {"f.set": "key"}
+    kwargs = dict(
+        dataset="ds001", storage_base="s3://b", bids_relpath="f.set", annex_keys=annex
+    )
+    inline = {"a.tsv": "é", "b.tsv": "a"}
+    storage = create_record(**kwargs, sidecar_inline=inline)["storage"]
+    assert storage["annex_keys"] == annex
+    assert storage["sidecar_inline"] == inline
+    with pytest.raises(ValueError, match="4 bytes"):
+        create_record(**kwargs, sidecar_inline={**inline, "b.tsv": "aa"})
+    with pytest.raises(ValueError, match="overlap.*f.set"):
+        create_record(**kwargs, sidecar_inline={"f.set": "x"})
 
 
 def test_create_record_minimal():
@@ -346,130 +341,9 @@ def test_create_record_with_all_fields():
     assert record["entities"]["task"] == "rest"
 
 
-def test_validate_record_missing_fields():
-    """Test validate_record with missing fields."""
-    from eegdash.schemas import validate_record
-
-    # Minimal invalid record
-    record = {}
-    errors = validate_record(record)
-    assert "missing: dataset" in errors
-    assert "missing: bids_relpath" in errors
-
-
-def test_validate_record_missing_storage():
-    """Test validate_record with missing storage."""
-    from eegdash.schemas import validate_record
-
-    record = {"dataset": "ds001234", "bids_relpath": "x", "bidspath": "y"}
-    errors = validate_record(record)
-    assert "missing: storage" in errors
-
-
-def test_sanitize_run_for_mne():
-    """Test _sanitize_run_for_mne function."""
-    from eegdash.schemas import _sanitize_run_for_mne
-
-    assert _sanitize_run_for_mne(None) is None
-    assert _sanitize_run_for_mne(1) == "1"
-    assert _sanitize_run_for_mne("2") == "2"
-    assert _sanitize_run_for_mne("abc") is None  # non-numeric
-    assert _sanitize_run_for_mne("") is None
-
-
-def test_sanitize_run():
-    from eegdash import schemas
-
-    assert schemas._sanitize_run_for_mne(1) == "1"
-    assert schemas._sanitize_run_for_mne("01") == "01"
-    assert schemas._sanitize_run_for_mne("run") is None  # Not digit
-    assert schemas._sanitize_run_for_mne(None) is None
-
-
-def test_validate_record():
-    from eegdash import schemas
-
-    assert "missing: dataset" in schemas.validate_record({})
-    assert "missing: storage" in schemas.validate_record(
-        {"dataset": "d", "bids_relpath": "p", "bidspath": "p"}
-    )
-    # Need non-empty storage to bypass "missing: storage" check
-    assert "missing: storage.base" in schemas.validate_record(
-        {
-            "dataset": "d",
-            "bids_relpath": "p",
-            "bidspath": "p",
-            "storage": {"backend": "local"},
-        }
-    )
-
-
-def test_create_record_validation():
-    import pytest
-
-    from eegdash import schemas
-
-    with pytest.raises(ValueError):
-        schemas.create_record(dataset="", storage_base="b", bids_relpath="p")
-
-    rec = schemas.create_record(dataset="d", storage_base="b", bids_relpath="p", run=1)
-    assert rec["entities_mne"]["run"] == "1"
-
-    pass
-
-    pass
-
-
-def test_sanitize_run_edge_cases():
-    # schemas.py 511-515
-    from eegdash import schemas
-
-    assert schemas._sanitize_run_for_mne("  ") is None
-    assert schemas._sanitize_run_for_mne("01") == "01"
-    assert schemas._sanitize_run_for_mne("run1") is None
-
-
-def test_create_record_errors():
-    # schemas.py 584-588
-    import pytest
-
-    from eegdash import schemas
-
-    with pytest.raises(ValueError, match="dataset is required"):
-        schemas.create_record(dataset="", storage_base="s3://b", bids_relpath="f.set")
-    with pytest.raises(ValueError, match="storage_base is required"):
-        schemas.create_record(dataset="ds", storage_base="", bids_relpath="f.set")
-    with pytest.raises(ValueError, match="bids_relpath is required"):
-        schemas.create_record(dataset="ds", storage_base="s3://b", bids_relpath="")
-
-
-def test_manifest_model_coverage():
-    # schemas.py 74
-    from eegdash import schemas
-
-    m = schemas.ManifestFileModel(path=" p ")
-    assert m.path_or_name() == "p"
-    m2 = schemas.ManifestFileModel(name=" n ")
-    assert m2.path_or_name() == "n"
-    m3 = schemas.ManifestFileModel()
-    assert m3.path_or_name() == ""
-
-
-def test_schemas_run_digit_coverage():
-    # schemas.py 515
-    from eegdash import schemas
-
-    assert schemas._sanitize_run_for_mne("A123") is None
-    assert schemas._sanitize_run_for_mne("01") == "01"
-
-
 # =============================================================================
 # Schema Contract Tests - Pydantic Models vs TypedDicts
 # =============================================================================
-
-import pytest
-
-from eegdash import schemas
 
 
 def _get_typeddict_fields(td_class: type) -> set[str]:

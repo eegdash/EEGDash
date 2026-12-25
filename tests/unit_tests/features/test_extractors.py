@@ -195,8 +195,8 @@ def test_extractors_more():
         == fe_inner.features_kwargs
     )
 
-    # 159, 161: _check_is_trainable
-    fe_outer._check_is_trainable()
+    assert "outer" in str(fe_outer) and "inner" in repr(fe_outer)
+    assert not fe_outer._check_is_trainable()
 
     class MyTrainable(FeatureExtractor):
         def __init__(self, *args, **kwargs):
@@ -256,14 +256,19 @@ def test_feature_extractor_with_trainable():
     assert not fe._is_trainable
 
 
-def test_non_trainable_extractor_keeps_its_output():
-    ext = FeatureExtractor({"mean": features.signal_mean})
+@pytest.mark.parametrize(
+    "key,name", [("mean", "mean"), (0, "signal_mean"), ("", "signal_mean")]
+)
+def test_non_trainable_extractor_keeps_its_output(key, name):
+    ext = FeatureExtractor({key: features.signal_mean})
+    assert ext.feature_names == [name]
+    assert ext[key] is features.signal_mean
     data = np.array([[[1.0, 2.0, 3.0]]])
     metadata = {"batch_size": 1, "info": {"ch_names": ["Cz"]}}
     ext.clear()
     ext.partial_fit(data, _metadata=metadata)
     ext.fit()
-    np.testing.assert_array_equal(ext(data, _metadata=metadata)["mean_Cz"], [2.0])
+    np.testing.assert_array_equal(ext(data, _metadata=metadata)[f"{name}_Cz"], [2.0])
 
 
 def test_feature_extractor_with_partial_preprocessor():
@@ -371,3 +376,16 @@ def test_invalid_nested_key_reports_direct_keys(key):
     )
     with pytest.raises(ValueError, match="Direct keys: .*mean.*group"):
         tree[key]
+
+
+@pytest.mark.parametrize("nested", [True, False])
+def test_spectral_entropy_requires_normalization(nested):
+    group = {"entropy": features.spectral_entropy}
+    if nested:
+        group = {
+            "picked": FeatureExtractor(
+                group, partial(features.pick_channels_preprocessor, channels=["Cz"])
+            )
+        }
+    with pytest.raises(TypeError, match="entropy.*spectral_normalized_preprocessor"):
+        FeatureExtractor(group)

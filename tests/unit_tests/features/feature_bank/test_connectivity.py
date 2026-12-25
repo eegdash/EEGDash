@@ -121,3 +121,19 @@ def test_lagged_coherence():
     assert not np.any(np.isnan(lc["target"]))
     # Should be high (close to 1 if fully coherent and lagged)
     # assert np.all(lc['target'] > 0.5)
+
+
+def test_temporal_correlation_pair_order(monkeypatch):
+    from eegdash.features.feature_bank import connectivity
+
+    ramp = np.arange(32.0)
+    x = np.stack([ramp, -ramp, ramp])[None]
+    metadata = {"info": {"ch_names": ["a", "b", "c"]}}
+    correlation = connectivity.connectivity_temporal_correlation
+    result, _ = correlation(x, _metadata=metadata)
+    kernel = connectivity._channel_pairs_correlations
+    monkeypatch.setattr(
+        connectivity, "_channel_pairs_correlations", getattr(kernel, "py_func", kernel)
+    )
+    np.testing.assert_allclose(result, [[-1, 1, -1]])
+    np.testing.assert_allclose(correlation(x, _metadata=metadata)[0], result)

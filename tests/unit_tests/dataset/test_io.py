@@ -18,10 +18,12 @@ from eegdash.dataset.io import (
     _fix_negative_annotation_durations,
     _generate_coordsystem_json,
     _generate_vhdr_from_metadata,
+    _generate_vhdr_from_sibling,
     _load_raw_eeglab_alleeg,
     _load_raw_from_eeglab_epochs,
     _read_bids_channels_tsv,
     _repair_channels_tsv,
+    _repair_participants_tsv_ids,
     _warn_no_coordsystem,
 )
 
@@ -428,70 +430,41 @@ def test_load_raw_eeglab_alleeg_no_eeg_raises(tmp_path):
         _load_raw_eeglab_alleeg(tmp_path / "missing.set")
 
 
-def test_load_raw_eeglab_alleeg_success(tmp_path):
-    """Minimal .set + .fdt loads to MNE Raw."""
-    pytest.importorskip("scipy")
-
-    set_path = tmp_path / "raw.set"
-    fdt_path = tmp_path / "raw.fdt"
-    nbchan, pnts = 2, 4
-    fdt_path.write_bytes(b"\x00" * (nbchan * pnts * 4))
-    eeg = {
-        "nbchan": nbchan,
-        "pnts": pnts,
-        "srate": 250.0,
-        "data": "raw.fdt",
-        "chanlocs": [{"labels": "Fp1"}, {"labels": "Fp2"}],
-    }
-    _savemat_without_matwritewarning(set_path, eeg)
-    raw = _load_raw_eeglab_alleeg(set_path)
-    assert raw is not None
-    assert raw.info["nchan"] == nbchan
-    assert raw.times.size == pnts
-
-
-def test_load_raw_eeglab_alleeg_truncated_fdt_keeps_complete_samples(tmp_path):
-    """External .fdt smaller than header: complete samples only, no zero padding."""
-    pytest.importorskip("scipy")
-
-    set_path = tmp_path / "trunc.set"
-    fdt_path = tmp_path / "trunc.fdt"
-    nbchan, pnts = 2, 8
-    # 3 complete samples and half of a 4th
-    np.arange(7, dtype="<f4").tofile(fdt_path)
-    eeg = {
-        "nbchan": nbchan,
-        "pnts": pnts,
-        "srate": 250.0,
-        "data": "trunc.fdt",
-        "chanlocs": [{"labels": "A"}, {"labels": "B"}],
-    }
-    _savemat_without_matwritewarning(set_path, eeg)
-    raw = _load_raw_eeglab_alleeg(set_path)
-    assert raw.info["nchan"] == nbchan
-    assert raw.times.size == 3
-    np.testing.assert_allclose(raw.get_data() * 1e6, [[0, 2, 4], [1, 3, 5]])
-
-
-def test_load_raw_eeglab_alleeg_inline_data(tmp_path):
-    """Inline data (array in .set) uses else branch."""
-    pytest.importorskip("scipy")
-
-    set_path = tmp_path / "inline.set"
-    nbchan, pnts = 2, 4
-    data = np.zeros((nbchan, pnts), order="F", dtype=np.float64)
-    eeg = {
-        "nbchan": nbchan,
-        "pnts": pnts,
-        "srate": 250.0,
-        "data": data,
-        "chanlocs": [{"labels": "Fp1"}, {"labels": "Fp2"}],
-    }
-    _savemat_without_matwritewarning(set_path, eeg)
-    raw = _load_raw_eeglab_alleeg(set_path)
-    assert raw is not None
-    assert raw.info["nchan"] == nbchan
-    assert raw.times.size == pnts
+@pytest.mark.parametrize(
+    "layout",
+    [8, 7, 1, "inline", "flat", "padded"],
+    ids=["full-fdt", "partial-fdt", "short-fdt", "inline", "flat", "padded"],
+)
+def test_alleeg_sample_order(tmp_path, layout):
+    path = tmp_path / "raw.set"
+    samples = np.arange(8, dtype="<f4")
+    expected = samples.reshape(2, 4, order="F")
+    if isinstance(layout, int):
+        samples[:layout].tofile(path.with_suffix(".fdt"))
+        data = "raw.fdt"
+        expected = expected[:, : layout // 2]
+    elif layout == "padded":
+        data = np.pad(expected, ((0, 0), (0, 1)))
+    elif layout == "flat":
+        data = samples
+    else:
+        data = expected
+    _savemat_without_matwritewarning(
+        path,
+        dict(
+            nbchan=2,
+            pnts=4,
+            srate=250.0,
+            data=data,
+            chanlocs=[{"labels": "A"}, {"labels": "B"}],
+        ),
+    )
+    if not expected.size:
+        with pytest.raises(ValueError, match="no complete sample"):
+            _load_raw_eeglab_alleeg(path)
+        return
+    raw = _load_raw_eeglab_alleeg(path)
+    np.testing.assert_allclose(raw.get_data() * 1e6, expected)
 
 
 # ── _load_raw_from_eeglab_epochs ──────────────────────────────────────
@@ -561,21 +534,33 @@ def test_fix_negative_annotation_durations_clamps():
     assert mne.Annotations.crop is orig  # restored
 
 
-@pytest.mark.parametrize("nested", [True, False], ids=["struct", "flat"])
+@pytest.mark.parametrize(
+    "nested,sidecar", [(True, True), (True, False), (False, False)]
+)
 @pytest.mark.parametrize("external", [True, False], ids=["fdt", "inline"])
-def test_epoch_fallback_preserves_channel_order_and_units(tmp_path, nested, external):
+def test_epoch_fallback_preserves_channel_order_and_units(
+    tmp_path, nested, external, sidecar
+):
     path = tmp_path / "epochs.set"
     data = np.arange(400, dtype=np.float32).reshape(2, 100, 2)
     eeg = dict(nbchan=2, pnts=100, trials=2, srate=100, data=data)
     if external:
         eeg["data"] = "epochs.fdt"
         data.ravel(order="F").tofile(path.with_suffix(".fdt"))
+    if sidecar:
+        (tmp_path / "sub-01_channels.tsv").write_text(
+            "name\ttype\nFz\tEEG\nVEOG\tEOG\n"
+        )
     if nested:
         eeg["chanlocs"] = [{"labels": "Pz"}, {"labels": "Cz"}]
     _savemat_without_matwritewarning(path, {"EEG": eeg} if nested else eeg)
     with patch("mne.io.read_epochs_eeglab", side_effect=KeyError("eventtype")):
         raw = _load_raw_from_eeglab_epochs(path)
-    assert raw.ch_names == (["Pz", "Cz"] if nested else ["EEG001", "EEG002"])
+    if sidecar:
+        assert raw.ch_names == ["Fz", "VEOG"]
+        assert raw.get_channel_types() == ["eeg", "eog"]
+    else:
+        assert raw.ch_names == (["Pz", "Cz"] if nested else ["EEG001", "EEG002"])
     assert raw.info["sfreq"] == 100
     np.testing.assert_allclose(
         raw.get_data(), np.hstack([data[:, :, 0], data[:, :, 1]]) * 1e-6
@@ -604,3 +589,76 @@ def test_epoch_fallback_rejects_invalid_data(tmp_path, fields, message):
         pytest.raises(ValueError, match=message),
     ):
         _load_raw_from_eeglab_epochs(path)
+
+
+@pytest.mark.parametrize("layout", ["record", "nested", "dict", "invalid"])
+def test_eeglab_matlab_records(layout):
+    record = np.array([(2, 4)], dtype=[("nbchan", "i4"), ("pnts", "i4")])[0]
+    fields = {"nbchan": 2, "pnts": 4}
+    if layout in ("nested", "dict"):
+        record = np.array(
+            [(record if layout == "nested" else fields,)], dtype=[("EEG", object)]
+        )[0]
+    if layout == "invalid":
+        record = 42
+    assert _eeglab_get_first_eeg({"EEG": record}) == (
+        None if layout == "invalid" else fields
+    )
+
+
+@pytest.mark.parametrize(
+    "channels,size,ok",
+    [(2, None, True), (2, 8, True), (2, 7, False), ("?", 8, False), (None, 8, False)],
+)
+def test_vhdr_sibling_repair(tmp_path, channels, size, ok):
+    target = tmp_path / "sub-01/eeg/new.vhdr"
+    target.parent.mkdir(parents=True)
+    sibling = tmp_path / "old.vhdr"
+    header = (
+        f"[Common Infos]\nNumberOfChannels={channels}\nDataFile=old.eeg\nMarkerFile=old.vmrk\n"
+        if channels
+        else "broken"
+    )
+    sibling.write_text(header)
+    if size is not None:
+        target.with_suffix(".eeg").write_bytes(bytes(size))
+    assert _generate_vhdr_from_sibling(target) is ok
+    assert sibling.read_text() == header
+    assert target.exists() is ok
+    if ok:
+        assert target.read_text() == header.replace("old.", "new.")
+
+
+@pytest.mark.parametrize("writable", [True, False])
+def test_vhdr_repair_preserves_annex_target(tmp_path, writable):
+    target = tmp_path / "sub-01/eeg/new.vhdr"
+    target.parent.mkdir(parents=True)
+    original = tmp_path / "object"
+    original.write_text("original")
+    target.symlink_to(original)
+    with patch("eegdash.dataset.io.os.access", return_value=writable):
+        assert (
+            _generate_vhdr_from_metadata(
+                target, dict(nchans=2, sampling_frequency=250, ch_names=["Fz", "Cz"])
+            )
+            is writable
+        )
+    assert target.is_symlink() is not writable
+    assert original.read_text() == "original"
+
+
+@pytest.mark.parametrize(
+    "folder,content,changed",
+    [
+        (False, "participant_id\n", False),
+        (True, "", False),
+        (True, "age\tparticipant_id\n23\n", True),
+    ],
+)
+def test_incomplete_participant_rows(tmp_path, folder, content, changed):
+    path = tmp_path / "participants.tsv"
+    path.write_text(content)
+    if folder:
+        (tmp_path / "sub-01").mkdir()
+    assert _repair_participants_tsv_ids(tmp_path) is changed
+    assert path.read_text() == content + ("n/a\tsub-01\n" if changed else "")

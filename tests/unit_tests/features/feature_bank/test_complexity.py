@@ -20,57 +20,16 @@ def sine_wave():
 
 @pytest.fixture
 def random_noise():
-    np.random.seed(42)
-    return np.random.rand(100)
+    return np.random.RandomState(42).random_sample(100)
 
 
-@pytest.fixture
-def signals():
-    np.random.seed(42)
-    n = 2000  # Enough samples for stable estimation
-    t = np.linspace(0, 10, n)
-
-    # Sine wave (smooth, low complexity)
-    sine = np.sin(2 * np.pi * 5 * t)
-
-    # White noise (high complexity, H~0.5 for R/S, alpha~0.5 for DFA)
-    white = np.random.randn(n)
-
-    # Brownian noise (random walk, alpha~1.5 for DFA)
-    brown = np.cumsum(white)
-
-    # Pre-shape (1, n)
-    return {"sine": sine[None, :], "white": white[None, :], "brown": brown[None, :]}
-
-
-def test_complexity_approx_entropy(sine_wave, random_noise):
-    # Preprocess
-    counts_m_sin, counts_mp1_sin = complexity_entropy_preprocessor(sine_wave[None, :])
-    counts_m_noise, counts_mp1_noise = complexity_entropy_preprocessor(
-        random_noise[None, :]
-    )
-
-    # Calculate
-    apen_sin = complexity_approx_entropy(counts_m_sin, counts_mp1_sin)
-    apen_noise = complexity_approx_entropy(counts_m_noise, counts_mp1_noise)
-
-    # Approximate entropy should be lower for sine wave than random noise
-    assert apen_sin < apen_noise
-
-
-def test_complexity_sample_entropy(sine_wave, random_noise):
-    # Preprocess
-    counts_m_sin, counts_mp1_sin = complexity_entropy_preprocessor(sine_wave[None, :])
-    counts_m_noise, counts_mp1_noise = complexity_entropy_preprocessor(
-        random_noise[None, :]
-    )
-
-    # Calculate
-    sampen_sin = complexity_sample_entropy(counts_m_sin, counts_mp1_sin)
-    sampen_noise = complexity_sample_entropy(counts_m_noise, counts_mp1_noise)
-
-    # Sample entropy should be lower for sine wave than random noise
-    assert sampen_sin < sampen_noise
+@pytest.mark.parametrize(
+    "entropy", [complexity_approx_entropy, complexity_sample_entropy]
+)
+def test_entropy_lower_for_sine_than_noise(sine_wave, random_noise, entropy):
+    sine = complexity_entropy_preprocessor(sine_wave[None, :])
+    noise = complexity_entropy_preprocessor(random_noise[None, :])
+    assert entropy(*sine) < entropy(*noise)
 
 
 def test_complexity_svd_entropy(sine_wave, random_noise):
@@ -155,26 +114,31 @@ def test_complexity_features(signal_2d):
     assert dfa.shape == (2,)
 
 
-def test_complexity_lempel_ziv_gap():
-    from eegdash.features.feature_bank.complexity import complexity_lempel_ziv
-    # Ensure raw python execution if possible
-    # if it is a dispatcher, we might need to call py_func to trace coverage IF jit was supposed to be disabled but wasn't?
-    # But we want to fix the root cause (env var).
+@pytest.mark.parametrize("threshold", [None, 0.5])
+@pytest.mark.parametrize("normalize", [False, True])
+def test_lempel_ziv_python_and_numba_agree(threshold, normalize):
+    x = np.vstack([np.tile([0, 1], 32), np.random.default_rng(42).random(64)])
+    lz = complexity_lempel_ziv
+    result = lz(x, threshold=threshold, normalize=normalize)
+    reference = getattr(lz, "py_func", lz)(x, threshold=threshold, normalize=normalize)
+    np.testing.assert_allclose(result, reference)
+    assert result[0] == pytest.approx(3 * (6 / 64 if normalize else 1))
+    assert result[1] > result[0]
 
-    x = np.array([[1, 0, 1, 0, 1, 0]])  # Simple pattern
-    # Test branches:
-    _lz = complexity_lempel_ziv(x, threshold=0.5)
-    _lz_none = complexity_lempel_ziv(x, threshold=None)
 
-    # 105: normalize
-    _lz_norm = complexity_lempel_ziv(x, normalize=True)
-    _lz_raw = complexity_lempel_ziv(x, normalize=False)
+@pytest.mark.parametrize(
+    "feature", [complexity_hurst_exp, complexity_detrended_fluctuation_analysis]
+)
+def test_scaling_exponents_match_python(monkeypatch, feature, signals):
+    from eegdash.features.feature_bank import complexity
 
-    # We need a complex signal to trigger the "else" branches in Lempel Ziv (lines 93-...)
-    # Random signal usually does it
-    rng = np.random.default_rng(42)
-    x_complex = rng.random((1, 50))
-    complexity_lempel_ziv(x_complex)
+    x = np.vstack([signals["white"], signals["brown"]])
+    expected = feature(x)
+    kernel = complexity._hurst_exp
+    monkeypatch.setattr(complexity, "_hurst_exp", getattr(kernel, "py_func", kernel))
+    actual = getattr(feature, "py_func", feature)(x)
+    np.testing.assert_allclose(actual, expected)
+    assert actual[1] > actual[0]
 
 
 def test_hurst_exp(signals):
@@ -190,30 +154,13 @@ def test_dimensionality_hurst_edge_cases():
     assert np.isnan(he).all()
 
 
-def test_dfa(signals):
-    white = signals["white"]
-    brown = signals["brown"]
-
-    alpha_white = complexity_detrended_fluctuation_analysis(white)
-    alpha_brown = complexity_detrended_fluctuation_analysis(brown)
-
-    assert alpha_white.shape == (1,)
-    assert alpha_brown.shape == (1,)
-
-
-def test_dfa_correctness(signals):
-    # Check theoretical scaling exponents (alpha)
-    white = signals["white"]
-    brown = signals["brown"]
-
-    a_white = complexity_detrended_fluctuation_analysis(white)[0]
-    a_brown = complexity_detrended_fluctuation_analysis(brown)[0]
-
-    # White noise: alpha ~ 0.5
-    assert 0.4 < a_white < 0.6
-
-    # Brownian noise (integrated white noise): alpha ~ 1.5
-    assert 1.3 < a_brown < 1.7
+@pytest.mark.parametrize(
+    "signal,limits", [("white", (0.4, 0.6)), ("brown", (1.3, 1.7))]
+)
+def test_dfa_correctness(signals, signal, limits):
+    alpha = complexity_detrended_fluctuation_analysis(signals[signal])
+    assert alpha.shape == (1,)
+    assert limits[0] < alpha[0] < limits[1]
 
 
 def test_dfa_float32(signals):
@@ -225,37 +172,9 @@ def test_dfa_float32(signals):
     np.testing.assert_allclose(dfa(x32), dfa(x32.astype(np.float64)))
 
 
-def test_complexity_other_functions_gap():
-    from eegdash.features.feature_bank.complexity import (
-        complexity_approx_entropy,
-        complexity_detrended_fluctuation_analysis,
-        complexity_entropy_preprocessor,
-        complexity_hurst_exp,
-        complexity_sample_entropy,
-        complexity_svd_entropy,
-    )
-
-    x = np.random.randn(1, 50)
-
-    # Preprocessor directly (usually called by decorators but good to test output)
-    c_m, c_mp1 = complexity_entropy_preprocessor(x)
-
-    # Approx Entropy
-    # The function expects counts, so we pass them.
-    complexity_approx_entropy(c_m, c_mp1)
-
-    # Sample Entropy
-    complexity_sample_entropy(c_m, c_mp1)
-
-    # SVD Entropy
-    complexity_svd_entropy(x, m=2, tau=1)
-
-    # Hurst 48-69 (missing all)
-    complexity_hurst_exp(x)
-
-    # Hurst edge case: flat signal (std=0) to trigger line 87
-    x_flat = np.zeros((1, 100))
-    complexity_hurst_exp(x_flat)
-
-    # DFA 114-134
-    complexity_detrended_fluctuation_analysis(x)
+def test_short_signal_entropies():
+    x = np.random.default_rng(42).normal(size=(1, 50))
+    counts = complexity_entropy_preprocessor(x)
+    for entropy in (complexity_approx_entropy, complexity_sample_entropy):
+        assert entropy(*counts).shape == (1,)
+    assert 0 < complexity_svd_entropy(x, m=2, tau=1)[0] <= np.log(2)

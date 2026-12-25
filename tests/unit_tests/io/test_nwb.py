@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 import h5py
+import mne
 import numpy as np
 import pytest
 
 from eegdash.dataset.base import _read_nwb_with_channels_tsv
 from eegdash.dataset.dataset import _VALID_DATA_EXTENSIONS
+from eegdash.io import tolerant
 from eegdash.io.nwb import read_raw_nwb
 
 
@@ -28,6 +31,33 @@ def _write(path, data, *, conversion=1.0, unit="volts", n_series=1):
             ] = table.ref
             es.create_dataset("starting_time", data=0.0).attrs["rate"] = 1000.0
     return path
+
+
+@pytest.mark.parametrize("preload", [False, True])
+def test_nwb_voltage_and_trial_alignment(tmp_path, preload):
+    data = np.arange(192, dtype=np.int16).reshape(64, 3)
+    path = _write(tmp_path / "trial.nwb", data, conversion=2e-6)
+    gains = np.array([0.5, 1.0, 2.0])
+    with h5py.File(path, "a") as f:
+        series = f["acquisition/es0"]
+        series["data"].attrs["offset"] = 3e-6
+        series["channel_conversion"] = gains
+        series["electrodes"][:] = [2, 0, 1]
+        series["starting_time"][()] = 2.0
+        f["intervals/trials/start_time"] = [2.016]
+        f["intervals/trials/stop_time"] = [2.032]
+    volts = (data * 2e-6 * gains + 3e-6).T
+    for reader in (mne.io.read_raw_nwb, read_raw_nwb):
+        raw = reader(path, preload=preload, ch_type="eeg")
+        assert raw.ch_names == ["2", "0", "1"]
+        assert mne.events_from_annotations(raw)[0][:, 0].tolist() == [16]
+        np.testing.assert_allclose(raw.annotations.duration, [0.016])
+        np.testing.assert_allclose(raw.get_data(), volts)
+        np.testing.assert_allclose(raw.get_data([2, 0], 16, 32), volts[[2, 0], 16:32])
+        raw.set_eeg_reference("average", projection=True).apply_proj()
+        np.testing.assert_allclose(
+            raw.get_data(), volts - volts.mean(axis=0), atol=1e-15
+        )
 
 
 def test_scaled_lazy_read(tmp_path):
@@ -108,6 +138,25 @@ def test_timeseries_microvolts_at_rate(tmp_path):
     )
     assert (raw.info["sfreq"], raw.ch_names) == (512.0, ["0", "1"])
     np.testing.assert_allclose(raw.get_data(), data.T * 1e-6)
+
+
+@pytest.mark.parametrize("stray", [32, 33])
+def test_native_clock_is_strict_during_another_threads_read(tmp_path, stray):
+    ts = np.arange(256) / 256.0
+    ts[64] += stray / 256.0
+    path = _write_timeseries(
+        tmp_path / "clock.nwb", ts[:, None], unit="V", timestamps=ts
+    )
+    with ThreadPoolExecutor(1) as pool, tolerant():
+        if stray == 32:
+            assert read_raw_nwb(path).info["sfreq"] == 256
+        else:
+            with pytest.raises(ValueError, match="Irregular"):
+                read_raw_nwb(path)
+        with pytest.raises(ValueError, match="nonuniform timestamps"):
+            pool.submit(mne.io.read_raw_nwb, path).result(timeout=10)
+    with pytest.raises(ValueError, match="nonuniform timestamps"):
+        mne.io.read_raw_nwb(path)
 
 
 def test_timeseries_jittered_timestamps_nominal_rate(tmp_path):

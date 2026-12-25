@@ -627,6 +627,8 @@ def test_vhdr_sibling_repair(tmp_path, channels, size, ok):
     assert target.exists() is ok
     if ok:
         assert target.read_text() == header.replace("old.", "new.")
+        sibling.unlink()
+        assert not _generate_vhdr_from_sibling(target)  # Cannot borrow from itself.
 
 
 @pytest.mark.parametrize("writable", [True, False])

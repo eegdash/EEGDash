@@ -14,12 +14,12 @@ Wraps ``_read_nwb_time`` of ``mne/io/nwb/nwb.py`` (MNE 1.14, mne-python#14526):
 """
 
 import logging
-from contextlib import contextmanager
-from unittest import mock
 
 import numpy as np
 from mne.io import read_raw_nwb as _mne_read_raw_nwb
 from mne.io.nwb import nwb as _nwb
+
+from ._compat import reader_fixes
 
 logger = logging.getLogger("eegdash")
 _orig_read_nwb_time = _nwb._read_nwb_time
@@ -49,16 +49,10 @@ def _read_nwb_time(series, n_times):
     return float(median), start
 
 
-@contextmanager
-def fixes():
-    """Patch MNE's NWB clock reader while reading."""
-    with mock.patch.object(_nwb, "_read_nwb_time", _read_nwb_time):
-        yield
+fixes = reader_fixes((_nwb, "_read_nwb_time", _read_nwb_time))
 
 
 def read_raw_nwb(fname, **kwargs):
-    """Read an NWB file with :func:`mne.io.read_raw_nwb` under :func:`eegdash.io.tolerant`."""
-    from eegdash.io import tolerant  # noqa: PLC0415 (eegdash.io imports this module)
-
-    with tolerant():
+    """Read an NWB file with clock tolerance limited to this thread."""
+    with fixes():
         return _mne_read_raw_nwb(fname, **kwargs)

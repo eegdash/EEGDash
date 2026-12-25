@@ -28,9 +28,7 @@ when the named one is missing.)
 
 import inspect
 import logging
-from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from unittest import mock
 
 import mne
 import numpy as np
@@ -38,6 +36,7 @@ from mne.io.eeglab import eeglab as _eeglab
 from mne.io.eeglab import read_raw_eeglab as _mne_read_raw_eeglab
 from mne.utils import warn
 
+from ._compat import reader_fixes
 from .eeglab_salvage import read_raw_truncated_eeglab
 
 logger = logging.getLogger("eegdash")
@@ -145,18 +144,6 @@ def _check_load_mat(fname, uint16_codec, *, preload=False):
     return eeg
 
 
-@contextmanager
-def fixes():
-    """Patch MNE's EEGLAB helpers while reading."""
-    with ExitStack() as stack:
-        for name in _orig:
-            stack.enter_context(mock.patch.object(_eeglab, name, globals()[name]))
-        stack.enter_context(
-            mock.patch.object(mne.io, "read_raw_eeglab", _read_or_salvage)
-        )
-        yield
-
-
 def _read_or_salvage(input_fname, **kwargs):
     inspect.signature(_mne_read_raw_eeglab).bind(input_fname, **kwargs)
     try:
@@ -171,6 +158,12 @@ def _read_or_salvage(input_fname, **kwargs):
         except (OSError, ValueError, KeyError, UnicodeError) as refusal:
             logger.debug("Truncated EEGLAB salvage refused: %s", refusal)
             raise original from None
+
+
+fixes = reader_fixes(
+    *((_eeglab, name, globals()[name]) for name in _orig),
+    (mne.io, "read_raw_eeglab", _read_or_salvage),
+)
 
 
 def read_raw_eeglab(input_fname, **kwargs):

@@ -6,7 +6,17 @@ feature functions so users can import them directly from
 the single list of its public names.
 """
 
-from . import complexity, connectivity, csp, dimensionality, pick, signal, spectral
+from . import (
+    avalanches,
+    complexity,
+    connectivity,
+    csp,
+    dimensionality,
+    pick,
+    signal,
+    spectral,
+)
+from .avalanches import *
 from .complexity import *
 from .connectivity import *
 from .csp import *
@@ -17,6 +27,7 @@ from .spectral import *
 from .utils import preprocessor_as_feature
 
 __all__ = [
+    *avalanches.__all__,
     *complexity.__all__,
     *connectivity.__all__,
     *csp.__all__,

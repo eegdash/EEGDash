@@ -1,3 +1,10 @@
+import inspect
+
+import pytest
+
+from eegdash.features.decorators import channel_pairer_undirected, wraps
+
+
 def test_bivariate_feature():
     """Test bivariate_feature creates BivariateFeature (not directed)."""
     from eegdash.features.decorators import bivariate_feature
@@ -78,3 +85,108 @@ def test_preprocessor_output_type_rejects_non_concrete_output_types():
     for bad in (int, BasePreprocessorOutputType, "signal"):
         with pytest.raises(ValueError, match="concrete subclass"):
             preprocessor_output_type(bad)
+
+
+@pytest.mark.parametrize(
+    ("func", "expected_params"),
+    [
+        (lambda x, _metadata: x, ["x", "_metadata", "pairs"]),
+        (lambda x, _metadata, *args: x, ["x", "_metadata", "args", "pairs"]),
+        (
+            lambda pairs, x, *, _metadata: x,
+            ["x", "_metadata", "pairs"],
+        ),
+        (
+            lambda x, /, *, _metadata, eps=1e-15: x,
+            ["x", "_metadata", "eps", "pairs"],
+        ),
+        (
+            lambda x, /, *, _metadata, **kwargs: x,
+            ["x", "_metadata", "pairs", "kwargs"],
+        ),
+    ],
+)
+def test_channel_pairer_signature_insertion(func, expected_params):
+    """channel_pairer inserts keyword-only pairs without corrupting parameter order."""
+    decorated = channel_pairer_undirected(func)
+    sig = inspect.signature(decorated)
+    assert list(sig.parameters) == expected_params
+    assert sig.parameters["pairs"].kind is inspect.Parameter.KEYWORD_ONLY
+
+
+def _sample_mixed(x, /, y, z=1, **kwargs):
+    return x, y, z, kwargs
+
+
+def _sample_empty():
+    return None
+
+
+def _sample_spectral(x, /, *, f_min, f_max, **kwargs):
+    return x, f_min, f_max
+
+
+def test_wraps_add_params_mixed_kinds_and_var_keyword():
+    """wraps(new_args=...) places pos-only, pos-or-kw, and kw-only before **kwargs."""
+    new_args = [
+        {"signature": inspect.Parameter("p", inspect.Parameter.POSITIONAL_ONLY)},
+        {
+            "signature": inspect.Parameter(
+                "req", inspect.Parameter.POSITIONAL_OR_KEYWORD
+            )
+        },
+        {
+            "signature": inspect.Parameter(
+                "a", inspect.Parameter.POSITIONAL_OR_KEYWORD, default=2
+            )
+        },
+        {
+            "signature": inspect.Parameter(
+                "k", inspect.Parameter.KEYWORD_ONLY, default=None
+            )
+        },
+    ]
+    wrapper = wraps(_sample_mixed, new_args=new_args)(
+        lambda *args, **kwargs: _sample_mixed(*args, **kwargs)
+    )
+    sig = inspect.signature(wrapper)
+    assert list(sig.parameters) == ["x", "p", "y", "req", "z", "a", "k", "kwargs"]
+    assert sig.parameters["p"].kind is inspect.Parameter.POSITIONAL_ONLY
+    assert sig.parameters["req"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
+    assert sig.parameters["a"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
+    assert sig.parameters["k"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert sig.parameters["kwargs"].kind is inspect.Parameter.VAR_KEYWORD
+
+
+def test_wraps_add_params_empty_signature_and_same_kind_replacement():
+    """wraps(new_args=...) preserves order on empty signatures and replaces in place."""
+    new_args = [
+        {
+            "signature": inspect.Parameter(
+                "first", inspect.Parameter.KEYWORD_ONLY, default=1
+            )
+        },
+        {
+            "signature": inspect.Parameter(
+                "second", inspect.Parameter.KEYWORD_ONLY, default=2
+            )
+        },
+    ]
+    wrapper = wraps(_sample_empty, new_args=new_args)(
+        lambda *args, **kwargs: _sample_empty()
+    )
+    assert list(inspect.signature(wrapper).parameters) == ["first", "second"]
+
+    replaced = wraps(
+        _sample_spectral,
+        new_args=[
+            {
+                "signature": inspect.Parameter(
+                    "f_min", inspect.Parameter.KEYWORD_ONLY, default=None
+                )
+            }
+        ],
+    )(lambda *args, **kwargs: _sample_spectral(*args, **kwargs))
+    sig = inspect.signature(replaced)
+    assert list(sig.parameters) == ["x", "f_min", "f_max", "kwargs"]
+    assert sig.parameters["f_min"].default is None

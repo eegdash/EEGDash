@@ -75,33 +75,58 @@ def _add_params(wrapper: Callable, wrapped: Callable, new_args: List[dict]) -> C
     # Update the Signature (for help() and introspection)
     sig = inspect.signature(wrapped)
     params = list(sig.parameters.values())
-    args_idx, kwargs_idx = len(params) - 1, len(params) - 1
-    for i, param in enumerate(params):
-        if param.kind == inspect.Parameter.VAR_POSITIONAL:
-            args_idx = i
-        elif param.kind == inspect.Parameter.KEYWORD_ONLY:
-            args_idx = min(args_idx, i)
-        elif param.kind == inspect.Parameter.VAR_POSITIONAL:
-            args_idx = min(args_idx, i)
-            kwargs_idx = i
     for new_param in new_args:
         param = new_param["signature"]
-        param_idx = -1
-        for i, p in enumerate(params):
-            if p.name == param.name:
-                param_idx = i
-                break
-        if param_idx >= 0:
+        param_idx = next((i for i, p in enumerate(params) if p.name == param.name), -1)
+        if param_idx >= 0 and params[param_idx].kind == param.kind:
             params[param_idx] = param
-        elif param.kind in [
-            inspect.Parameter.POSITIONAL_ONLY,
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-        ]:
-            params.insert(args_idx, new_param["signature"])
-            args_idx += 1
+            continue
+        if param_idx >= 0:
+            params.pop(param_idx)
+        if param.kind == inspect.Parameter.POSITIONAL_ONLY:
+            idx = next(
+                (
+                    i
+                    for i, p in enumerate(params)
+                    if p.kind != inspect.Parameter.POSITIONAL_ONLY
+                    or (
+                        param.default is inspect.Parameter.empty
+                        and p.default is not inspect.Parameter.empty
+                    )
+                ),
+                len(params),
+            )
+            params.insert(idx, param)
+        elif param.kind == inspect.Parameter.POSITIONAL_OR_KEYWORD:
+            idx = next(
+                (
+                    i
+                    for i, p in enumerate(params)
+                    if p.kind
+                    in (
+                        inspect.Parameter.VAR_POSITIONAL,
+                        inspect.Parameter.KEYWORD_ONLY,
+                        inspect.Parameter.VAR_KEYWORD,
+                    )
+                    or (
+                        p.kind == inspect.Parameter.POSITIONAL_OR_KEYWORD
+                        and param.default is inspect.Parameter.empty
+                        and p.default is not inspect.Parameter.empty
+                    )
+                ),
+                len(params),
+            )
+            params.insert(idx, param)
         elif param.kind == inspect.Parameter.KEYWORD_ONLY:
-            params.insert(kwargs_idx, new_param["signature"])
-            kwargs_idx += 1
+            idx = next(
+                (
+                    i
+                    for i, p in enumerate(params)
+                    if p.kind == inspect.Parameter.VAR_KEYWORD
+                ),
+                len(params),
+            )
+            params.insert(idx, param)
     wrapper.__signature__ = sig.replace(parameters=params)
 
     # Update the Docstring (Numpydoc Format)

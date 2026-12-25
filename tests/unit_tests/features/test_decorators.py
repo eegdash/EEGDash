@@ -1,4 +1,5 @@
 import inspect
+from types import SimpleNamespace
 
 import pytest
 
@@ -190,3 +191,60 @@ def test_wraps_add_params_empty_signature_and_same_kind_replacement():
     sig = inspect.signature(replaced)
     assert list(sig.parameters) == ["x", "f_min", "f_max", "kwargs"]
     assert sig.parameters["f_min"].default is None
+
+
+def test_wraps_add_params_variadic_insertion():
+    """wraps(new_args=...) inserts VAR_POSITIONAL and VAR_KEYWORD in valid order."""
+    with_kw = wraps(
+        lambda x: x,
+        new_args=[
+            {"signature": inspect.Parameter("kwargs", inspect.Parameter.VAR_KEYWORD)}
+        ],
+    )(lambda *args, **kwargs: None)
+    sig_kw = inspect.signature(with_kw)
+    assert list(sig_kw.parameters) == ["x", "kwargs"]
+    assert sig_kw.parameters["kwargs"].kind is inspect.Parameter.VAR_KEYWORD
+
+    with_both = wraps(
+        lambda x, *, k=1: (x, k),
+        new_args=[
+            {"signature": inspect.Parameter("args", inspect.Parameter.VAR_POSITIONAL)},
+            {"signature": inspect.Parameter("kwargs", inspect.Parameter.VAR_KEYWORD)},
+        ],
+    )(lambda *args, **kwargs: None)
+    sig_both = inspect.signature(with_both)
+    assert list(sig_both.parameters) == ["x", "args", "k", "kwargs"]
+    assert sig_both.parameters["args"].kind is inspect.Parameter.VAR_POSITIONAL
+    assert sig_both.parameters["kwargs"].kind is inspect.Parameter.VAR_KEYWORD
+
+
+@pytest.mark.parametrize(
+    ("func", "kind", "match"),
+    [
+        (
+            lambda x, *args: x,
+            inspect.Parameter.VAR_POSITIONAL,
+            "multiple VAR_POSITIONAL",
+        ),
+        (
+            lambda x, **kwargs: x,
+            inspect.Parameter.VAR_KEYWORD,
+            "multiple VAR_KEYWORD",
+        ),
+    ],
+)
+def test_wraps_add_params_rejects_duplicate_variadic(func, kind, match):
+    """wraps(new_args=...) rejects adding a second *args or **kwargs parameter."""
+    with pytest.raises(ValueError, match=match):
+        wraps(func, new_args=[{"signature": inspect.Parameter("extra", kind)}])(
+            lambda *args, **kwargs: None
+        )
+
+
+def test_wraps_add_params_rejects_unsupported_kind():
+    """wraps(new_args=...) raises ValueError instead of silently dropping bad kinds."""
+    with pytest.raises(ValueError, match="Unsupported parameter kind"):
+        wraps(
+            lambda x: x,
+            new_args=[{"signature": SimpleNamespace(name="bad", kind="invalid")}],
+        )(lambda *args, **kwargs: None)

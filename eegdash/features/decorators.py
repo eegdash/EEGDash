@@ -62,6 +62,21 @@ _WRAPPER_ASSIGNMENTS = [
     "output_type",
     "parent_extractor_type",
 ]
+_PARAM_KIND_ORDER = {
+    inspect.Parameter.POSITIONAL_ONLY: 0,
+    inspect.Parameter.POSITIONAL_OR_KEYWORD: 1,
+    inspect.Parameter.VAR_POSITIONAL: 2,
+    inspect.Parameter.KEYWORD_ONLY: 3,
+    inspect.Parameter.VAR_KEYWORD: 4,
+}
+_POSITIONAL_KINDS = (
+    inspect.Parameter.POSITIONAL_ONLY,
+    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+)
+_VARIADIC_KINDS = (
+    inspect.Parameter.VAR_POSITIONAL,
+    inspect.Parameter.VAR_KEYWORD,
+)
 
 
 def _str_replacer(match: re.Match[str], *, new_entries: str = "") -> str:
@@ -77,56 +92,34 @@ def _add_params(wrapper: Callable, wrapped: Callable, new_args: List[dict]) -> C
     params = list(sig.parameters.values())
     for new_param in new_args:
         param = new_param["signature"]
+        kind_rank = _PARAM_KIND_ORDER.get(param.kind)
+        if kind_rank is None:
+            raise ValueError(f"Unsupported parameter kind: {param.kind!r}")
         param_idx = next((i for i, p in enumerate(params) if p.name == param.name), -1)
         if param_idx >= 0 and params[param_idx].kind == param.kind:
             params[param_idx] = param
             continue
         if param_idx >= 0:
             params.pop(param_idx)
-        if param.kind == inspect.Parameter.POSITIONAL_ONLY:
-            idx = next(
-                (
-                    i
-                    for i, p in enumerate(params)
-                    if p.kind != inspect.Parameter.POSITIONAL_ONLY
-                    or (
-                        param.default is inspect.Parameter.empty
-                        and p.default is not inspect.Parameter.empty
-                    )
-                ),
-                len(params),
-            )
-            params.insert(idx, param)
-        elif param.kind == inspect.Parameter.POSITIONAL_OR_KEYWORD:
-            idx = next(
-                (
-                    i
-                    for i, p in enumerate(params)
-                    if p.kind
-                    in (
-                        inspect.Parameter.VAR_POSITIONAL,
-                        inspect.Parameter.KEYWORD_ONLY,
-                        inspect.Parameter.VAR_KEYWORD,
-                    )
-                    or (
-                        p.kind == inspect.Parameter.POSITIONAL_OR_KEYWORD
-                        and param.default is inspect.Parameter.empty
-                        and p.default is not inspect.Parameter.empty
-                    )
-                ),
-                len(params),
-            )
-            params.insert(idx, param)
-        elif param.kind == inspect.Parameter.KEYWORD_ONLY:
-            idx = next(
-                (
-                    i
-                    for i, p in enumerate(params)
-                    if p.kind == inspect.Parameter.VAR_KEYWORD
-                ),
-                len(params),
-            )
-            params.insert(idx, param)
+        if param.kind in _VARIADIC_KINDS and any(p.kind == param.kind for p in params):
+            raise ValueError(f"multiple {param.kind.name} parameters")
+        is_required_positional = (
+            param.kind in _POSITIONAL_KINDS and param.default is inspect.Parameter.empty
+        )
+        idx = next(
+            (
+                i
+                for i, p in enumerate(params)
+                if _PARAM_KIND_ORDER[p.kind] > kind_rank
+                or (
+                    is_required_positional
+                    and p.kind == param.kind
+                    and p.default is not inspect.Parameter.empty
+                )
+            ),
+            len(params),
+        )
+        params.insert(idx, param)
     wrapper.__signature__ = sig.replace(parameters=params)
 
     # Update the Docstring (Numpydoc Format)

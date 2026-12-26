@@ -1,7 +1,7 @@
 Transfer, Foundation Models, and EEG2025
 ========================================
 
-Seven lessons using recorded EEG, observed targets, and explicit evaluation
+Eight lessons using recorded EEG, observed targets, and explicit evaluation
 boundaries. Challenge examples use small R5 mini participant subsets; their
 scores describe these instructional splits rather than the full leaderboard.
 
@@ -24,3 +24,7 @@ scores describe these instructional splits rather than the full leaderboard.
    (gated weights) to motor imagery vs rest from OpenNeuro ds003810 with
    Braindecode's ``EEGClassifier``: linear probe with early stopping on a CPU,
    full fine-tuning when a GPU is available, runs held out rather than windows.
+8. ``run_76_universal_brain.py`` uses the frozen Universal Brain Model XTiny
+   encoder on resting EEG. Compare a linear probe with relative alpha power
+   and a constant prediction, holding out one of three people at a time.
+   Run it separately with Python 3.12 and ``universal-brain==0.1.1``.

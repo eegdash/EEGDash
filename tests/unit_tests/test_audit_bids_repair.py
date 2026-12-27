@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import warnings
 from pathlib import Path
 
@@ -13,17 +14,18 @@ import mne
 import numpy as np
 import pytest
 from mne_bids import BIDSPath, write_raw_bids
+from tests_support.edf import write_edf
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "audit_bids_repair.py"
 N_TIMES = 25_000  # more than two read chunks
-SUBJECTS = [f"sub-0{i}" for i in range(1, 6)]
+SUBJECTS = [f"sub-0{i}" for i in range(1, 7)]
 
 
 def _write_bids(root):
     """sub-01 is clean, sub-02 has a stale DataFile=, sub-03 lost its .eeg.
 
     sub-04 is a FIF file cut inside its data; sub-05 is that file beside a
-    channels.tsv that native MNE-BIDS refuses.
+    channels.tsv that native MNE-BIDS refuses. sub-06 is an EDF file cut in half.
     """
     pytest.importorskip("pybv")
     info = mne.create_info(["C3", "C4"], 100.0, "eeg")
@@ -54,10 +56,24 @@ def _write_bids(root):
     wrong.with_name("sub-05_task-rest_channels.tsv").write_text(
         "name\ttype\tunits\nX1\tEEG\tV\nX2\tEEG\tV\n"
     )
+    short = write_edf(
+        root / "sub-06" / "eeg" / "sub-06_task-rest_eeg.edf",
+        ["C3", "C4"],
+        sfreq=100,
+        seconds=N_TIMES // 100,
+    )
+    os.truncate(short, short.stat().st_size // 2)
 
 
 def _files(root):
     return {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def _audit(root, output, *options):
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), str(root), "--output", str(output), *options],
+        timeout=300,
+    )
 
 
 def test_native_and_eegdash_read_the_same_recordings(tmp_path):
@@ -66,11 +82,7 @@ def test_native_and_eegdash_read_the_same_recordings(tmp_path):
     before = _files(root)
     output = tmp_path / "audit.csv"
 
-    subprocess.run(
-        [sys.executable, str(SCRIPT), str(root), "--output", str(output)],
-        check=True,
-        timeout=300,
-    )
+    _audit(root, output).check_returncode()
 
     with output.open(newline="") as f:
         rows = {(r["recording"][:6], r["path"]): r for r in csv.DictReader(f)}
@@ -88,7 +100,10 @@ def test_native_and_eegdash_read_the_same_recordings(tmp_path):
         ("sub-04", "eegdash"): "incomplete",  # it crops, then reads without error
         ("sub-05", "native"): "error",
         ("sub-05", "eegdash"): "incomplete",  # no native count to compare with
+        ("sub-06", "native"): "incomplete",
+        ("sub-06", "eegdash"): "incomplete",  # only native MNE says it is cut
     }
+    assert str(Path(tempfile.gettempdir()).resolve()) not in output.read_text()
     assert "OLD.eeg" in rows["sub-02", "native"]["first_error"]
     assert rows["sub-03", "eegdash"]["warnings"]  # EEGDash only logs these
     assert rows["sub-02", "eegdash"]["samples_read"] == str(N_TIMES)

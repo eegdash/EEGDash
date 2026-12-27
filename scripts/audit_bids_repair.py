@@ -11,9 +11,13 @@ Each read uses a temporary copy of the root files and one top-level folder.
 ``not_listed`` (by EEGDash), ``error``, ``not_run`` (no copy, or the process
 ended; rows finished before that stay in ``<CSV stem>.<path>.jsonl``).
 
-A cut file is ``ok`` if a reader takes its length from its size and says
-nothing. Discovery makes the default list, so ``not_listed`` needs
-``--recordings``. ``warnings`` does not keep INFO repair notes.
+A cut warning from either reader marks both rows of a recording. A cut file is
+``ok`` if a reader takes its length from its size and neither reader says so.
+MNE gives its EDF/BDF cut warning also for a whole file whose header record
+count is wrong or -1, so that file is ``incomplete`` too.
+Discovery makes the default list, so ``not_listed`` needs ``--recordings``.
+``warnings`` does not keep INFO repair notes. EEGDash silences MNE's own
+warnings, so an empty cell on its rows does not mean a clean read.
 A successful read shows readability, not signal fidelity.
 """
 
@@ -22,6 +26,7 @@ import csv
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -35,7 +40,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # imports nothing 
 
 CHUNK = 10_000  # samples per get_data call, to bound memory
 # What EEGDash and its readers say when they crop a cut file and read the rest.
-CUT = re.compile(r"truncated (data file|file|eeglab)|meg4 ends inside", re.I)
+CUT = re.compile(
+    r"truncated (data file|file|eeglab)|meg4 ends inside|does not match the file size",
+    re.I,
+)
 PATHS = ("native", "eegdash")
 FIELDS = (
     "recording path outcome samples_read samples_expected "
@@ -58,12 +66,11 @@ def open_eegdash(folder: Path, name: str):
     from eegdash import EEGDashDataset
     from eegdash.local_bids import discover_local_bids_records
 
-    # EEGDashDataset cannot be built empty, so ask its discovery first.
     records = discover_local_bids_records(folder, {"dataset": folder.name})
-    if name not in [record["bids_relpath"] for record in records]:
+    found = [record for record in records if record["bids_relpath"] == name]
+    if not found:
         raise NotListed("not listed by EEGDash local discovery")
-    ds = EEGDashDataset(cache_dir=folder.parent, dataset=folder.name, download=False)
-    return next(r for r in ds.datasets if r.record["bids_relpath"] == name).raw
+    return EEGDashDataset(cache_dir=folder.parent, records=found).datasets[0].raw
 
 
 def digest(folder: Path) -> str:
@@ -129,8 +136,9 @@ def audit_one(open_raw, root: Path, name: str, messages: list[str]) -> dict:
             row["outcome"] = "not_run"
     seen = [str(w.message) for w in caught] + messages
     row["warnings"] = " | ".join(dict.fromkeys(" ".join(m.split()) for m in seen))
-    if row["outcome"] == "ok" and CUT.search(row["warnings"]):
-        row["outcome"] = "incomplete"
+    # The copy's random directory would make two audits of the same data differ.
+    for field in ("first_error", "warnings"):
+        row[field] = row[field].replace(f"{folder.parent}{os.sep}", "")
     return row
 
 
@@ -150,6 +158,39 @@ def run_path(path: str, root: Path, names: list[str], output: Path) -> None:
                 sys.exit("the native process imported eegdash")
             out.write(json.dumps(row) + "\n")
             out.flush()
+
+
+def run_readers(root: Path, names: list[str], output: Path) -> tuple[dict, bool]:
+    """Run each reader in its own process: rows by (name, path), and any failure."""
+    frozen = output.with_suffix(".recordings.txt")
+    frozen.write_text("".join(f"{name}\n" for name in names), encoding="utf-8")
+    rows, failed = {}, False
+    for path in PATHS:
+        result = output.with_suffix(f".{path}.jsonl")
+        result.unlink(missing_ok=True)
+        command = [sys.executable, __file__, str(root), "--path", path]
+        command += ["--recordings", str(frozen), "--output", str(result)]
+        code = subprocess.run(command).returncode
+        failed = failed or code != 0
+        lines = result.read_text("utf-8").splitlines() if result.exists() else []
+        done = {row["recording"]: row for row in map(json.loads, lines)}
+        for name in names:
+            missing = {"recording": name, "path": path, "outcome": "not_run"}
+            missing["first_error"] = f"process exited with code {code}"
+            rows[name, path] = done.get(name, missing)
+    return rows, failed
+
+
+def judge_pair(pair: list[dict]) -> None:
+    """Judge the two rows of one recording by what either reader saw."""
+    # A reader may crop a cut file, so hold both to the larger count. EEGDash
+    # hides MNE's warnings, so a cut warning from one reader counts for both.
+    expected = max(row.get("samples_expected") or 0 for row in pair)
+    cut = any(CUT.search(row.get("warnings") or "") for row in pair)
+    for row in pair:
+        row["samples_expected"] = expected or ""
+        if row["outcome"] == "ok" and (cut or row["samples_read"] < expected):
+            row["outcome"] = "incomplete"
 
 
 def main() -> None:
@@ -179,30 +220,9 @@ def main() -> None:
         run_path(args.path, root, names, args.output)
         return
 
-    frozen = args.output.with_suffix(".recordings.txt")
-    frozen.write_text("".join(f"{name}\n" for name in names), encoding="utf-8")
-    rows, codes = {}, []
-    for path in PATHS:
-        result = args.output.with_suffix(f".{path}.jsonl")
-        result.unlink(missing_ok=True)
-        command = [sys.executable, __file__, str(root), "--path", path]
-        command += ["--recordings", str(frozen), "--output", str(result)]
-        codes.append(subprocess.run(command).returncode)
-        lines = result.read_text("utf-8").splitlines() if result.exists() else []
-        done = {row["recording"]: row for row in map(json.loads, lines)}
-        for name in names:
-            missing = {"recording": name, "path": path, "outcome": "not_run"}
-            missing["first_error"] = f"process exited with code {codes[-1]}"
-            rows[name, path] = done.get(name, missing)
-
-    # A reader may crop a truncated file, so hold both to the larger count.
+    rows, failed = run_readers(root, names, args.output)
     for name in names:
-        pair = [rows[name, path] for path in PATHS]
-        expected = max(row.get("samples_expected") or 0 for row in pair)
-        for row in pair:
-            row["samples_expected"] = expected or ""
-            if row["outcome"] == "ok" and row["samples_read"] < expected:
-                row["outcome"] = "incomplete"
+        judge_pair([rows[name, path] for path in PATHS])
 
     with args.output.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, FIELDS)
@@ -210,7 +230,7 @@ def main() -> None:
         writer.writerows(rows.values())
     for path in PATHS:
         print(path, dict(Counter(rows[name, path]["outcome"] for name in names)))
-    if any(codes) or "not_run" in {row["outcome"] for row in rows.values()}:
+    if failed or "not_run" in {row["outcome"] for row in rows.values()}:
         sys.exit(1)
 
 

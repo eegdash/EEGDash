@@ -163,7 +163,8 @@ docs = [
   "seaborn",
   "moabb",
   "neuralfetch>=0.2",
-  "neuralset>=0.3.1",
+  # The NeuroAI tutorial uses channel_order="per_recording", new in 0.5.0.
+  "neuralset>=0.5.0",
   # Frozen DINOv2 image targets through NeuralSet's public extractor.
   "transformers>=4.44,<5",
   "torchvision",

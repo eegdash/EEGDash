@@ -23,8 +23,8 @@ about 5.6 MB for subject 1, session 0train, run 0.
 # environment; NeuralSet is an additional dependency, not supplied by the base
 # EEGDash interface alone. Its ``Segmenter``, ``EegExtractor`` and dataset
 # collation APIs are used directly. This workflow was exercised with NeuralSet
-# 0.3.1, but that observation does not replace respecting its declared dependency
-# requirements when creating a new environment.
+# 0.5.0 on Python 3.12. It needs NeuralSet 0.5.0 or later: releases up to 0.4.0
+# reject the ``channel_order="per_recording"`` value used below.
 #
 # Keep about 6 MB of signal cache and allow CPU processing. The goal is equality
 # of recorded voltages across library boundaries, not a decoding score. No model
@@ -34,6 +34,7 @@ about 5.6 MB for subject 1, session 0train, run 0.
 from datetime import datetime, timezone
 
 import matplotlib.pyplot as plt
+import mne
 import numpy as np
 import pandas as pd
 import neuralset as ns
@@ -134,18 +135,19 @@ labels = metadata["target"].to_numpy()
 # Only those rows trigger segments. They do not themselves provide EEG: the
 # ``EegExtractor`` reads the signal named by the recording event.
 #
-# The extractor uses the native sampling frequency, original channel order and
-# ``scaler=None`` because a boundary check must not introduce a new signal
-# transform. ``prepare()`` prepares the extractor's data before iteration.
+# The extractor uses the native sampling frequency and ``scaler=None`` because a
+# boundary check must not introduce a new signal transform. With
+# ``channel_order="per_recording"``, output row *i* is the recording's *i*-th
+# picked channel. ``prepare()`` prepares the extractor's data before iteration.
 
-recording_event = Eeg(
+recording = Eeg(
     filepath=str(raw.filenames[0]),
     start=0.0,
     duration=raw.n_times / raw.info["sfreq"],
     frequency=raw.info["sfreq"],
     subject="1",
     timeline=timeline,
-).to_dict()
+)
 anchors = pd.DataFrame(
     {
         "type": "Stimulus",
@@ -156,7 +158,7 @@ anchors = pd.DataFrame(
     }
 )
 neural_events = ns.events.standardize_events(
-    pd.concat([pd.DataFrame([recording_event]), anchors], ignore_index=True)
+    pd.concat([pd.DataFrame([recording.to_dict()]), anchors], ignore_index=True)
 )
 segmenter = ns.Segmenter(
     trigger_query="type == 'Stimulus'",
@@ -166,7 +168,7 @@ segmenter = ns.Segmenter(
         "eeg": ns.extractors.EegExtractor(
             frequency="native",
             scaler=None,
-            channel_order="original",
+            channel_order="per_recording",
             mne_cpus=1,
         )
     },
@@ -183,11 +185,14 @@ neural_dataset.prepare()
 # ``shuffle=False`` preserves the reference order. Voltages are read from
 # ``batch.data["eeg"]``, not from an event-mask field.
 #
-# A direct MNE sample slice checks the first window only. This bounded check
-# is not a claim that every export value has been verified. The printed match
-# uses relative tolerance ``1e-6`` and absolute tolerance ``1e-12`` volts to allow
-# float32 conversion without hiding millivolt/microvolt mistakes, reordered
-# channels or sample shifts.
+# Direct MNE sample slices check the first, middle and last windows. Each window
+# must start at its NeuralSet segment's sample, a whole number of windows after
+# an MNE annotation onset. The tensor carries no channel names, so the names
+# compared are those of the file NeuralSet reads, and the voltage rows check
+# their order. The relative tolerance ``1e-6`` and absolute tolerance ``1e-12``
+# volts allow float32 conversion without hiding millivolt/microvolt mistakes,
+# reordered channels or sample shifts. Three windows do not verify every export
+# value.
 
 loader = DataLoader(
     neural_dataset,
@@ -197,13 +202,21 @@ loader = DataLoader(
     collate_fn=neural_dataset.collate_fn,
 )
 restored = np.concatenate([batch.data["eeg"].numpy() for batch in loader])
-# Independently compare the first window with MNE's sample slice.
-start = int(metadata.iloc[0]["i_start_in_trial"])
-expected = raw.get_data(picks="eeg", start=start, stop=start + 500)
-print(
-    "First-window voltage match:",
-    np.allclose(restored[0], expected, rtol=1e-6, atol=1e-12),
+# Independently compare three windows with MNE's sample slices.
+assert recording.read().pick("data").ch_names == raw.ch_names
+assert restored.shape == (len(metadata), len(raw.ch_names), 500)
+mne_events, _ = mne.events_from_annotations(
+    raw, {"left_hand": 0, "right_hand": 1}, verbose=False
 )
+trial_onsets = mne_events[:, 0] - raw.first_samp
+for i in (0, len(restored) // 2, len(restored) - 1):
+    window = metadata.iloc[i]
+    start = int(window["i_start_in_trial"])
+    assert start - 500 * window["i_window_in_trial"] in trial_onsets
+    assert round(neural_dataset.segments[i].start * raw.info["sfreq"]) == start
+    expected = raw.get_data(start=start, stop=start + 500)
+    np.testing.assert_allclose(restored[i], expected, rtol=1e-6, atol=1e-12)
+print("First, middle and last windows match the MNE slices.")
 print("NeuralSet voltage tensor (windows, channels, samples):", restored.shape)
 print("Observed class counts:", np.unique(labels, return_counts=True))
 np.savez(
@@ -226,6 +239,8 @@ print("Export:", output_dir)
 # %%
 fig, axes = plt.subplots(2, 1, figsize=(7, 4), sharex=True)
 times = np.arange(500) / raw.info["sfreq"]
+first = int(metadata.iloc[0]["i_start_in_trial"])
+expected = raw.get_data(start=first, stop=first + 500)
 axes[0].plot(times, expected[0] * 1e6, label="MNE voltage")
 axes[0].plot(times, restored[0, 0] * 1e6, "--", label="NeuralSet → DataLoader")
 axes[0].set(ylabel="C3 (µV)")

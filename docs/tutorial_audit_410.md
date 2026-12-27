@@ -60,7 +60,7 @@ Every row below was reviewed and executed on real data. An unchanged API path me
 | 71 cross-task transfer | EEGClassifier/EEGRegressor replace a custom training function; observed reaction time, auxiliary cue labels, head replacement and disjoint participants. |
 | 72 subject-invariant regression | EEGDash spectral functions on recorded challenge EEG; phenotype joins, participant rows, physical band power and subject-independent evaluation versus proven invariance. |
 | 73 pretrained model | Real pinned CBraMod checkpoint and EEGPrep resampling; source event/date preservation, patch/head dimensions, frozen state and validation-only selection. |
-| 74 NeuroAI interop | EEGDash voltages enter actual NeuralSet Segmenter/EegExtractor/DataLoader; native sampling, event origins and independent all-window numerical verification. |
+| 74 NeuroAI interop | EEGDash voltages enter actual NeuralSet Segmenter/EegExtractor/DataLoader; native sampling, event origins and independent numerical verification of the first, middle and last windows. |
 | Applied age | Original HBN + EEGPrep drift/resampling + EEGDash feature tables; observed ages, participant aggregation, leave-one-out MAE and training-mean baseline. |
 | Applied sex | Same public preparation/features; observed categories, one row per participant and the limits of a six-person cohort. |
 | Applied p-factor features | Same native feature workflow with observed phenotype scores; aligned participant metadata, released-score units and baseline comparison. |

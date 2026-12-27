@@ -12,11 +12,13 @@ Each read uses a temporary copy of the root files and one top-level folder.
 ended; rows finished before that stay in ``<CSV stem>.<path>.jsonl``).
 
 A warning from either reader for a cut file or a missing split marks both rows
-of a recording. A cut file is ``ok`` if a reader takes its length from its size
-and neither reader says so. MNE gives its EDF/BDF cut warning also for a whole
-file whose header record count is wrong or -1, so that file is ``incomplete``
-too, as is a FIF file that lost only its end tags. EEGDash can drop the samples
-that not all MEF channels have and keep ``ok``; its ``warnings`` cell says so.
+of a recording. Cut detection depends on the readers' own messages (``CUT``),
+so a message that is not known there can be missed. A cut file is ``ok`` if a
+reader takes its length from its size and neither reader says so. MNE gives its
+EDF/BDF cut warning also for a whole file whose header record count is wrong or
+-1, so that file is ``incomplete`` too, as is a FIF file that lost only its end
+tags. EEGDash can drop the samples that not all MEF channels have and keep
+``ok``; its ``warnings`` cell says so.
 A dangling link or git-annex pointer text is no data and is not copied.
 Discovery makes the default list and leaves out a dangling recording, so
 ``--recordings`` is needed to account for one and to get ``not_listed``.

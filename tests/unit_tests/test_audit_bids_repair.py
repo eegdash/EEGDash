@@ -1,0 +1,76 @@
+"""scripts/audit_bids_repair.py, run as its users run it."""
+
+import csv
+import re
+import subprocess
+import sys
+import warnings
+from pathlib import Path
+
+import mne
+import numpy as np
+import pytest
+from mne_bids import BIDSPath, write_raw_bids
+
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "audit_bids_repair.py"
+N_TIMES = 25_000  # more than two read chunks
+
+
+def _write_bids(root):
+    """sub-01 is clean, sub-02 has a stale DataFile=, sub-03 lost its .eeg."""
+    pytest.importorskip("pybv")
+    info = mne.create_info(["C3", "C4"], 100.0, "eeg")
+    data = np.random.default_rng(0).standard_normal((2, N_TIMES)) * 1e-5
+    for subject in ("01", "02", "03"):
+        path = BIDSPath(subject=subject, task="rest", datatype="eeg", root=root)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            write_raw_bids(
+                mne.io.RawArray(data, info, verbose="ERROR"),
+                path,
+                format="BrainVision",
+                allow_preload=True,
+                verbose="ERROR",
+            )
+    stale = root / "sub-02" / "eeg" / "sub-02_task-rest_eeg.vhdr"
+    stale.write_text(re.sub("DataFile=.*", "DataFile=OLD.eeg", stale.read_text()))
+    (root / "sub-03" / "eeg" / "sub-03_task-rest_eeg.eeg").unlink()
+
+
+def _files(root):
+    return {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def test_native_and_eegdash_read_the_same_recordings(tmp_path):
+    root = tmp_path / "ds-audit"
+    _write_bids(root)
+    before = _files(root)
+    output = tmp_path / "audit.csv"
+
+    subprocess.run(
+        [sys.executable, str(SCRIPT), str(root), "--output", str(output)],
+        check=True,
+        timeout=300,
+    )
+
+    with output.open(newline="") as f:
+        rows = {(r["recording"][:6], r["path"]): r for r in csv.DictReader(f)}
+    # The defect is recovered by EEGDash's compatibility layer, which only the
+    # EEGDash path has; no error policy makes native MNE-BIDS read it. The lost
+    # data file stays unread on both paths.
+    assert {key: row["outcome"] for key, row in rows.items()} == {
+        ("sub-01", "native"): "ok",
+        ("sub-02", "native"): "error",
+        ("sub-03", "native"): "error",
+        ("sub-01", "eegdash"): "ok",
+        ("sub-02", "eegdash"): "ok",
+        ("sub-03", "eegdash"): "error",
+    }
+    assert "OLD.eeg" in rows["sub-02", "native"]["first_error"]
+    assert rows["sub-02", "eegdash"]["samples_read"] == str(N_TIMES)
+    for subject in ("sub-01", "sub-02", "sub-03"):
+        native, eegdash = rows[subject, "native"], rows[subject, "eegdash"]
+        assert native["input_sha256"] == eegdash["input_sha256"] != ""
+    assert _files(root) == before
+    frozen = output.with_suffix(".recordings.txt").read_text().split()
+    assert [name[:6] for name in frozen] == ["sub-01", "sub-02", "sub-03"]

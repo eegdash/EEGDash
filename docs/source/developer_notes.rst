@@ -302,6 +302,18 @@ Checks for missing mandatory fields, invalid storage URLs, empty datasets, and Z
      --database eegdash \
      --only-datasets
 
+Reader audit
+------------
+
+To compare native MNE-BIDS reads with EEGDash reads of a local dataset, run:
+
+.. code-block:: bash
+
+   python scripts/audit_bids_repair.py /path/to/ds000000 --output audit.csv
+
+The script's docstring explains the outcomes. A successful read shows
+readability, not signal fidelity.
+
 CI/CD Workflows
 ---------------
 

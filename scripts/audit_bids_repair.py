@@ -1,172 +1,198 @@
-"""Audit BIDS repair needs across the EEG-DaSh archive.
+"""Compare native MNE-BIDS and EEGDash reads of the same local recordings.
 
-This script checks each dataset for BIDS format violations that the
-eegdash repair system can detect, WITHOUT modifying any data.
-Results are saved as a CSV for inclusion in the paper's Table 2.
+    python scripts/audit_bids_repair.py BIDS_ROOT [--recordings LIST] [--output CSV]
 
-Usage:
-    python scripts/audit_bids_repair.py [--cache-dir ./audit_cache] [--limit 50]
-
-Output:
-    scripts/repair_audit_results.csv — per-dataset repair report
-    scripts/repair_audit_summary.txt — summary statistics for the paper
+``BIDS_ROOT`` is a dataset directory named after its dataset. The list (paths
+in it, one a line) comes from ``--recordings`` or local discovery, and is saved
+as ``<CSV stem>.recordings.txt``. ``mne_bids.read_raw_bids`` reads it in a
+process that never imports EEGDash, ``EEGDashDataset(...).datasets`` in another.
+Each read uses a temporary copy of the root files and one top-level folder.
+``outcome``: ``ok``, ``incomplete`` (stopped or short), ``no_raw``,
+``not_listed`` (by EEGDash), ``error``, ``not_run`` (the process ended).
+A successful read shows readability, not signal fidelity.
 """
-
-from __future__ import annotations
 
 import argparse
+import csv
+import hashlib
+import json
+import logging
+import shutil
+import subprocess
 import sys
+import tempfile
+import warnings
+from collections import Counter
 from pathlib import Path
 
-import pandas as pd
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # imports nothing yet
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from eegdash import EEGDash
-
-# The repair functions still in eegdash and their categories. MNE-BIDS 0.20
-# covers the TSV decimal-comma, n/a padding, NaN-onset, scans acq_time and
-# duplicate-channel repairs that used to be listed here. Stale BrainVision
-# pointers, the EEGLAB data file (own or truncated .fdt) and non-UTF-8 TSVs are
-# handled at read time without a repair (eegdash.io.brainvision, .eeglab, .bids).
-REPAIR_CATEGORIES = {
-    "Structural": [
-        "_repair_channels_tsv",
-        "_repair_participants_tsv_ids",
-    ],
-    "Format-specific": [
-        "_repair_snirf_bids_metadata",
-    ],
-}
+CHUNK = 10_000  # samples per get_data call, to bound memory
+PATHS = ("native", "eegdash")
+FIELDS = (
+    "recording path outcome samples_read samples_expected "
+    "first_error warnings input_sha256 inputs_changed"
+).split()
 
 
-def audit_dataset(dataset_id: str, cache_dir: Path) -> dict:
-    """Try loading a dataset and record which repairs would be triggered.
+class NotListed(Exception):
+    """EEGDash built a dataset without this recording."""
 
-    Returns a dict with:
-        dataset: str
-        loadable_without_repair: bool
-        loadable_with_repair: bool
-        repairs_triggered: list[str]
-        error: str or None
-    """
+
+def open_native(folder: Path, name: str):
+    from mne_bids import get_bids_path_from_fname, read_raw_bids
+
+    bids_path = get_bids_path_from_fname(folder / name, check=False)
+    return read_raw_bids(bids_path.update(root=folder, check=False))
+
+
+def open_eegdash(folder: Path, name: str):
     from eegdash import EEGDashDataset
+    from eegdash.local_bids import discover_local_bids_records
 
-    result = {
-        "dataset": dataset_id,
-        "loadable_without_repair": False,
-        "loadable_with_repair": False,
-        "repairs_triggered": [],
-        "error": None,
-    }
+    # EEGDashDataset cannot be built empty, so ask its discovery first.
+    records = discover_local_bids_records(folder, {"dataset": folder.name})
+    if name not in [record["bids_relpath"] for record in records]:
+        raise NotListed("not listed by EEGDash local discovery")
+    ds = EEGDashDataset(cache_dir=folder.parent, dataset=folder.name, download=False)
+    return next(r for r in ds.datasets if r.record["bids_relpath"] == name).raw
 
-    # Step 1: Try loading WITHOUT repair
-    try:
-        ds = EEGDashDataset(
-            cache_dir=str(cache_dir),
-            dataset=dataset_id,
-            download=True,
-            on_error="raise",
-        )
-        _ = ds[0].raw  # Force actual loading
-        result["loadable_without_repair"] = True
-        result["loadable_with_repair"] = True
-    except Exception as e:
-        result["error"] = str(e)[:200]
 
-    # Step 2: If failed, try WITH repair (default behavior)
-    if not result["loadable_without_repair"]:
+def digest(folder: Path) -> str:
+    """One SHA-256 over the names and contents of every file under ``folder``."""
+    total = hashlib.sha256()
+    for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+        with path.open("rb") as f:
+            content = hashlib.file_digest(f, "sha256").hexdigest()
+        total.update(f"{path.relative_to(folder).as_posix()}\0{content}\n".encode())
+    return total.hexdigest()
+
+
+def copy_inputs(root: Path, name: str, dest: Path) -> None:
+    """Copy the root files and the top-level folder that holds ``name``."""
+    if not (root / name).exists():
+        raise FileNotFoundError(f"{name}: no file (or a dangling link) in BIDS_ROOT")
+    dest.mkdir()
+    for path in root.iterdir():
+        if path.is_file():
+            shutil.copy2(path, dest)
+    top = Path(name).parts[0]
+    if (root / top).is_dir():
+        # A dangling git-annex link is left out: missing file, not a failed copy.
+        dangling = lambda d, names: [n for n in names if not Path(d, n).exists()]  # noqa: E731
+        shutil.copytree(root / top, dest / top, ignore=dangling)
+
+
+def audit_one(open_raw, root: Path, name: str, messages: list[str]) -> dict:
+    """Read one recording from its own copy; every failure becomes a row."""
+    row = dict.fromkeys(FIELDS, "") | {"recording": name, "samples_read": 0}
+    messages.clear()
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        warnings.catch_warnings(record=True) as caught,
+    ):
+        warnings.simplefilter("always", UserWarning)
+        warnings.simplefilter("always", RuntimeWarning)
+        folder = Path(tmp) / root.name
         try:
-            ds = EEGDashDataset(
-                cache_dir=str(cache_dir),
-                dataset=dataset_id,
-                download=True,
-                on_error="warn",
-            )
-            if len(ds) > 0:
-                _ = ds[0].raw
-                result["loadable_with_repair"] = True
-        except Exception:
-            pass
+            copy_inputs(root, name, folder)
+            row["input_sha256"] = digest(folder)
+            raw = open_raw(folder, name)
+            if raw is None:
+                row["outcome"] = "no_raw"
+            else:
+                row["samples_expected"] = int(raw.n_times)  # np.int64 after a crop
+                for start in range(0, raw.n_times, CHUNK):
+                    chunk = raw.get_data(start=start, stop=start + CHUNK)
+                    row["samples_read"] += chunk.shape[1]
+                row["outcome"] = "ok"
+        except NotListed as exc:
+            row["outcome"], row["first_error"] = "not_listed", str(exc)
+        except Exception as exc:
+            row["outcome"] = "incomplete" if row["samples_expected"] else "error"
+            row["first_error"] = " ".join(f"{type(exc).__name__}: {exc}".split())
+        if row["input_sha256"]:
+            row["inputs_changed"] = digest(folder) != row["input_sha256"]
+    seen = [str(w.message) for w in caught] + messages
+    row["warnings"] = " | ".join(dict.fromkeys(" ".join(m.split()) for m in seen))
+    return row
 
-    return result
+
+def run_path(path: str, root: Path, names: list[str], output: Path) -> None:
+    """Child process: audit ``names`` with one reader, a JSON line each."""
+    if path == "eegdash":
+        import eegdash  # noqa: F401  (its import replaces the root log handlers)
+    messages: list[str] = []
+    handler = logging.Handler(logging.WARNING)
+    handler.emit = lambda record: messages.append(record.getMessage())
+    logging.getLogger().addHandler(handler)
+    open_raw = open_native if path == "native" else open_eegdash
+    with output.open("w") as out:
+        for name in names:
+            row = audit_one(open_raw, root, name, messages) | {"path": path}
+            if path == "native" and "eegdash" in sys.modules:
+                sys.exit("the native process imported eegdash")
+            out.write(json.dumps(row) + "\n")
+            out.flush()
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Audit BIDS repair across EEG-DaSh")
-    parser.add_argument("--cache-dir", type=Path, default=Path("./audit_cache"))
-    parser.add_argument("--limit", type=int, default=0, help="Limit datasets (0=all)")
-    parser.add_argument(
-        "--output", type=Path, default=Path("scripts/repair_audit_results.csv")
-    )
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("root", type=Path, help="local BIDS dataset directory")
+    parser.add_argument("--recordings", type=Path, help="file: one path a line")
+    parser.add_argument("--output", type=Path, default=Path("audit_results.csv"))
+    parser.add_argument("--path", choices=PATHS, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    root = args.root.resolve()
 
-    args.cache_dir.mkdir(parents=True, exist_ok=True)
+    if args.recordings:
+        lines = args.recordings.read_text().splitlines()
+        names = list(dict.fromkeys(line.strip() for line in lines if line.strip()))
+    else:
+        from eegdash.local_bids import discover_local_bids_records
 
-    # Get dataset list
-    api = EEGDash()
-    datasets = api.find_datasets()
-    dataset_ids = [d.get("dataset", d.get("dataset_id", "")) for d in datasets]
-    dataset_ids = [d for d in dataset_ids if d]
+        records = discover_local_bids_records(root, {"dataset": root.name})
+        names = sorted(record["bids_relpath"] for record in records)
+    if not names or any(Path(n).is_absolute() or ".." in Path(n).parts for n in names):
+        parser.error("need at least one recording, each a path inside BIDS_ROOT")
 
-    if args.limit > 0:
-        dataset_ids = dataset_ids[: args.limit]
+    if args.path:
+        run_path(args.path, root, names, args.output)
+        return
 
-    print(f"Auditing {len(dataset_ids)} datasets...")
-    results = []
+    frozen = args.output.with_suffix(".recordings.txt")
+    frozen.write_text("".join(f"{name}\n" for name in names))
+    rows, codes = {}, []
+    with tempfile.TemporaryDirectory() as tmp:
+        for path in PATHS:
+            result = Path(tmp) / f"{path}.jsonl"
+            command = [sys.executable, __file__, str(root), "--path", path]
+            command += ["--recordings", str(frozen), "--output", str(result)]
+            codes.append(subprocess.run(command).returncode)
+            lines = result.read_text().splitlines() if result.exists() else []
+            done = {row["recording"]: row for row in map(json.loads, lines)}
+            for name in names:
+                missing = {"recording": name, "path": path, "outcome": "not_run"}
+                missing["first_error"] = f"process exited with code {codes[-1]}"
+                rows[name, path] = done.get(name, missing)
 
-    for i, ds_id in enumerate(dataset_ids):
-        print(f"  [{i + 1}/{len(dataset_ids)}] {ds_id}...", end=" ", flush=True)
-        try:
-            r = audit_dataset(ds_id, args.cache_dir)
-            results.append(r)
-            status = (
-                "OK"
-                if r["loadable_without_repair"]
-                else ("REPAIRED" if r["loadable_with_repair"] else "FAILED")
-            )
-            print(status)
-        except Exception as e:
-            print(f"ERROR: {e}")
-            results.append(
-                {
-                    "dataset": ds_id,
-                    "loadable_without_repair": False,
-                    "loadable_with_repair": False,
-                    "repairs_triggered": [],
-                    "error": str(e)[:200],
-                }
-            )
+    # A reader may crop a truncated file, so hold both to the larger count.
+    for name in names:
+        pair = [rows[name, path] for path in PATHS]
+        expected = max(row.get("samples_expected") or 0 for row in pair)
+        for row in pair:
+            row["samples_expected"] = expected or ""
+            if row["outcome"] == "ok" and row["samples_read"] < expected:
+                row["outcome"] = "incomplete"
 
-    # Save results
-    df = pd.DataFrame(results)
-    df.to_csv(args.output, index=False)
-    print(f"\nResults saved to {args.output}")
-
-    # Summary
-    n_total = len(df)
-    n_ok = df["loadable_without_repair"].sum()
-    n_repaired = df["loadable_with_repair"].sum() - n_ok
-    n_failed = n_total - n_ok - n_repaired
-
-    summary = f"""
-=== BIDS REPAIR AUDIT SUMMARY ===
-Total datasets audited: {n_total}
-Loadable without repair: {n_ok} ({100 * n_ok / n_total:.1f}%)
-Loadable after repair:   {n_ok + n_repaired} ({100 * (n_ok + n_repaired) / n_total:.1f}%)
-Needed repair:           {n_repaired} ({100 * n_repaired / n_total:.1f}%)
-Failed even with repair: {n_failed} ({100 * n_failed / n_total:.1f}%)
-
-These numbers go into:
-- Figure repair_impact panel (b): before={100 * n_ok / n_total:.0f}%, after={100 * (n_ok + n_repaired) / n_total:.0f}%
-- Table 2: "N datasets" column (requires per-function breakdown)
-- Technical Validation section text
-"""
-    print(summary)
-
-    summary_path = args.output.with_suffix(".txt")
-    summary_path.write_text(summary)
-    print(f"Summary saved to {summary_path}")
+    with args.output.open("w", newline="") as f:
+        writer = csv.DictWriter(f, FIELDS)
+        writer.writeheader()
+        writer.writerows(rows.values())
+    for path in PATHS:
+        print(path, dict(Counter(rows[name, path]["outcome"] for name in names)))
+    if any(codes):
+        sys.exit(1)
 
 
 if __name__ == "__main__":

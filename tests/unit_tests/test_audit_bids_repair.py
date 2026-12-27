@@ -1,6 +1,7 @@
 """scripts/audit_bids_repair.py, run as its users run it."""
 
 import csv
+import os
 import re
 import subprocess
 import sys
@@ -17,7 +18,10 @@ N_TIMES = 25_000  # more than two read chunks
 
 
 def _write_bids(root):
-    """sub-01 is clean, sub-02 has a stale DataFile=, sub-03 lost its .eeg."""
+    """sub-01 is clean, sub-02 has a stale DataFile=, sub-03 lost its .eeg.
+
+    sub-04 is a FIF file cut inside its data.
+    """
     pytest.importorskip("pybv")
     info = mne.create_info(["C3", "C4"], 100.0, "eeg")
     data = np.random.default_rng(0).standard_normal((2, N_TIMES)) * 1e-5
@@ -35,6 +39,12 @@ def _write_bids(root):
     stale = root / "sub-02" / "eeg" / "sub-02_task-rest_eeg.vhdr"
     stale.write_text(re.sub("DataFile=.*", "DataFile=OLD.eeg", stale.read_text()))
     (root / "sub-03" / "eeg" / "sub-03_task-rest_eeg.eeg").unlink()
+    cut = root / "sub-04" / "eeg" / "sub-04_task-rest_eeg.fif"
+    cut.parent.mkdir(parents=True)
+    mne.io.RawArray(data, info, verbose="ERROR").save(
+        cut, buffer_size_sec=10.0, verbose="ERROR"
+    )
+    os.truncate(cut, cut.stat().st_size - 100_000)
 
 
 def _files(root):
@@ -65,12 +75,15 @@ def test_native_and_eegdash_read_the_same_recordings(tmp_path):
         ("sub-01", "eegdash"): "ok",
         ("sub-02", "eegdash"): "ok",
         ("sub-03", "eegdash"): "error",
+        ("sub-04", "native"): "incomplete",
+        ("sub-04", "eegdash"): "incomplete",  # it crops, then reads without error
     }
     assert "OLD.eeg" in rows["sub-02", "native"]["first_error"]
+    assert rows["sub-03", "eegdash"]["warnings"]  # EEGDash only logs these
     assert rows["sub-02", "eegdash"]["samples_read"] == str(N_TIMES)
-    for subject in ("sub-01", "sub-02", "sub-03"):
+    for subject in ("sub-01", "sub-02", "sub-03", "sub-04"):
         native, eegdash = rows[subject, "native"], rows[subject, "eegdash"]
         assert native["input_sha256"] == eegdash["input_sha256"] != ""
     assert _files(root) == before
     frozen = output.with_suffix(".recordings.txt").read_text().split()
-    assert [name[:6] for name in frozen] == ["sub-01", "sub-02", "sub-03"]
+    assert [name[:6] for name in frozen] == ["sub-01", "sub-02", "sub-03", "sub-04"]

@@ -8,7 +8,8 @@ as ``<CSV stem>.recordings.txt``. ``mne_bids.read_raw_bids`` reads it in a
 process that never imports EEGDash, ``EEGDashDataset(...).datasets`` in another.
 Each read uses a temporary copy of the root files and one top-level folder.
 ``outcome``: ``ok``, ``incomplete`` (stopped or short), ``no_raw``,
-``not_listed`` (by EEGDash), ``error``, ``not_run`` (the process ended).
+``not_listed`` (by EEGDash), ``error``, ``not_run`` (no copy, or the process
+ended; rows finished before that stay in ``<CSV stem>.<path>.jsonl``).
 A successful read shows readability, not signal fidelity.
 """
 
@@ -42,8 +43,8 @@ class NotListed(Exception):
 def open_native(folder: Path, name: str):
     from mne_bids import get_bids_path_from_fname, read_raw_bids
 
-    bids_path = get_bids_path_from_fname(folder / name, check=False)
-    return read_raw_bids(bids_path.update(root=folder, check=False))
+    # The inferred root also serves files under sourcedata/ or derivatives/.
+    return read_raw_bids(get_bids_path_from_fname(folder / name, check=False))
 
 
 def open_eegdash(folder: Path, name: str):
@@ -70,6 +71,8 @@ def digest(folder: Path) -> str:
 
 def copy_inputs(root: Path, name: str, dest: Path) -> None:
     """Copy the root files and the top-level folder that holds ``name``."""
+    # shortcut: one copy per read, so cost grows with the square of the runs in
+    # a top-level folder; reuse an unchanged copy if a large subject needs it.
     if not (root / name).exists():
         raise FileNotFoundError(f"{name}: no file (or a dangling link) in BIDS_ROOT")
     dest.mkdir()
@@ -93,7 +96,7 @@ def audit_one(open_raw, root: Path, name: str, messages: list[str]) -> dict:
     ):
         warnings.simplefilter("always", UserWarning)
         warnings.simplefilter("always", RuntimeWarning)
-        folder = Path(tmp) / root.name
+        folder = Path(tmp).resolve() / root.name  # discovery rejects a linked TMPDIR
         try:
             copy_inputs(root, name, folder)
             row["input_sha256"] = digest(folder)
@@ -105,7 +108,7 @@ def audit_one(open_raw, root: Path, name: str, messages: list[str]) -> dict:
                 for start in range(0, raw.n_times, CHUNK):
                     chunk = raw.get_data(start=start, stop=start + CHUNK)
                     row["samples_read"] += chunk.shape[1]
-                row["outcome"] = "ok"
+                row["outcome"] = "ok" if row["samples_read"] else "incomplete"
         except NotListed as exc:
             row["outcome"], row["first_error"] = "not_listed", str(exc)
         except Exception as exc:
@@ -113,6 +116,8 @@ def audit_one(open_raw, root: Path, name: str, messages: list[str]) -> dict:
             row["first_error"] = " ".join(f"{type(exc).__name__}: {exc}".split())
         if row["input_sha256"]:
             row["inputs_changed"] = digest(folder) != row["input_sha256"]
+        else:
+            row["outcome"] = "not_run"
     seen = [str(w.message) for w in caught] + messages
     row["warnings"] = " | ".join(dict.fromkeys(" ".join(m.split()) for m in seen))
     return row
@@ -121,13 +126,13 @@ def audit_one(open_raw, root: Path, name: str, messages: list[str]) -> dict:
 def run_path(path: str, root: Path, names: list[str], output: Path) -> None:
     """Child process: audit ``names`` with one reader, a JSON line each."""
     if path == "eegdash":
-        import eegdash  # noqa: F401  (its import replaces the root log handlers)
+        import eegdash.logging  # noqa: F401  (replaces the root log handlers)
     messages: list[str] = []
     handler = logging.Handler(logging.WARNING)
     handler.emit = lambda record: messages.append(record.getMessage())
     logging.getLogger().addHandler(handler)
     open_raw = open_native if path == "native" else open_eegdash
-    with output.open("w") as out:
+    with output.open("w", encoding="utf-8") as out:
         for name in names:
             row = audit_one(open_raw, root, name, messages) | {"path": path}
             if path == "native" and "eegdash" in sys.modules:
@@ -146,8 +151,9 @@ def main() -> None:
     root = args.root.resolve()
 
     if args.recordings:
-        lines = args.recordings.read_text().splitlines()
-        names = list(dict.fromkeys(line.strip() for line in lines if line.strip()))
+        lines = args.recordings.read_text(encoding="utf-8").splitlines()
+        names = [Path(line.strip()).as_posix() for line in lines if line.strip()]
+        names = list(dict.fromkeys(names))
     else:
         from eegdash.local_bids import discover_local_bids_records
 
@@ -161,20 +167,20 @@ def main() -> None:
         return
 
     frozen = args.output.with_suffix(".recordings.txt")
-    frozen.write_text("".join(f"{name}\n" for name in names))
+    frozen.write_text("".join(f"{name}\n" for name in names), encoding="utf-8")
     rows, codes = {}, []
-    with tempfile.TemporaryDirectory() as tmp:
-        for path in PATHS:
-            result = Path(tmp) / f"{path}.jsonl"
-            command = [sys.executable, __file__, str(root), "--path", path]
-            command += ["--recordings", str(frozen), "--output", str(result)]
-            codes.append(subprocess.run(command).returncode)
-            lines = result.read_text().splitlines() if result.exists() else []
-            done = {row["recording"]: row for row in map(json.loads, lines)}
-            for name in names:
-                missing = {"recording": name, "path": path, "outcome": "not_run"}
-                missing["first_error"] = f"process exited with code {codes[-1]}"
-                rows[name, path] = done.get(name, missing)
+    for path in PATHS:
+        result = args.output.with_suffix(f".{path}.jsonl")
+        result.unlink(missing_ok=True)
+        command = [sys.executable, __file__, str(root), "--path", path]
+        command += ["--recordings", str(frozen), "--output", str(result)]
+        codes.append(subprocess.run(command).returncode)
+        lines = result.read_text("utf-8").splitlines() if result.exists() else []
+        done = {row["recording"]: row for row in map(json.loads, lines)}
+        for name in names:
+            missing = {"recording": name, "path": path, "outcome": "not_run"}
+            missing["first_error"] = f"process exited with code {codes[-1]}"
+            rows[name, path] = done.get(name, missing)
 
     # A reader may crop a truncated file, so hold both to the larger count.
     for name in names:
@@ -185,13 +191,13 @@ def main() -> None:
             if row["outcome"] == "ok" and row["samples_read"] < expected:
                 row["outcome"] = "incomplete"
 
-    with args.output.open("w", newline="") as f:
+    with args.output.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, FIELDS)
         writer.writeheader()
         writer.writerows(rows.values())
     for path in PATHS:
         print(path, dict(Counter(rows[name, path]["outcome"] for name in names)))
-    if any(codes):
+    if any(codes) or "not_run" in {row["outcome"] for row in rows.values()}:
         sys.exit(1)
 
 

@@ -18,7 +18,7 @@ from tests_support.edf import write_edf
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "audit_bids_repair.py"
 N_TIMES = 25_000  # more than two read chunks
-SUBJECTS = [f"sub-0{i}" for i in range(1, 8)]
+SUBJECTS = [f"sub-0{i}" for i in range(1, 9)]
 
 
 def _write_bids(root):
@@ -26,7 +26,8 @@ def _write_bids(root):
 
     sub-04 is a FIF file cut inside its data; sub-05 is that file beside a
     channels.tsv that native MNE-BIDS refuses. sub-06 is an EDF file cut in half.
-    sub-07 is a split FIF that lost its second part.
+    sub-07 is a split FIF that lost its second part; sub-08 is a FIF file cut
+    between two data buffers, which reads to the end of what is left.
     """
     pytest.importorskip("pybv")
     info = mne.create_info(["C3", "C4"], 100.0, "eeg")
@@ -75,6 +76,14 @@ def _write_bids(root):
         verbose="ERROR",
     )
     split.with_name("sub-07_task-rest_split-02_eeg.fif").unlink()
+    short_fif = root / "sub-08" / "eeg" / "sub-08_task-rest_eeg.fif"
+    short_fif.parent.mkdir(parents=True)
+    mne.io.RawArray(data, info, verbose="ERROR").save(
+        short_fif, buffer_size_sec=10.0, verbose="ERROR"
+    )
+    # The file directory gives where each tag starts; end before the 14th.
+    tags = mne.io.read_raw_fif(short_fif, verbose="ERROR")._raw_extras[0]["ent"]
+    os.truncate(short_fif, tags[13].pos)
 
 
 def _files(root):
@@ -117,6 +126,8 @@ def test_native_and_eegdash_read_the_same_recordings(tmp_path):
         ("sub-06", "eegdash"): "incomplete",  # only native MNE says it is cut
         ("sub-07", "native"): "incomplete",
         ("sub-07", "eegdash"): "incomplete",
+        ("sub-08", "native"): "incomplete",
+        ("sub-08", "eegdash"): "incomplete",
     }
     assert str(Path(tempfile.gettempdir()).resolve()) not in output.read_text()
     assert "OLD.eeg" in rows["sub-02", "native"]["first_error"]

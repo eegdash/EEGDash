@@ -114,6 +114,8 @@ jobs:
         run: python -m pytest -q tests/unit_tests/test_eeg2026_gallery.py
 
       - name: Check the NeuralSet tutorial's window contract
+        # Pull requests only: a new NeuralSet release must not stop the deploy (#539).
+        if: github.event_name == 'pull_request'
         run: python -m pytest -q tests/unit_tests/test_tutorial_revision.py -k neuralset
 
       - name: Check the Corpus pages' renderer and data copy

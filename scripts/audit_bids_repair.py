@@ -11,11 +11,13 @@ Each read uses a temporary copy of the root files and one top-level folder.
 ``not_listed`` (by EEGDash), ``error``, ``not_run`` (no copy, or the process
 ended; rows finished before that stay in ``<CSV stem>.<path>.jsonl``).
 
-A cut warning from either reader marks both rows of a recording. A cut file is
-``ok`` if a reader takes its length from its size and neither reader says so.
-MNE gives its EDF/BDF cut warning also for a whole file whose header record
-count is wrong or -1, so that file is ``incomplete`` too.
-Discovery makes the default list, so ``not_listed`` needs ``--recordings``.
+A warning from either reader for a cut file or a missing split marks both rows
+of a recording. A cut file is ``ok`` if a reader takes its length from its size
+and neither reader says so. MNE gives its EDF/BDF cut warning also for a whole
+file whose header record count is wrong or -1, so that file is ``incomplete``
+too. A dangling link or git-annex pointer text is no data and is not copied.
+Discovery makes the default list and leaves out a dangling recording, so
+``--recordings`` is needed to account for one and to get ``not_listed``.
 ``warnings`` does not keep INFO repair notes. EEGDash silences MNE's own
 warnings, so an empty cell on its rows does not mean a clean read.
 A successful read shows readability, not signal fidelity.
@@ -39,9 +41,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # imports nothing yet
 
 CHUNK = 10_000  # samples per get_data call, to bound memory
-# What EEGDash and its readers say when they crop a cut file and read the rest.
+# What EEGDash and its readers say when they read the rest of a cut recording.
 CUT = re.compile(
-    r"truncated (data file|file|eeglab)|meg4 ends inside|does not match the file size",
+    r"truncated (data file|file|eeglab)|meg4 ends inside|does not match the file size"
+    r"|next file .+ does not exist|reading the splits present",
     re.I,
 )
 PATHS = ("native", "eegdash")
@@ -59,7 +62,9 @@ def open_native(folder: Path, name: str):
     from mne_bids import get_bids_path_from_fname, read_raw_bids
 
     # The inferred root also serves files under sourcedata/ or derivatives/.
-    return read_raw_bids(get_bids_path_from_fname(folder / name, check=False))
+    path = get_bids_path_from_fname(folder / name, check=False)
+    # The user's MNE log level must not hide the warning that a file is cut.
+    return read_raw_bids(path, verbose="WARNING")
 
 
 def open_eegdash(folder: Path, name: str):
@@ -83,21 +88,28 @@ def digest(folder: Path) -> str:
     return total.hexdigest()
 
 
+def has_content(path: Path) -> bool:
+    """False for a dangling link, or git-annex pointer text in place of data."""
+    if path.is_file() and path.stat().st_size < 512:
+        return b"/annex/objects/" not in path.read_bytes()
+    return path.exists()
+
+
 def copy_inputs(root: Path, name: str, dest: Path) -> None:
     """Copy the root files and the top-level folder that holds ``name``."""
     # shortcut: one copy per read, so cost grows with the square of the runs in
     # a top-level folder; reuse an unchanged copy if a large subject needs it.
-    if not (root / name).exists():
-        raise FileNotFoundError(f"{name}: no file (or a dangling link) in BIDS_ROOT")
+    if not has_content(root / name):
+        raise FileNotFoundError(f"{name}: no file or no content in BIDS_ROOT")
     dest.mkdir()
     for path in root.iterdir():
         if path.is_file():
             shutil.copy2(path, dest)
     top = Path(name).parts[0]
     if (root / top).is_dir():
-        # A dangling git-annex link is left out: missing file, not a failed copy.
-        dangling = lambda d, names: [n for n in names if not Path(d, n).exists()]  # noqa: E731
-        shutil.copytree(root / top, dest / top, ignore=dangling)
+        # Unfetched git-annex files are left out: missing, not a failed copy.
+        absent = lambda d, names: [n for n in names if not has_content(Path(d, n))]  # noqa: E731
+        shutil.copytree(root / top, dest / top, ignore=absent)
 
 
 def audit_one(open_raw, root: Path, name: str, messages: list[str]) -> dict:

@@ -18,14 +18,15 @@ from tests_support.edf import write_edf
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "audit_bids_repair.py"
 N_TIMES = 25_000  # more than two read chunks
-SUBJECTS = [f"sub-0{i}" for i in range(1, 7)]
+SUBJECTS = [f"sub-0{i}" for i in range(1, 8)]
 
 
 def _write_bids(root):
-    """sub-01 is clean, sub-02 has a stale DataFile=, sub-03 lost its .eeg.
+    """sub-01 is clean, sub-02 has a stale DataFile=, sub-03 has an unfetched .eeg.
 
     sub-04 is a FIF file cut inside its data; sub-05 is that file beside a
     channels.tsv that native MNE-BIDS refuses. sub-06 is an EDF file cut in half.
+    sub-07 is a split FIF that lost its second part.
     """
     pytest.importorskip("pybv")
     info = mne.create_info(["C3", "C4"], 100.0, "eeg")
@@ -43,7 +44,8 @@ def _write_bids(root):
             )
     stale = root / "sub-02" / "eeg" / "sub-02_task-rest_eeg.vhdr"
     stale.write_text(re.sub("DataFile=.*", "DataFile=OLD.eeg", stale.read_text()))
-    (root / "sub-03" / "eeg" / "sub-03_task-rest_eeg.eeg").unlink()
+    pointer = root / "sub-03" / "eeg" / "sub-03_task-rest_eeg.eeg"
+    pointer.write_text("/annex/objects/MD5E-s200000--0.eeg\n")  # not the samples
     cut = root / "sub-04" / "eeg" / "sub-04_task-rest_eeg.fif"
     cut.parent.mkdir(parents=True)
     mne.io.RawArray(data, info, verbose="ERROR").save(
@@ -63,6 +65,16 @@ def _write_bids(root):
         seconds=N_TIMES // 100,
     )
     os.truncate(short, short.stat().st_size // 2)
+    split = root / "sub-07" / "eeg" / "sub-07_task-rest_eeg.fif"
+    split.parent.mkdir(parents=True)
+    mne.io.RawArray(data, info, verbose="ERROR").save(
+        split,
+        buffer_size_sec=10.0,
+        split_size="1.15MB",  # MNE keeps 1 MiB back: two parts,
+        split_naming="bids",
+        verbose="ERROR",
+    )
+    split.with_name("sub-07_task-rest_split-02_eeg.fif").unlink()
 
 
 def _files(root):
@@ -72,6 +84,7 @@ def _files(root):
 def _audit(root, output, *options):
     return subprocess.run(
         [sys.executable, str(SCRIPT), str(root), "--output", str(output), *options],
+        env=os.environ | {"MNE_LOGGING_LEVEL": "ERROR"},  # must not hide a cut
         timeout=300,
     )
 
@@ -102,6 +115,8 @@ def test_native_and_eegdash_read_the_same_recordings(tmp_path):
         ("sub-05", "eegdash"): "incomplete",  # no native count to compare with
         ("sub-06", "native"): "incomplete",
         ("sub-06", "eegdash"): "incomplete",  # only native MNE says it is cut
+        ("sub-07", "native"): "incomplete",
+        ("sub-07", "eegdash"): "incomplete",
     }
     assert str(Path(tempfile.gettempdir()).resolve()) not in output.read_text()
     assert "OLD.eeg" in rows["sub-02", "native"]["first_error"]

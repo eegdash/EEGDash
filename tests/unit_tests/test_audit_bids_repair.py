@@ -117,3 +117,27 @@ def test_native_and_eegdash_read_the_same_recordings(tmp_path):
     assert _files(root) == before
     frozen = output.with_suffix(".recordings.txt").read_text().split()
     assert [name[:6] for name in frozen] == SUBJECTS
+
+
+def test_recordings_that_a_reader_cannot_audit_get_their_own_outcome(tmp_path):
+    root = tmp_path / "ds-audit"
+    derived = "derivatives/clean/sub-01/eeg/sub-01_task-rest_eeg.edf"
+    missing = "sub-02/eeg/sub-02_task-rest_eeg.edf"
+    write_edf(root / derived, ["C3", "C4"])
+    listing = tmp_path / "list.txt"
+    listing.write_text(f"{derived}\n{missing}\n")
+    output = tmp_path / "audit.csv"
+
+    result = _audit(root, output, "--recordings", str(listing))
+
+    with output.open(newline="") as f:
+        outcomes = {
+            (r["recording"], r["path"]): r["outcome"] for r in csv.DictReader(f)
+        }
+    assert outcomes == {
+        (derived, "native"): "ok",
+        (derived, "eegdash"): "not_listed",
+        (missing, "native"): "not_run",
+        (missing, "eegdash"): "not_run",
+    }
+    assert result.returncode == 1

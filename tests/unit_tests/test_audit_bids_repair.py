@@ -3,6 +3,7 @@
 import csv
 import os
 import re
+import shutil
 import subprocess
 import sys
 import warnings
@@ -15,12 +16,14 @@ from mne_bids import BIDSPath, write_raw_bids
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "audit_bids_repair.py"
 N_TIMES = 25_000  # more than two read chunks
+SUBJECTS = [f"sub-0{i}" for i in range(1, 6)]
 
 
 def _write_bids(root):
     """sub-01 is clean, sub-02 has a stale DataFile=, sub-03 lost its .eeg.
 
-    sub-04 is a FIF file cut inside its data.
+    sub-04 is a FIF file cut inside its data; sub-05 is that file beside a
+    channels.tsv that native MNE-BIDS refuses.
     """
     pytest.importorskip("pybv")
     info = mne.create_info(["C3", "C4"], 100.0, "eeg")
@@ -45,6 +48,12 @@ def _write_bids(root):
         cut, buffer_size_sec=10.0, verbose="ERROR"
     )
     os.truncate(cut, cut.stat().st_size - 100_000)
+    wrong = root / "sub-05" / "eeg" / "sub-05_task-rest_eeg.fif"
+    wrong.parent.mkdir(parents=True)
+    shutil.copy(cut, wrong)
+    wrong.with_name("sub-05_task-rest_channels.tsv").write_text(
+        "name\ttype\tunits\nX1\tEEG\tV\nX2\tEEG\tV\n"
+    )
 
 
 def _files(root):
@@ -77,13 +86,19 @@ def test_native_and_eegdash_read_the_same_recordings(tmp_path):
         ("sub-03", "eegdash"): "error",
         ("sub-04", "native"): "incomplete",
         ("sub-04", "eegdash"): "incomplete",  # it crops, then reads without error
+        ("sub-05", "native"): "error",
+        ("sub-05", "eegdash"): "incomplete",  # no native count to compare with
     }
     assert "OLD.eeg" in rows["sub-02", "native"]["first_error"]
     assert rows["sub-03", "eegdash"]["warnings"]  # EEGDash only logs these
     assert rows["sub-02", "eegdash"]["samples_read"] == str(N_TIMES)
-    for subject in ("sub-01", "sub-02", "sub-03", "sub-04"):
+    assert rows["sub-04", "eegdash"]["inputs_changed"] == "True"  # EEGDash writes
+    hashes = []
+    for subject in SUBJECTS:
         native, eegdash = rows[subject, "native"], rows[subject, "eegdash"]
         assert native["input_sha256"] == eegdash["input_sha256"] != ""
+        hashes.append(native["input_sha256"])
+    assert len(set(hashes)) == len(SUBJECTS)
     assert _files(root) == before
     frozen = output.with_suffix(".recordings.txt").read_text().split()
-    assert [name[:6] for name in frozen] == ["sub-01", "sub-02", "sub-03", "sub-04"]
+    assert [name[:6] for name in frozen] == SUBJECTS

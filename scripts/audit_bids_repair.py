@@ -7,9 +7,13 @@ in it, one a line) comes from ``--recordings`` or local discovery, and is saved
 as ``<CSV stem>.recordings.txt``. ``mne_bids.read_raw_bids`` reads it in a
 process that never imports EEGDash, ``EEGDashDataset(...).datasets`` in another.
 Each read uses a temporary copy of the root files and one top-level folder.
-``outcome``: ``ok``, ``incomplete`` (stopped or short), ``no_raw``,
+``outcome``: ``ok``, ``incomplete`` (stopped, short, or cut), ``no_raw``,
 ``not_listed`` (by EEGDash), ``error``, ``not_run`` (no copy, or the process
 ended; rows finished before that stay in ``<CSV stem>.<path>.jsonl``).
+
+A cut file is ``ok`` if a reader takes its length from its size and says
+nothing. Discovery makes the default list, so ``not_listed`` needs
+``--recordings``. ``warnings`` does not keep INFO repair notes.
 A successful read shows readability, not signal fidelity.
 """
 
@@ -18,6 +22,7 @@ import csv
 import hashlib
 import json
 import logging
+import re
 import shutil
 import subprocess
 import sys
@@ -29,6 +34,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # imports nothing yet
 
 CHUNK = 10_000  # samples per get_data call, to bound memory
+# What EEGDash and its readers say when they crop a cut file and read the rest.
+CUT = re.compile(r"truncated (data file|file|eeglab)|meg4 ends inside", re.I)
 PATHS = ("native", "eegdash")
 FIELDS = (
     "recording path outcome samples_read samples_expected "
@@ -109,6 +116,8 @@ def audit_one(open_raw, root: Path, name: str, messages: list[str]) -> dict:
                     chunk = raw.get_data(start=start, stop=start + CHUNK)
                     row["samples_read"] += chunk.shape[1]
                 row["outcome"] = "ok" if row["samples_read"] else "incomplete"
+                note = raw.info.get("description") or ""  # EEGLAB salvage says it here
+                messages += [note] if CUT.search(note) else []
         except NotListed as exc:
             row["outcome"], row["first_error"] = "not_listed", str(exc)
         except Exception as exc:
@@ -120,6 +129,8 @@ def audit_one(open_raw, root: Path, name: str, messages: list[str]) -> dict:
             row["outcome"] = "not_run"
     seen = [str(w.message) for w in caught] + messages
     row["warnings"] = " | ".join(dict.fromkeys(" ".join(m.split()) for m in seen))
+    if row["outcome"] == "ok" and CUT.search(row["warnings"]):
+        row["outcome"] = "incomplete"
     return row
 
 
@@ -161,6 +172,8 @@ def main() -> None:
         names = sorted(record["bids_relpath"] for record in records)
     if not names or any(Path(n).is_absolute() or ".." in Path(n).parts for n in names):
         parser.error("need at least one recording, each a path inside BIDS_ROOT")
+    if args.output.resolve().is_relative_to(root):
+        parser.error("--output must be outside BIDS_ROOT: it would change the inputs")
 
     if args.path:
         run_path(args.path, root, names, args.output)

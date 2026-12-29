@@ -37,7 +37,7 @@ from .dataset._source_inference import nemar_twin_of
 
 # The recipe of every conversion and merge in this process: ``eegdash/corpora/<name>.json``,
 # named by EEGDASH_CORPUS_RECIPE (default reve-v1). Keys a recipe lacks keep reve-v1's behaviour:
-# min_sfreq = sfreq, the last partial window dropped, no robust statistics, no events.
+# min_sfreq = sfreq, the last partial window dropped, no robust statistics, no events, no crop.
 RECIPE = json.loads(
     Path(__file__)
     .with_name("corpora")

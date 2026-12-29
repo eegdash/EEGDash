@@ -12,6 +12,7 @@
   "keep_last_window": true,
   "robust": true,
   "events": true,
+  "crop_trailing_skip": true,
   "refused": [
     "ds004362",
     "nm000109",

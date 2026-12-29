@@ -703,6 +703,30 @@ def test_bci_writer_pads_the_last_window_and_keeps_robust_stats(
     assert g["events"].shape == (0, 5)
 
 
+@pytest.mark.parametrize("name", ["bci-v0", "reve-v1"])
+def test_bci_crops_a_trailing_acquisition_skip_only(recipe, bank, tmp_path, name):
+    import zarr
+
+    cc = recipe(name)
+    data = np.random.default_rng(0).normal(0, 20e-6, (len(CH), 250 * 30))
+    data[:, -125:] = 1e-2  # the last 0.5 s: filler of an incomplete BDF record
+    raw = mne.io.RawArray(data, mne.create_info(CH, 250.0, "eeg"), verbose="ERROR")
+    raw.set_annotations(mne.Annotations([10.0, 29.5], [0.2, 0.5], ["BAD_ACQ_SKIP"] * 2))
+    res = cc.preprocess_recording(raw, bank)
+    writer = cc.ZarrGroupWriter(tmp_path, DSID, bank, compress=False)
+    writer.append(res, "r0", {})
+    writer.finalize({})
+    g = zarr.open_group(tmp_path / "samples.zarr", mode="r")["0"]
+    if name == "reve-v1":  # today's output: the filler stored and in the stats
+        assert g.attrs["sessions"][0]["duration"] == 6000 and "events" not in g
+        assert g["stats"][0, 1].max() > 1000
+        return
+    assert g.attrs["sessions"][0]["duration"] == 5900  # 29.5 s at 200 Hz
+    assert g["stats"][0, 1].max() < 100 and np.abs(res.data).max() < 1000
+    assert g.attrs["event_types"] == {"0": "BAD_ACQ_SKIP"}  # the skip inside remains
+    np.testing.assert_allclose(g["events"][:], [[0, 10.0, 2000, 0.2, 0]])
+
+
 def test_bci_events_round_trip_through_convert_and_merge(recipe, bank, tmp_path):
     import zarr
 

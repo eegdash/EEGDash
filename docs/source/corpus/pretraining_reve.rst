@@ -30,8 +30,9 @@ repository `eegdash/eegdash-corpus <https://github.com/eegdash/eegdash-corpus>`_
 shown in full below. Training is braindecode's REVE encoder and block masks, EEGDash's
 reader of the store, and the repository's masked-autoencoder loop (``training/``), with the
 baseline's settings; the baseline used 16 GPUs on 4 machines, and the same commands work on
-one machine with fewer GPUs, only slower. The repository's README holds the details this
-page leaves out.
+one machine with fewer GPUs, only slower: gradients are accumulated to the baseline's 16-GPU
+batch, so the learning rate stays. The repository's README holds the details this page leaves
+out.
 
 .. corpus-component:: steps
 
@@ -152,9 +153,36 @@ variables:
 
 The GPUs of each machine are counted as on one machine, so 4 machines with 4 GPUs give
 16 training processes. Every machine needs the same number of GPUs and must see the same
-``DATA`` and ``CKPT`` folders; training starts once the line runs on all of them. Run the
-same line again after an interruption, with the same ``CKPT``, ``SEED`` and settings: the run
-continues after its last saved epoch.
+``DATA`` and ``CKPT`` folders; training starts once the line runs on all of them.
+
+**On a Slurm cluster**, the repository's ``pretrain.sbatch`` starts these lines as one job:
+one task per machine, each running ``pretrain.sh`` with its index. Set its ``#SBATCH`` lines
+for your site (an account, a partition, the GPU option), then, from the repository's folder:
+
+.. code-block:: bash
+
+   DATA=/data/eegdash-corpus-reve-v0/eegdash-corpus-reve-v0.zarr CKPT=/ckpt/reve-base-reve-v0 sbatch pretrain.sbatch
+
+Settings go after the script name (``sbatch pretrain.sbatch data.num_workers=16``).
+``download.sh`` needs no GPU and runs for hours: a CPU job suits it
+(``sbatch --wrap 'ACCEPT_LICENCES=1 bash download.sh /data'``), as does the install where login
+nodes allow no heavy work.
+
+**Fewer GPUs.** Each GPU takes batches of the same size, and every optimiser step averages
+the gradients of 16 batches, as on the baseline's 16 GPUs: with fewer GPUs, each accumulates
+16 / GPUs batches before a step (``trainer.reference_gpus``). Every step then reads the same
+16 batches as on 16 GPUs, at the same learning rate and with the same steps per epoch, only
+slower: an epoch took about 1.5 h on 16 V100, so about four times that on 4 (an estimate, not
+measured). The number of GPUs must divide 16.
+
+**Saving and resuming.** A state is saved at the end of every epoch only: a run stopped
+before its first epoch ends saves nothing, so give a job a time limit longer than one epoch.
+To try the setup in minutes, train on one small dataset with smaller batches:
+``bash pretrain.sh data.datasets=nm000138 data.tokens=160 trainer.epochs=1`` (AlexMI, 1.1 h; at
+the default batch size it would make less than one step). Run the same
+line again after an interruption, with the same ``CKPT``, ``SEED``, settings and **number of
+GPUs**: the run continues after its last saved epoch. Another number of GPUs is refused, since
+it would change which GPU reads which windows.
 
 ``pretrain.sh``:
 
@@ -174,7 +202,7 @@ continues after its last saved epoch.
    #
    # SEED (default 1) seeds the weights and the batch order. Any other setting of configs/reve-base.yaml is a key=value
    # after the command (bash pretrain.sh trainer.mixed_precision=bf16 data.num_workers=16). Run again with the same CKPT,
-   # SEED and settings, it continues after the last saved epoch. It writes $CKPT/run/encoder.pth (the pretrained encoder)
+   # SEED, settings and number of GPUs, it continues after the last saved epoch. It writes $CKPT/run/encoder.pth (the pretrained encoder)
    # and $CKPT/run/loss.csv.
    set -euo pipefail
    cd "$(dirname "$0")"
@@ -286,7 +314,7 @@ are environment variables written before the command, as ``DATA`` and ``CKPT`` a
 
    setting, default, meaning
    ``DATA``, required, "The store, ``…/eegdash-corpus-reve-v0.zarr``; ``download.sh`` prints the path."
-   ``CKPT``, required, "The directory the run writes to, in ``$CKPT/run/``. Run again with the same one, the same ``SEED`` and the same settings, the run continues after its last saved epoch."
+   ``CKPT``, required, "The directory the run writes to, in ``$CKPT/run/``. Run again with the same one, the same ``SEED``, the same settings and the same number of GPUs, the run continues after its last saved epoch."
    ``SEED``, ``1``, Seeds the weights and the batch order. The baseline used 1.
    ``GPUS``, all of the machine's, "The number of GPUs to use on each machine. Fewer than the machine has: the first ones, or those ``CUDA_VISIBLE_DEVICES`` names."
    ``NNODES``, ``1``, The number of machines.

@@ -468,10 +468,13 @@ def test_pretraining_page():
         "CHB-MIT",
     ):
         assert line in results, line
+    # the Slurm example is the repository's pretrain.sbatch (#581), named, not copied; nothing tied to one site
     assert (
-        "srun" not in page and "scontrol" not in page
-    )  # no scheduler example: pretrain.sh's header has the line
-    assert not re.search(r"#SBATCH|--account|--partition|expanse|delta\b", page, re.I)
+        "sbatch pretrain.sbatch" in page
+        and "srun" not in page
+        and "scontrol" not in page
+    )
+    assert not re.search(r"--account|--partition|expanse|delta\b", page, re.I)
     assert ":ref:`corpus-pretraining-reve`" in (RST / "reve_v0.rst").read_text()
 
 

@@ -159,14 +159,21 @@ def _snirf_bytes(n: int, step: float) -> bytes:
     return buf.getvalue()
 
 
+class _BlobFetcher:
+    """Serve byte ranges of ``blob`` in place of S3."""
+
+    def __init__(self, blob: bytes):
+        self.blob = blob
+        self.content_length = len(blob)
+
+    def __call__(self, url, *, start=0, max_bytes=0, timeout=0):
+        return self.blob[start : start + max_bytes]
+
+
 def test_snirf_time_vector_beats_sidecar_in_missing_mode(monkeypatch, tmp_path):
     monkeypatch.setenv("EEGDASH_REMOTE_HEADERS", "missing")
     blob = _snirf_bytes(10751, 0.02)
-
-    def fetch(url, *, start=0, max_bytes=0, timeout=0):
-        return blob[start : start + max_bytes]
-
-    fetch.content_length = len(blob)
+    fetch = _BlobFetcher(blob)
     reader = mc._remote_header.RangeReader
     monkeypatch.setattr(
         mc._remote_header,

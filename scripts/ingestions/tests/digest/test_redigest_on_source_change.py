@@ -6,6 +6,7 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from _helpers import load_digest
@@ -150,10 +151,11 @@ def test_old_digest_survives_a_failed_redigest(
     before = _tree(out / DS)
     _new_commit(cloned / DS)
 
-    def stopped(*args, **kwargs):
-        raise SystemExit("terminated")
-
-    monkeypatch.setattr(digest, "_run_enumerator_with_manifest_fallback", stopped)
+    monkeypatch.setattr(
+        digest,
+        "_run_enumerator_with_manifest_fallback",
+        Mock(side_effect=SystemExit("terminated")),
+    )
     with pytest.raises(SystemExit):
         digest.digest_dataset(DS, cloned, out)
     assert _tree(out / DS) == before

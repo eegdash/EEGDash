@@ -46,6 +46,7 @@ from _dataset_metadata import (  # noqa: F401 — re-export (canary + tests + ba
 )
 from _digest_config import load_digest_config_from_argv
 from _digest_runner import process_datasets_with_watchdog
+from _inject_pin_guard import SCIENTIFIC_FIELDS
 from _manifest_digest import (  # noqa: F401 — re-export (canary + tests + back-compat)
     _build_bids_data_zip_records,
     _build_ctf_ds_records,
@@ -80,6 +81,7 @@ from _source_id import (
     _reconcile_source,
     _source_from_dataset_id,
 )
+from _validate import _is_approved_openneuro_pin
 from digest_telemetry import TelemetryEvent, auto_configure_from_env, get_emitter
 from record_enumerator import (
     EnumerationResult,
@@ -294,14 +296,15 @@ def _check_dataset_skip_conditions(
     An existing digest is redone when the clone's HEAD differs from the commit
     recorded at digest time: the deposit changed (files renamed, subjects
     added or removed) and the old records point at paths that may be gone.
-    Digests without a recorded commit are kept as they are.
+    Digests without a recorded commit are kept as they are. The old digest stays
+    on disk until its replacement is ready: a timeout or error must not lose it
+    (on004624, 2026-12-28).
     """
     if dataset_output_dir.exists():
         old = _digested_commit(dataset_output_dir, dataset_id)
         new = _source_commit(dataset_dir) if old else None
         if old and new and old != new:
             logger.info("%s: source moved %s -> %s, re-digesting", dataset_id, old, new)
-            shutil.rmtree(dataset_output_dir)
             return None
         return {
             "status": "skipped",
@@ -315,6 +318,35 @@ def _check_dataset_skip_conditions(
             "reason": "directory not found",
         }
     return None
+
+
+def _keep_pinned_records(
+    records: list[dict[str, Any]], old_records_path: Path, dataset_id: str, source: str
+) -> list[str]:
+    """Carry approved OpenNeuro pins from the previous digest into ``records``.
+
+    A pin was curated by hand (listings a242cf7), so a new digest cannot rebuild
+    it. The pinned storage keeps the scalars that describe that object. Returns
+    the pinned paths that no longer match exactly one new record.
+    """
+    try:
+        old_records = json.loads(old_records_path.read_text())["records"]
+    except FileNotFoundError:
+        return []
+    lost = []
+    for old in old_records:
+        storage = old.get("storage") or {}
+        if not _is_approved_openneuro_pin(dataset_id, source, storage):
+            continue
+        path = old["bids_relpath"]
+        matches = [r for r in records if r["bids_relpath"] == path]
+        if len(matches) != 1:
+            lost.append(path)
+            continue
+        matches[0].update(
+            {k: old[k] for k in ("storage", *SCIENTIFIC_FIELDS) if k in old}
+        )
+    return lost
 
 
 def digest_dataset(
@@ -375,6 +407,23 @@ def digest_dataset(
 
         if not result.records:
             summary = _summarise_empty_or_error(dataset_id, result)
+            if summary["status"] == "empty" and dataset_output_dir.exists():
+                shutil.rmtree(dataset_output_dir)
+            return summary
+
+        lost_pins = _keep_pinned_records(
+            result.records,
+            dataset_output_dir / f"{dataset_id}_records.json",
+            dataset_id,
+            source,
+        )
+        if lost_pins:
+            # Keep the old digest: inject refuses every dataset when a pin is lost.
+            summary = {
+                "status": "error",
+                "dataset_id": dataset_id,
+                "error": f"pinned recordings missing from the new digest: {lost_pins}",
+            }
             return summary
 
         commit = _source_commit(dataset_dir)
@@ -386,6 +435,8 @@ def digest_dataset(
             result.dataset_meta["ingestion_fingerprint"] = hashlib.sha256(
                 f"{fp}|{commit}".encode()
             ).hexdigest()
+        if dataset_output_dir.exists():
+            shutil.rmtree(dataset_output_dir)
         summary = write_dataset_outputs(
             dataset_output_dir,
             result,

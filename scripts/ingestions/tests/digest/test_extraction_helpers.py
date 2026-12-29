@@ -233,7 +233,9 @@ def test_dep_keys_ignores_another_datatype_sidecar(tmp_path: Path):
     assert not [k for k in dep_keys if k.endswith(("_meg.json", "_ieeg.json"))]
 
 
-def test_dep_keys_find_the_position_sidecars_bids_inheritance_applies(tmp_path: Path):
+def test_dep_keys_find_the_position_sidecars_bids_inheritance_applies(
+    tmp_path: Path, monkeypatch
+):
     """electrodes.tsv / coordsystem.json named without the recording's task/run.
 
     nm000362 ``sub-031_acq-10min_space-MNI152NLin2009aSym_*``, on007118
@@ -255,6 +257,8 @@ def test_dep_keys_find_the_position_sidecars_bids_inheritance_applies(tmp_path: 
     ):
         (sub / name).write_text("x")
 
+    # Walking the subject for every record took on004624 past its 30 min limit.
+    monkeypatch.delattr(Path, "rglob")
     dep_keys, _, _ = digest._build_dep_keys(
         record, tmp_path, fif_is_split=False, fif_continuations_ok=True
     )

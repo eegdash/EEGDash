@@ -271,13 +271,15 @@ def _build_dep_keys(
 
     try:
         relpath = bids_file_path.relative_to(bids_root)
-        subject_dir = bids_root / relpath.parts[0]
+        # Only the recording's own folders can hold them. Walking the whole subject
+        # for every record also lists each .mefd segment (on004624: 110,000 paths).
         dep_keys += position_sidecars(
             relpath.as_posix(),
             (
                 p.relative_to(bids_root).as_posix()
+                for folder in list(relpath.parents)[:-1]
                 for pattern in ("*_electrodes.tsv", "*_coordsystem.json")
-                for p in subject_dir.rglob(pattern)
+                for p in (bids_root / folder).glob(pattern)
             ),
         )
     except ValueError:

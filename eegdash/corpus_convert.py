@@ -5,6 +5,8 @@ positions in metres, and per-session statistics in microvolts. The writer
 keeps REVE's exclusive window end and stores the signal before normalisation.
 Publish the finished parts with :func:`eegdash.corpus_merge.merge_parts`.
 The public entry point is :func:`convert_shard`; the CLI lives in scripts.
+The recipe is ``eegdash/corpora/<name>.json``, named by the environment variable
+EEGDASH_CORPUS_RECIPE (default ``reve-v1``), read once at import.
 """
 
 from __future__ import annotations
@@ -30,6 +32,12 @@ from eegdash.dataset.bids_dataset import glob_dir
 SFREQ, WINDOW = RECIPE["sfreq"], RECIPE["window"]
 L_FREQ, H_FREQ = RECIPE["l_freq"], RECIPE["h_freq"]
 MIN_RESOLVABLE = RECIPE["min_channels"]
+MIN_SFREQ = RECIPE.get(
+    "min_sfreq", SFREQ
+)  # a slower recording is upsampled; below it, skipped
+KEEP_LAST = RECIPE.get(
+    "keep_last_window", False
+)  # the last partial window zero-padded, its length stored
 # A flat channel keeps a residue of SD 1e-21 to 3e-11 µV (consistent with the band-pass
 # of a constant channel). REVE adds 1e-10 to the SD only when some channel's SD is exactly
 # 0, so it divides the residue by its own SD, into unit-variance noise. No SD of the
@@ -359,6 +367,9 @@ class Prepared:
     aligned: list[str] = field(
         default_factory=list
     )  # names placed from the dataset's electrodes.tsv, not the bank
+    events: list = field(
+        default_factory=list
+    )  # (onset s, sample at SFREQ, duration s, description) from the annotations, when the recipe asks
 
 
 def positions_of(prep: Prepared, bank: Bank) -> np.ndarray:
@@ -375,12 +386,12 @@ class Skipped:
 def preprocess_recording(
     raw, bank: Bank, n_jobs: int = 1, electrodes: Path | None = None
 ) -> Prepared | Skipped:
-    """REVE contract on one MNE Raw (not yet loaded): EEG only, known positions, 0.5-99.5 Hz, 200 Hz. `electrodes`,
+    """The recipe on one MNE Raw (not yet loaded): EEG only, known positions, its band and rate. `electrodes`,
     the recording's ``*_electrodes.tsv``, places EEG channels the bank does not know (dataset_positions).
     """
     sfreq = float(raw.info["sfreq"])
-    if sfreq < SFREQ - 1e-6:
-        return Skipped("sfreq_lt_200", f"{sfreq:g} Hz")
+    if sfreq < MIN_SFREQ - 1e-6:
+        return Skipped(f"sfreq_lt_{MIN_SFREQ:g}", f"{sfreq:g} Hz")
     if raw.n_times / sfreq <= WINDOW / SFREQ:  # <= 10 s -> would give <= 2000 samples
         return Skipped("too_short", f"{raw.n_times / sfreq:.1f} s")
     types = raw.get_channel_types()
@@ -423,9 +434,9 @@ def preprocess_recording(
     jobs = filter_jobs(
         len(raw.ch_names) * raw.n_times * 8, n_jobs
     )  # float64 in memory; no copy to count it
-    raw.filter(
+    raw.filter(  # h_freq null: no low-pass, only the resampler's anti-aliasing
         L_FREQ,
-        min(H_FREQ, RECIPE["h_freq_max_ratio"] * sfreq),
+        None if H_FREQ is None else min(H_FREQ, RECIPE["h_freq_max_ratio"] * sfreq),
         n_jobs=jobs,
         verbose="ERROR",
     )
@@ -435,6 +446,15 @@ def preprocess_recording(
         )
     order = np.argsort(canonical)
     data = raw.get_data(units=RECIPE["units"])[order].T  # (T, C)
+    events = []
+    if RECIPE.get("events"):
+        ann = raw.annotations  # MNE counts onsets from meas_date (or sample 0); the data start at first_time
+        for onset, duration, desc in zip(
+            ann.onset - raw.first_time, ann.duration, ann.description
+        ):
+            sample = round(onset * SFREQ)
+            if 0 <= sample < len(data):
+                events.append((float(onset), sample, float(duration), str(desc)))
     prep = Prepared(
         np.ascontiguousarray(data, dtype="<f4"),
         [canonical[i] for i in order],
@@ -443,6 +463,7 @@ def preprocess_recording(
         typed_from_names=typed_from_names,
         positions=np.ascontiguousarray(pos[order], dtype=np.float32),
         aligned=sorted(a_names),
+        events=events,
     )
     if len(prep.data) <= WINDOW:
         return Skipped("too_short", f"{len(prep.data) / SFREQ:.1f} s")
@@ -466,6 +487,13 @@ class ZarrGroup:
     )  # sample blocks not yet written, each (n, WINDOW, C)
     stats: list = field(default_factory=list)  # (2, C) per session
     sessions: list = field(default_factory=list)  # provenance per session
+    robust: list = field(
+        default_factory=list
+    )  # (2, C) per session, when the recipe asks
+    events: list = field(default_factory=list)  # (5,) rows, when the recipe asks
+    event_types: dict = field(
+        default_factory=dict
+    )  # description -> code, in order of first appearance
 
 
 class ZarrGroupWriter:
@@ -478,7 +506,16 @@ class ZarrGroupWriter:
     * ``stats`` (S, 2, C), float32, per-session mean and standard deviation
     * ``positions`` (C, 3), float32, metres from the position bank or dataset
 
-    Channels with SD at most ``FLAT_SD_UV`` have zero samples, mean and SD.
+    A recipe may ask for more (the root ``version`` is 2 when the last window is kept):
+
+    * ``keep_last_window``: the last partial window, zero-padded, and
+      ``length`` (N,), int32, the valid samples of each window
+    * ``robust``: ``robust`` (S, 2, C), float32, per-session median and interquartile range
+    * ``events``: ``events`` (E, 5), float64, rows of session, onset s, sample, duration s
+      and type code, the codes' descriptions in the ``event_types`` attribute
+
+    Statistics are taken over the session, never the padding. Channels with SD at most
+    ``FLAT_SD_UV`` have zero samples, mean and SD (and median and IQR).
 
     One chunk per sample, grouped SHARD_SAMPLES to a file. Signals are microvolts, not normalised.
     """
@@ -492,7 +529,7 @@ class ZarrGroupWriter:
         self.root = zarr.open_group(self.out / PART_STORE, mode="w")
         self.root.attrs.update(
             format="reve-samples",
-            version=1,
+            version=2 if KEEP_LAST else 1,
             sfreq=SFREQ,
             window=WINDOW,
             units=RECIPE["units"],
@@ -550,13 +587,25 @@ class ZarrGroupWriter:
         flat = stats[1] <= FLAT_SD_UV
         if flat.any():  # in place, and only then
             prep.data[:, flat] = stats[:, flat] = 0
-        n = (T - 1) // WINDOW  # REVE excludes the end at T - WINDOW
+        if RECIPE.get("robust"):
+            q25, q50, q75 = np.percentile(prep.data, [25, 50, 75], axis=0)
+            grp.robust.append(np.stack([q50, q75 - q25]).astype("<f4"))
+        # REVE excludes the end at T - WINDOW; a recipe that keeps the last window pads it
+        n = T // WINDOW if KEEP_LAST else (T - 1) // WINDOW
         samples = prep.data[: n * WINDOW].reshape(
             n, WINDOW, C
         )  # offsets are 0, 2000, 4000, … so this is exact
         first = grp.data.shape[0] + sum(map(len, grp.pending))
         grp.pending.append(samples)
+        if KEEP_LAST and T % WINDOW:
+            tail = np.zeros((1, WINDOW, C), dtype="<f4")
+            tail[0, : T % WINDOW] = prep.data[n * WINDOW :]
+            grp.pending.append(tail)
+            n += 1
         grp.stats.append(stats)
+        for onset, sample, duration, desc in prep.events:
+            code = grp.event_types.setdefault(desc, len(grp.event_types))
+            grp.events.append((s, onset, sample, duration, code))
         grp.sessions.append(
             dict(file=file, duration=T, n_samples=n, first_sample=first)
         )
@@ -572,6 +621,7 @@ class ZarrGroupWriter:
                 n_dropped_no_position=len(prep.dropped),
                 n_positions_aligned=len(prep.aligned),
                 n_samples=n,
+                **({"n_events": len(prep.events)} if RECIPE.get("events") else {}),
                 **meta,
             )
         )
@@ -595,6 +645,28 @@ class ZarrGroupWriter:
             g.attrs.update(
                 channels=grp.names, dataset=self.dataset, sessions=grp.sessions
             )
+            if KEEP_LAST:  # every window full but each session's last
+                g.create_array(
+                    "length",
+                    data=np.concatenate(
+                        [
+                            np.minimum(
+                                WINDOW,
+                                x["duration"] - WINDOW * np.arange(x["n_samples"]),
+                            )
+                            for x in grp.sessions
+                        ]
+                    ).astype(np.int32),
+                )
+            if RECIPE.get("robust"):
+                g.create_array("robust", data=np.stack(grp.robust))
+            if RECIPE.get("events"):
+                g.create_array(
+                    "events", data=np.array(grp.events, dtype=np.float64).reshape(-1, 5)
+                )
+                g.attrs["event_types"] = {
+                    str(code): desc for desc, code in grp.event_types.items()
+                }
         write_csv(
             self.out / "manifest_part.csv",
             self.manifest,
@@ -610,8 +682,15 @@ class ZarrGroupWriter:
             hours_written=round(
                 sum(s["duration"] for g in groups for s in g.sessions) / SFREQ / 3600, 3
             ),
-            hours_in_samples=round(
-                sum(g.data.shape[0] for g in groups) * WINDOW / SFREQ / 3600, 3
+            hours_in_samples=round(  # the valid samples: a padded last window counts its length
+                sum(
+                    min(s["duration"], s["n_samples"] * WINDOW)
+                    for g in groups
+                    for s in g.sessions
+                )
+                / SFREQ
+                / 3600,
+                3,
             ),
         )
         (self.out / "summary.json").write_text(
@@ -780,7 +859,13 @@ def convert_shard(
     sources = (dataset, root.name, root.resolve().name)
     if HELD_OUT.intersection(map(dataset_family, sources)):
         raise SystemExit(
-            f"{dataset} uses an OpenEEGBench evaluation set and must not be pretrained on"
+            f"{dataset} uses "
+            + (
+                "an OpenEEGBench evaluation set"
+                if RECIPE["name"] == "reve"
+                else f"an evaluation set of recipe {RECIPE['name']!r}"
+            )
+            + " and must not be pretrained on"
         )
     local = bids_root is not None or bool(LOCAL_DATASET_ID.fullmatch(dataset))
     files, unverified, unlisted = None, [], False
@@ -853,6 +938,7 @@ def convert_shard(
         unverified = sorted(map(record_file, recs))
     print(
         f"== {dataset} subjects={subjects or 'all'} offline={offline}: {len(recs)} recordings"
+        f" (recipe {RECIPE['name']} v{RECIPE['version']}, {len(HELD_OUT)} refused)"
     )
 
     out.parent.mkdir(parents=True, exist_ok=True)

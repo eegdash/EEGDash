@@ -1,7 +1,9 @@
 """Publish an explicit corpus part through the EEGDash API."""
 
 import csv
+import json
 import shutil
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -196,6 +198,65 @@ def test_damaged_bucket_is_not_published(tmp_path, part, key, shape, message):
     bucket.create_array(key, data=np.ones(shape), overwrite=True)
     with pytest.raises(ValueError, match=f"damaged part .*{message}"):
         merge_parts([part], tmp_path, "broken")
+    assert not (tmp_path / "broken").exists()
+
+
+BCI = json.loads(
+    Path(__file__).parents[2].joinpath("eegdash/corpora/bci-v0.json").read_text()
+)
+
+
+@pytest.fixture
+def bci_part(part):
+    """The part as bci-v0 writes it: two windows (the second holds one sample), robust stats, one event."""
+    store = zarr.open_group(part / PART_STORE, mode="r+")
+    store.attrs.update(recipe=BCI, version=2, band_pass_hz=[0.1, None])
+    bucket, window = store["0"], BCI["window"]
+    arrays = {
+        "data": np.zeros((2, window, 1), dtype=np.float32),
+        "session": np.array([0, 0]),
+        "length": np.array([window, 1], dtype=np.int32),
+        "robust": np.zeros((1, 2, 1), dtype=np.float32),
+        "events": np.array([[0, 0.5, 100, 0.0, 0]]),
+    }
+    for key, data in arrays.items():
+        bucket.create_array(key, data=data, overwrite=True)
+    bucket.attrs.update(
+        sessions=[{"n_samples": 2, "duration": window + 1}], event_types={"0": "a"}
+    )
+    return part
+
+
+def test_a_bci_part_is_published_with_its_arrays(tmp_path, bci_part):
+    merged = zarr.open_group(merge_parts([bci_part], tmp_path, "bci").store, mode="r")
+    assert merged["0"]["length"][:].tolist() == [2000, 1]
+    assert merged["0"]["events"].shape == (1, 5) and merged.attrs["version"] == 2
+
+
+@pytest.mark.parametrize(
+    "key,value,message",
+    [
+        ("length", None, "no length array"),
+        ("length", [2000, 2], "length disagrees"),
+        ("robust", None, "no robust array"),
+        ("robust", np.zeros((1, 1, 1)), "robust"),
+        ("events", None, "no events array"),
+        ("events", np.zeros((1, 4)), "expected"),
+        ("events", [[1, 0.5, 100, 0, 0]], "an event outside"),  # a second session
+        ("events", [[0, 11, 2200, 0, 0]], "sample outside its session"),
+        ("events", [[0, 0.5, 100, 0, 3]], "type code not in event_types"),
+    ],
+)
+def test_bucket_lacking_what_its_recipe_asks_is_not_published(
+    tmp_path, bci_part, key, value, message
+):
+    bucket = zarr.open_group(bci_part / PART_STORE, mode="r+")["0"]
+    if value is None:
+        del bucket[key]
+    else:
+        bucket.create_array(key, data=np.asarray(value), overwrite=True)
+    with pytest.raises(ValueError, match=f"damaged part .*{message}"):
+        merge_parts([bci_part], tmp_path, "broken")
     assert not (tmp_path / "broken").exists()
 
 

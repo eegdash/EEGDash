@@ -24,6 +24,7 @@ from __future__ import annotations
 import io
 import logging
 from collections.abc import Callable
+from typing import Any
 
 from _file_utils import parse_annex_size
 from _parser_utils import build_s3_url, fetch_bytes_from_s3, head_content_length
@@ -100,6 +101,9 @@ class RangeReader:
         self._pos = 0
         self._size: int | None = None
         self._size_resolved = False
+        # Set by ``read_h5``: serve cached blocks only and note the first miss.
+        self.cached_only = False
+        self.missing: int | None = None
 
     # ── block transport ────────────────────────────────────────────────────
 
@@ -108,6 +112,10 @@ class RangeReader:
         cached = self._cache.get(block_index)
         if cached is not None:
             return cached
+        if self.cached_only:
+            if self.missing is None:
+                self.missing = block_index
+            return b""
 
         if self.bytes_fetched + self.block > self.budget:
             raise ByteBudgetExceededError(
@@ -277,6 +285,31 @@ class RangeReader:
 
     def writable(self) -> bool:
         return False
+
+
+def read_h5(reader: RangeReader, parse: Callable[[RangeReader], Any]) -> Any:
+    """Return ``parse(reader)``, fetching blocks without holding the h5py lock.
+
+    h5py runs every call under one global lock, so a request made from inside it
+    stalls all other threads (nm001039: 5,325 SNIRF files read one at a time).
+    ``parse`` runs on cached blocks; the first missing one is fetched and
+    ``parse`` starts over, until it needs nothing more.
+    """
+    reader._resolve_size()
+    while True:
+        reader.cached_only, reader.missing = True, None
+        result = None
+        try:
+            result = parse(reader)
+        except RuntimeError:  # h5py on a file with holes
+            if reader.missing is None:
+                raise
+        finally:
+            reader.cached_only = False
+        if reader.missing is None:
+            return result
+        if not reader._fetch_block(reader.missing):
+            return parse(reader)  # transport miss: same outcome as a plain read
 
 
 def _size_from_record(record: dict) -> int | None:

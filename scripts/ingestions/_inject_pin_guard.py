@@ -12,7 +12,7 @@ from _inject_plan import prune_cutoffs
 
 _PAGE_SIZE = 100
 _READ_ATTEMPTS = 3
-_SCIENTIFIC_FIELDS = (
+SCIENTIFIC_FIELDS = (
     "ntimes",
     "nchans",
     "sampling_frequency",
@@ -210,7 +210,7 @@ def _check_record(live, incoming, cutoff):
             raise PinConflictError(
                 f"{label}: pinned dependency {dep} URI/backend/annex key would change"
             )
-    for field in _SCIENTIFIC_FIELDS:
+    for field in SCIENTIFIC_FIELDS:
         if live.get(field) is not None and live[field] != new.get(field):
             raise PinConflictError(
                 f"{label}: pinned recording scientific field {field} would change or disappear"

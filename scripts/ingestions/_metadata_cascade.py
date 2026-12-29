@@ -976,7 +976,9 @@ class RemoteHeaderStep:
         # blown budget / h5py error is caught by the outer guard in ``fill``.
         reader = _remote_header.RangeReader(url, budget=_SNIRF_RANGE_BUDGET)
         # The time vector's rate beats the sidecar's (on007554: 0.02 s steps, sidecar 10 Hz).
-        sfreq, n_times = _snirf_parser.snirf_rate_and_n_times_from_fileobj(reader)
+        sfreq, n_times = _remote_header.read_h5(
+            reader, _snirf_parser.snirf_rate_and_n_times_from_fileobj
+        )
         if n_times is not None and n_times > 0:
             nt_before = result.ntimes
             result.ntimes = int(n_times)

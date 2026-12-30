@@ -535,3 +535,318 @@ def test_catalog_parity_over_1000_records_exact_and_drift() -> None:
 
     with pytest.raises(KeyError, match="not found in DataFrame"):
         compare_catalog_parity(pq_df, rest_records, id_field="nonexistent_col")
+
+
+# ---------------------------------------------------------------------------
+# 5. Regression tests for adversarial review findings (#1 - #5)
+# ---------------------------------------------------------------------------
+
+
+def test_verify_rejects_missing_digest_or_size_and_worm_key_size_precedence(
+    tmp_path: Path,
+) -> None:
+    """Finding 1: never false-pass missing digest/size; prefer archive key_size; label size verify accurately."""
+    root = tmp_path / "ds_f1"
+    root.mkdir()
+    sample = root / "sample.bin"
+    sample.write_bytes(b"0123456789")
+    sample_sha = hashlib.sha256(sample.read_bytes()).hexdigest()
+
+    worm_full = root / "worm_full.bin"
+    worm_full.write_bytes(b"x" * 999)
+
+    def _snap(files: list[dict]) -> OfflineRestoreSnapshot:
+        mpath = root / ".eegdash" / "restore_manifest.json"
+        mpath.parent.mkdir(parents=True, exist_ok=True)
+        mpath.write_text(
+            json.dumps({"schema_version": 1, "dataset": "ds_f1", "files": files}),
+            encoding="utf-8",
+        )
+        return OfflineRestoreSnapshot.from_manifest(mpath, dataset_root=root)
+
+    # 1a. level="hash" with no expected digest MUST fail (never return local_recorded/ok=True).
+    snap_nodigest = _snap(
+        [
+            {
+                "path": "sample.bin",
+                "kind": "sidecar",
+                "required": True,
+                "staged_present": True,
+                "size_bytes": 10,
+                "archive_key": None,
+                "archive_sha256": None,
+                "local_sha256": None,
+            }
+        ]
+    )
+    rep_hash = snap_nodigest.verify(level="hash")
+    assert not rep_hash.ok
+    assert rep_hash.counts["hash_mismatch"] == 1
+    assert (
+        rep_hash.corrupted[0].detail
+        == "no expected digest recorded for hash verification"
+    )
+
+    # 1b. level="size" with archive_sha256 ONLY (no key_size):
+    # - when size_bytes is None -> must fail hash_mismatch.
+    # - when size_bytes matches -> must report local_recorded (NOT archive_verified),
+    #   whereas level="hash" verifies archive_sha256 -> archive_verified.
+    snap_nosize = _snap(
+        [
+            {
+                "path": "sample.bin",
+                "kind": "recording",
+                "required": True,
+                "staged_present": True,
+                "size_bytes": None,
+                "archive_key": None,
+                "archive_sha256": sample_sha,
+                "local_sha256": None,
+            }
+        ]
+    )
+    rep_nosize = snap_nosize.verify(level="size")
+    assert not rep_nosize.ok
+    assert rep_nosize.counts["hash_mismatch"] == 1
+    assert (
+        rep_nosize.corrupted[0].detail
+        == "no expected size recorded for size verification"
+    )
+
+    snap_sha_only = _snap(
+        [
+            {
+                "path": "sample.bin",
+                "kind": "recording",
+                "required": True,
+                "staged_present": True,
+                "size_bytes": 10,
+                "archive_key": None,
+                "archive_sha256": sample_sha,
+                "local_sha256": sample_sha,
+            }
+        ]
+    )
+    rep_size_sha = snap_sha_only.verify(level="size")
+    assert rep_size_sha.ok
+    assert rep_size_sha.counts["archive_verified"] == 0
+    assert rep_size_sha.counts["local_recorded"] == 1
+    rep_hash_sha = snap_sha_only.verify(level="hash")
+    assert rep_hash_sha.ok
+    assert rep_hash_sha.counts["archive_verified"] == 1
+
+    # 1c. Hashless WORM key size (999) beats local size_bytes (10).
+    snap_worm_short = _snap(
+        [
+            {
+                "path": "sample.bin",
+                "kind": "recording",
+                "required": True,
+                "staged_present": True,
+                "size_bytes": 10,
+                "archive_key": "WORM-s999--sample.bin",
+                "archive_sha256": None,
+                "local_sha256": sample_sha,
+            }
+        ]
+    )
+    assert not snap_worm_short.verify(level="size").ok
+    assert not snap_worm_short.verify(level="hash").ok
+
+    # Matching 999-byte WORM file: size check verifies upstream key_size (archive_verified),
+    # while hash check without local_sha256 rejects (no digest to verify).
+    snap_worm_ok = _snap(
+        [
+            {
+                "path": "worm_full.bin",
+                "kind": "recording",
+                "required": True,
+                "staged_present": True,
+                "size_bytes": 999,
+                "archive_key": "WORM-s999--worm_full.bin",
+                "archive_sha256": None,
+                "local_sha256": None,
+            }
+        ]
+    )
+    rep_worm_size = snap_worm_ok.verify(level="size")
+    assert rep_worm_size.ok
+    assert rep_worm_size.counts["archive_verified"] == 1
+    rep_worm_hash = snap_worm_ok.verify(level="hash")
+    assert not rep_worm_hash.ok
+    assert rep_worm_hash.counts["hash_mismatch"] == 1
+
+
+def test_brainvision_pre_bids_header_pointers_fall_back_to_existing_bids_companions(
+    tmp_path: Path,
+) -> None:
+    """Finding 2: pre-BIDS DataFile=/MarkerFile= pointers resolve to existing BIDS companions and reject '.'/'..'."""
+    bids_root, records, dataset_doc = _create_staged_bids_dataset(
+        tmp_path, include_inherited_electrodes=False
+    )
+    eeg_dir = bids_root / "sub-01" / "ses-01" / "eeg"
+    vhdr_path = next(eeg_dir.glob("*_eeg.vhdr"))
+    eeg_path = vhdr_path.with_suffix(".eeg")
+    vmrk_path = vhdr_path.with_suffix(".vmrk")
+
+    # Rewrite header pointers to stale pre-BIDS filenames that do NOT exist on disk.
+    vhdr_text = (
+        "Brain Vision Data Exchange Header File Version 1.0\n"
+        "[Common Infos]\n"
+        "DataFile=old_subject1.eeg\n"
+        "MarkerFile=old_subject1.vmrk\n"
+    )
+    vhdr_path.write_text(vhdr_text, encoding="utf-8")
+    rel_vhdr = vhdr_path.relative_to(bids_root).as_posix()
+    records[0]["storage"]["dep_keys"] = []
+    records[0]["storage"]["annex_keys"] = {rel_vhdr: _annex_sha256_key(vhdr_path)}
+
+    snap = OfflineRestoreSnapshot.plan(
+        bids_root, records=records, dataset_doc=dataset_doc
+    )
+    tracked_paths = {f["path"] for f in snap.manifest["files"]}
+    rel_eeg = eeg_path.relative_to(bids_root).as_posix()
+    rel_vmrk = vmrk_path.relative_to(bids_root).as_posix()
+    assert rel_eeg in tracked_paths
+    assert rel_vmrk in tracked_paths
+    assert "sub-01/ses-01/eeg/old_subject1.eeg" not in tracked_paths
+    assert "sub-01/ses-01/eeg/old_subject1.vmrk" not in tracked_paths
+    assert snap.verify(level="hash").ok
+
+    # Same-size byte flip on the resolved BIDS .eeg companion is detected.
+    buf = bytearray(eeg_path.read_bytes())
+    buf[0] ^= 0xFF
+    eeg_path.write_bytes(bytes(buf))
+    tampered = snap.verify(level="hash")
+    assert not tampered.ok
+    assert [r.path for r in tampered.corrupted] == [rel_eeg]
+
+    # Header with traversal/dot pointers (DataFile=.. / MarkerFile=.) never escapes or crashes.
+    vhdr_path.write_text(
+        "Brain Vision Data Exchange Header File Version 1.0\n"
+        "[Common Infos]\nDataFile=..\nMarkerFile=.\n",
+        encoding="utf-8",
+    )
+    records[0]["storage"]["annex_keys"] = {rel_vhdr: _annex_sha256_key(vhdr_path)}
+    snap_dots = OfflineRestoreSnapshot.plan(
+        bids_root, records=records, dataset_doc=dataset_doc
+    )
+    assert snap_dots.verify(level="hash").ok
+
+
+def test_register_entry_upgrades_required_and_size_bytes_on_duplicate_paths(
+    tmp_path: Path,
+) -> None:
+    """Finding 3: duplicate registration upgrades required=True and backfills size_bytes from archive_key."""
+    root = tmp_path / "ds_dup"
+    eeg_dir = root / "sub-01" / "eeg"
+    eeg_dir.mkdir(parents=True)
+    raw1 = eeg_dir / "sub-01_task-a_eeg.edf"
+    raw2 = eeg_dir / "sub-01_task-b_eeg.edf"
+    raw1.write_bytes(b"RAW1")
+    raw2.write_bytes(b"RAW2")
+
+    shared_absent_key = "SHA256E-s42--" + ("a" * 64) + ".tsv"
+    shared_sha = "b" * 64
+    records = [
+        {
+            "dataset": "ds_dup",
+            "data_name": "rec1",
+            "bids_relpath": "sub-01/eeg/sub-01_task-a_eeg.edf",
+            "storage": {
+                "raw_key": "sub-01/eeg/sub-01_task-a_eeg.edf",
+                # Registered first WITHOUT key -> required=False, size_bytes=None.
+                "dep_keys": ["shared_keyed.tsv", "shared_sha.tsv"],
+                "annex_keys": {},
+            },
+        },
+        {
+            "dataset": "ds_dup",
+            "data_name": "rec2",
+            "bids_relpath": "sub-01/eeg/sub-01_task-b_eeg.edf",
+            "storage": {
+                "raw_key": "sub-01/eeg/sub-01_task-b_eeg.edf",
+                # Registered second WITH archive key / archive_sha256 -> must upgrade!
+                "dep_keys": ["shared_keyed.tsv", "shared_sha.tsv"],
+                "annex_keys": {"shared_keyed.tsv": shared_absent_key},
+            },
+        },
+    ]
+    snap = OfflineRestoreSnapshot.plan(
+        root,
+        records=records,
+        archive_digests={"shared_sha.tsv": shared_sha},
+    )
+    by_path = {f["path"]: f for f in snap.manifest["files"]}
+    assert by_path["shared_keyed.tsv"]["required"] is True
+    assert by_path["shared_keyed.tsv"]["archive_key"] == shared_absent_key
+    assert by_path["shared_keyed.tsv"]["size_bytes"] == 42
+    assert by_path["shared_sha.tsv"]["required"] is True
+    assert by_path["shared_sha.tsv"]["archive_sha256"] == shared_sha
+
+    # Both upgraded absent files must now be reported as missing_required, not optional_absent.
+    rep = snap.verify(level="hash")
+    assert not rep.ok
+    assert {r.path for r in rep.missing_required} == {
+        "shared_keyed.tsv",
+        "shared_sha.tsv",
+    }
+
+
+@pytest.mark.parametrize(
+    ("payload", "match"),
+    [
+        (["not", "a", "dict"], "expected JSON object"),
+        ({"schema_version": 999, "files": []}, "expected schema_version=1"),
+        ({"schema_version": 1, "files": {}}, "'files' must be a list"),
+        ({"schema_version": 1, "files": ["bad"]}, "files\\[0\\] must be an object"),
+        ({"schema_version": 1, "files": [{}]}, "files\\[0\\] must be an object"),
+        (
+            {"schema_version": 1, "files": [{"path": "   "}]},
+            "files\\[0\\] must be an object",
+        ),
+    ],
+    ids=[
+        "non-dict-json",
+        "bad-schema-version",
+        "non-list-files",
+        "non-dict-file-entry",
+        "missing-path",
+        "blank-path",
+    ],
+)
+def test_from_manifest_rejects_invalid_schema(
+    tmp_path: Path, payload: object, match: str
+) -> None:
+    """Finding 4: from_manifest validates JSON structure, schema_version, and files entries."""
+    bad_manifest = tmp_path / "bad_manifest.json"
+    bad_manifest.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match=match):
+        OfflineRestoreSnapshot.from_manifest(bad_manifest)
+
+
+@pytest.mark.parametrize(
+    "bad_path",
+    ["", "   ", ".", "./", "../escape.edf", "/abs/path.edf"],
+    ids=["empty", "whitespace", "dot", "dot-slash", "parent-escape", "absolute"],
+)
+def test_validate_relpath_rejects_empty_dot_and_escaping_paths(
+    tmp_path: Path, bad_path: str
+) -> None:
+    """Finding 5: empty, dot, absolute, and escaping manifest paths raise ValueError."""
+    root = tmp_path / "ds_rel"
+    root.mkdir()
+    raw = root / "ok.edf"
+    raw.write_bytes(b"OK")
+    with pytest.raises(ValueError, match="Manifest path"):
+        OfflineRestoreSnapshot.plan(
+            root,
+            records=[
+                {
+                    "dataset": "ds_rel",
+                    "data_name": "ok",
+                    "bids_relpath": "ok.edf",
+                    "storage": {"raw_key": "ok.edf", "dep_keys": [bad_path]},
+                }
+            ],
+        )

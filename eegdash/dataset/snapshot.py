@@ -24,6 +24,7 @@ from typing import Any, Iterable, Literal, Mapping, Sequence
 import pandas as pd
 
 from ..downloader import annex_key_info
+from ..io.brainvision import companion_names as _bv_companion_names
 from ..paths import get_default_cache_dir
 
 logger = logging.getLogger(__name__)
@@ -354,11 +355,6 @@ _ROOT_METADATA_FILES = (
     "README.md",
     "README",
 )
-_BV_POINTER_RE = re.compile(
-    r"^\s*(DataFile|MarkerFile)\s*=\s*(.*?)\s*$",
-    flags=re.IGNORECASE | re.MULTILINE,
-)
-_ANNEX_NAME_RE = re.compile(r"^(SHA256E|MD5E)-s\d+--[0-9a-f]+\.", flags=re.IGNORECASE)
 _BIDS_ENTITY_RE = re.compile(r"(?:^|_)([a-zA-Z0-9]+)-([a-zA-Z0-9]+)")
 _INHERITABLE_SIDECARS: tuple[tuple[str, str], ...] = (
     ("channels", ".tsv"),
@@ -420,12 +416,16 @@ def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
 
 def _validate_relpath(dataset_root: Path, relpath: str) -> tuple[str, Path]:
     """Validate that *relpath* stays inside *dataset_root* and return normalized POSIX path."""
+    if not isinstance(relpath, str) or not relpath.strip():
+        raise ValueError(
+            f"Manifest path must be a non-empty relative path: {relpath!r}"
+        )
     rel = Path(relpath)
-    if rel.is_absolute() or ".." in rel.parts:
+    if rel.is_absolute() or not rel.parts or ".." in rel.parts:
         raise ValueError(f"Manifest path escapes dataset root: {relpath!r}")
     resolved_root = dataset_root.resolve()
     full = (dataset_root / rel).resolve()
-    if not full.is_relative_to(resolved_root):
+    if full == resolved_root or not full.is_relative_to(resolved_root):
         raise ValueError(f"Manifest path escapes dataset root: {relpath!r}")
     return rel.as_posix(), dataset_root / rel
 
@@ -467,26 +467,32 @@ def _sidecar_applies(
 
 
 def _brainvision_companions(vhdr_path: Path) -> list[tuple[Path, bool]]:
-    """Return ``(path, required)`` companions for a BrainVision ``.vhdr`` file."""
-    try:
-        text = vhdr_path.read_text(encoding="utf-8", errors="ignore")
-    except OSError:
-        text = ""
-    found = {key.lower(): val.strip() for key, val in _BV_POINTER_RE.findall(text)}
+    """Return ``(path, required)`` companions for a BrainVision ``.vhdr`` file.
+
+    Delegates candidate extraction to :func:`eegdash.io.brainvision.companion_names`,
+    selecting the first candidate that exists on disk and falling back to the
+    BIDS stem name when none exists (avoiding stale pre-BIDS header pointers).
+    """
     out: list[tuple[Path, bool]] = []
-    for key, ext, always_required in (
-        ("datafile", ".eeg", True),
-        ("markerfile", ".vmrk", False),
+    data_candidates, marker_candidates = _bv_companion_names(vhdr_path)
+    for raw_candidates, ext, always_required in (
+        (data_candidates, ".eeg", True),
+        (marker_candidates, ".vmrk", False),
     ):
-        value = found.get(key, "")
-        use_named = bool(
-            value and value == Path(value).name and not _ANNEX_NAME_RE.match(value)
+        candidates = [
+            name
+            for name in raw_candidates
+            if name not in ("", ".", "..") and Path(name).name == name
+        ]
+        chosen = next(
+            (
+                vhdr_path.parent / name
+                for name in candidates
+                if (vhdr_path.parent / name).is_file()
+            ),
+            vhdr_path.with_suffix(ext),
         )
-        candidate = vhdr_path.parent / (
-            value if use_named else vhdr_path.with_suffix(ext).name
-        )
-        is_required = always_required or use_named or candidate.is_file()
-        out.append((candidate, is_required))
+        out.append((chosen, always_required or chosen.is_file()))
     return out
 
 
@@ -736,17 +742,19 @@ def _register_entry(
 ) -> None:
     """Insert or upgrade a single file entry in *entries* with staging metadata."""
     rel, full = _validate_relpath(dataset_root, relpath)
+    key_size = annex_key_info(archive_key)[0] if archive_key else None
     existing = entries.get(rel)
     if existing is not None:
-        if required:
+        if required or archive_key or archive_sha256:
             existing["required"] = True
         if archive_key and not existing.get("archive_key"):
             existing["archive_key"] = archive_key
         if archive_sha256 and not existing.get("archive_sha256"):
             existing["archive_sha256"] = archive_sha256
+        if key_size is not None and existing.get("size_bytes") is None:
+            existing["size_bytes"] = key_size
         return
 
-    key_size = annex_key_info(archive_key)[0] if archive_key else None
     if full.is_file():
         size_bytes = full.stat().st_size
         local_sha256 = _hash_file(full, "sha256")
@@ -933,22 +941,19 @@ def _verify_entry(
     key_size, key_alg, key_digest = (
         annex_key_info(archive_key) if archive_key else (None, None, None)
     )
+    expected_size = key_size if key_size is not None else entry.get("size_bytes")
     if key_alg and key_digest:
         digest_source: Literal["archive", "local", "none"] = "archive"
         algorithm, expected_digest = key_alg, key_digest
-        expected_size = key_size if key_size is not None else entry.get("size_bytes")
     elif archive_sha256:
         digest_source = "archive"
         algorithm, expected_digest = "sha256", archive_sha256
-        expected_size = entry.get("size_bytes")
     elif local_sha256:
         digest_source = "local"
         algorithm, expected_digest = "sha256", local_sha256
-        expected_size = entry.get("size_bytes")
     else:
         digest_source = "none"
         algorithm, expected_digest = "sha256", None
-        expected_size = entry.get("size_bytes")
 
     if not path.is_file():
         status: VerificationStatus = (
@@ -1001,8 +1006,20 @@ def _verify_entry(
             detail=f"size mismatch: expected {expected_size} B, got {actual_size} B",
         )
 
-    actual_digest: str | None = None
-    if level == "hash" and expected_digest is not None:
+    if level == "hash":
+        if expected_digest is None:
+            return FileVerificationResult(
+                path=rel,
+                kind=kind,
+                status="hash_mismatch",
+                required=required,
+                expected_size=expected_size,
+                actual_size=actual_size,
+                expected_digest=None,
+                actual_digest=_hash_file(path, "sha256"),
+                digest_source="none",
+                detail="no expected digest recorded for hash verification",
+            )
         actual_digest = _hash_file(path, algorithm)
         if actual_digest != expected_digest:
             return FileVerificationResult(
@@ -1020,26 +1037,83 @@ def _verify_entry(
                     f"expected {expected_digest[:16]}..., got {actual_digest[:16]}..."
                 ),
             )
+        verified_status: VerificationStatus = (
+            "archive_verified" if digest_source == "archive" else "local_recorded"
+        )
+        return FileVerificationResult(
+            path=rel,
+            kind=kind,
+            status=verified_status,
+            required=required,
+            expected_size=expected_size,
+            actual_size=actual_size,
+            expected_digest=expected_digest,
+            actual_digest=actual_digest,
+            digest_source=digest_source,
+            detail=f"verified via {digest_source} {algorithm}",
+        )
 
-    verified_status: VerificationStatus = (
-        "archive_verified" if digest_source == "archive" else "local_recorded"
+    # level == "size"
+    if expected_size is None:
+        return FileVerificationResult(
+            path=rel,
+            kind=kind,
+            status="hash_mismatch",
+            required=required,
+            expected_size=None,
+            actual_size=actual_size,
+            expected_digest=expected_digest,
+            actual_digest=None,
+            digest_source=digest_source,
+            detail="no expected size recorded for size verification",
+        )
+    size_verified_status: VerificationStatus = (
+        "archive_verified" if key_size is not None else "local_recorded"
     )
+    size_source = "archive" if key_size is not None else "local"
     return FileVerificationResult(
         path=rel,
         kind=kind,
-        status=verified_status,
+        status=size_verified_status,
         required=required,
         expected_size=expected_size,
         actual_size=actual_size,
         expected_digest=expected_digest,
-        actual_digest=actual_digest,
+        actual_digest=None,
         digest_source=digest_source,
-        detail=(
-            f"verified via {digest_source} {algorithm}"
-            if level == "hash"
-            else f"verified via {digest_source} size"
-        ),
+        detail=f"verified via {size_source} size",
     )
+
+
+def _validate_manifest_schema(manifest: Any, source: Path) -> dict[str, Any]:
+    """Validate structure and version of a loaded offline restore manifest."""
+    if not isinstance(manifest, dict):
+        raise ValueError(
+            f"Invalid restore manifest at {source}: "
+            f"expected JSON object, got {type(manifest).__name__}"
+        )
+    version = manifest.get("schema_version")
+    if version != RESTORE_MANIFEST_VERSION:
+        raise ValueError(
+            f"Invalid restore manifest at {source}: "
+            f"expected schema_version={RESTORE_MANIFEST_VERSION!r}, got {version!r}"
+        )
+    files = manifest.get("files")
+    if not isinstance(files, list):
+        raise ValueError(
+            f"Invalid restore manifest at {source}: 'files' must be a list"
+        )
+    for idx, entry in enumerate(files):
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("path"), str)
+            or not entry["path"].strip()
+        ):
+            raise ValueError(
+                f"Invalid restore manifest at {source}: "
+                f"files[{idx}] must be an object with a non-empty string 'path'"
+            )
+    return manifest
 
 
 class OfflineRestoreSnapshot:
@@ -1211,9 +1285,11 @@ class OfflineRestoreSnapshot:
         *,
         dataset_root: str | Path | None = None,
     ) -> "OfflineRestoreSnapshot":
-        """Load a previously written offline restore manifest with zero network access."""
+        """Load and validate a previously written offline restore manifest with zero network access."""
         path = Path(manifest_path)
-        manifest = json.loads(path.read_text(encoding="utf-8"))
+        manifest = _validate_manifest_schema(
+            json.loads(path.read_text(encoding="utf-8")), path
+        )
         if dataset_root is not None:
             root = Path(dataset_root)
         elif path.parent.name == ".eegdash":

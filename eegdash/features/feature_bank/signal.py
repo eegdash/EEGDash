@@ -19,6 +19,7 @@ import numbers
 
 import numpy as np
 from scipy import signal, stats
+from scipy.stats import median_abs_deviation
 
 from ..decorators import (
     feature_predecessor,
@@ -28,6 +29,9 @@ from ..decorators import (
 from ..output_types import SignalOutputType
 
 __all__ = [
+    "StandardizedSignalType",
+    "signal_standardize_preprocessor",
+    "signal_standardize_mad_preprocessor",
     "signal_bandpass_filter_preprocessor",
     "signal_envelope_preprocessor",
     "signal_decorrelation_time",
@@ -45,6 +49,85 @@ __all__ = [
     "signal_variance",
     "signal_zero_crossings",
 ]
+
+
+class StandardizedSignalType(SignalOutputType):
+    r"""Output type for a per-channel standardized signal.
+
+    Marks the output of :func:`signal_standardize_preprocessor` and
+    :func:`signal_standardize_mad_preprocessor` so that the two are
+    interchangeable parents.
+
+    """
+
+
+@feature_predecessor()
+@preprocessor_output_type(StandardizedSignalType)
+def signal_standardize_preprocessor(x, /, *, epsilon=1e-10):
+    r"""Standardize each channel by z-scoring it over time.
+
+    Calculated as:
+
+    .. math:: z = \frac{x - \mu}{\sigma}
+
+    where :math:`\mu` and :math:`\sigma` are taken over the time axis of each
+    channel independently.
+
+    Parameters
+    ----------
+    x : ndarray
+        The input signal (shape: batch, channels, time).
+    epsilon : float, optional
+        Value substituted for a zero standard deviation to avoid dividing by
+        zero on flat channels (default: 1e-10).
+
+    Returns
+    -------
+    ndarray
+        The standardized signal. Shape is ``x.shape``.
+
+    See Also
+    --------
+    signal_standardize_mad_preprocessor : Robust alternative.
+
+    """
+    mu = x.mean(axis=-1, keepdims=True)
+    sigma = x.std(axis=-1, keepdims=True)
+    sigma = np.where(sigma == 0, epsilon, sigma)
+    return (x - mu) / sigma
+
+
+@feature_predecessor()
+@preprocessor_output_type(StandardizedSignalType)
+def signal_standardize_mad_preprocessor(x, /, *, epsilon=1e-10):
+    r"""Standardize each channel by its median absolute deviation.
+
+    Calculated as:
+
+    .. math:: z = \frac{x - \mathrm{median}(x)}{\mathrm{MAD}(x)}
+
+    Parameters
+    ----------
+    x : ndarray
+        The input signal (shape: batch, channels, time).
+    epsilon : float, optional
+        Value substituted for a zero MAD to avoid dividing by zero on flat
+        channels (default: 1e-10).
+
+    Returns
+    -------
+    ndarray
+        The standardized signal. Shape is ``x.shape``.
+
+    See Also
+    --------
+    signal_standardize_preprocessor : Standard z-score.
+
+    """
+    median = np.median(x, axis=-1, keepdims=True)
+    robust_sd = median_abs_deviation(x, axis=-1, scale="normal")[..., None]
+    robust_sd = np.where(robust_sd == 0, epsilon, robust_sd)
+    return (x - median) / robust_sd
 
 
 @feature_predecessor()

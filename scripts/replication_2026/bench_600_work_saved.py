@@ -17,6 +17,7 @@ EEGauge-style ``bci-evaluation-card/0.1`` provenance JSON.
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import io
 import json
@@ -35,7 +36,6 @@ from pathlib import Path
 from typing import Any
 
 import mne
-import moabb
 import moabb.datasets.bnci.base as bnci_base
 import numpy as np
 from mne.decoding import CSP
@@ -67,8 +67,13 @@ TARGET_DATASET_ALIASES: tuple[str, ...] = (
     "BCIC2a",
 )
 
-# Minimal self-contained acquisition + epoch-preparation code snippets used to
-# compute an auditable, reproducible glue-code SLOC comparison between routes.
+# Symmetric, apples-to-apples acquisition + raw-level MNE epoching snippets
+# (identical formatting and line-wrapping policy on both sides for exact
+# zero-phase FIR / volt parity). The temporary MNE 1.14-dev montage shim is
+# separated into its own snippet so callers can inspect MOABB SLOC both with
+# and without that workaround. Note: MOABB also offers a higher-level
+# ``MotorImagery`` paradigm API (fewer lines, using IIR/MOABB defaults rather
+# than raw-level MNE FIR parity).
 EEGDASH_ROUTE_SNIPPET = """
 import mne
 import numpy as np
@@ -77,11 +82,27 @@ from eegdash import EEGDashDataset
 EVENT_ID = {"left_hand": 1, "right_hand": 2, "feet": 3, "tongue": 4}
 ds = EEGDashDataset(cache_dir=cache_dir, dataset="nm000139", subject="1", n_jobs=1)
 ds.download_all(n_jobs=4)
+ordered = sorted(
+    ds.datasets,
+    key=lambda r: (str(r.description["session"]), str(r.description["run"])),
+)
 x_parts, y_parts, ses_parts = [], [], []
-for rec in sorted(ds.datasets, key=lambda r: (str(r.description["session"]), str(r.description["run"]))):
-    raw = rec.raw.copy().load_data().pick("eeg").filter(8.0, 30.0, fir_design="firwin", verbose=False)
+for rec in ordered:
+    raw = rec.raw.copy().load_data()
+    raw.pick("eeg")
+    raw.filter(8.0, 30.0, fir_design="firwin", verbose=False)
     events, _ = mne.events_from_annotations(raw, event_id=EVENT_ID, verbose=False)
-    ep = mne.Epochs(raw, events, event_id=EVENT_ID, tmin=2.0, tmax=6.0, baseline=None, preload=True, reject_by_annotation=False, verbose=False)
+    ep = mne.Epochs(
+        raw,
+        events,
+        event_id=EVENT_ID,
+        tmin=2.0,
+        tmax=6.0,
+        baseline=None,
+        preload=True,
+        reject_by_annotation=False,
+        verbose=False,
+    )
     x_parts.append(ep.get_data())
     y_parts.append(ep.events[:, 2])
     ses_parts.extend([str(rec.description["session"])] * len(ep))
@@ -93,26 +114,13 @@ sessions = np.asarray(ses_parts)
 MOABB_UPSTREAM_ROUTE_SNIPPET = """
 import os
 import mne
-import moabb
-import moabb.datasets.bnci.base as bnci_base
 import numpy as np
 from moabb.datasets import BNCI2014_001
 
 EVENT_ID = {"left_hand": 1, "right_hand": 2, "feet": 3, "tongue": 4}
 os.environ["MNE_DATA"] = str(mne_data_dir)
-os.environ["MNE_DATASETS_BNCI_PATH"] = str(mne_data_dir)
 os.environ["MOABB_DOWNLOAD_PROVIDER"] = "upstream"
-moabb.set_download_provider("upstream")
-_orig_make_montage = bnci_base.make_standard_montage
-if "standard_1005" not in mne.channels.get_builtin_montages():
-    class _MontageCompat:
-        def __call__(self, kind, head_size="auto"):
-            mapped = "fsaverage_1005" if kind == "standard_1005" else kind
-            return _orig_make_montage(mapped, head_size=head_size)
-    bnci_base.make_standard_montage = _MontageCompat()
-bnci = BNCI2014_001()
-bnci.data_path(1, path=str(mne_data_dir))
-nested = bnci.get_data(subjects=[1])[1]
+nested = BNCI2014_001().get_data(subjects=[1])[1]
 x_parts, y_parts, ses_parts = [], [], []
 for session in sorted(nested):
     for run in sorted(nested[session]):
@@ -120,7 +128,17 @@ for session in sorted(nested):
         events = mne.find_events(raw, verbose=False)
         raw.pick("eeg")
         raw.filter(8.0, 30.0, fir_design="firwin", verbose=False)
-        ep = mne.Epochs(raw, events, event_id=EVENT_ID, tmin=2.0, tmax=6.0, baseline=None, preload=True, reject_by_annotation=False, verbose=False)
+        ep = mne.Epochs(
+            raw,
+            events,
+            event_id=EVENT_ID,
+            tmin=2.0,
+            tmax=6.0,
+            baseline=None,
+            preload=True,
+            reject_by_annotation=False,
+            verbose=False,
+        )
         x_parts.append(ep.get_data())
         y_parts.append(ep.events[:, 2])
         ses_parts.extend([str(session)] * len(ep))
@@ -129,20 +147,48 @@ y = np.concatenate(y_parts, axis=0)
 sessions = np.asarray(ses_parts)
 """
 
+MOABB_MNE114_SHIM_SNIPPET = """
+import moabb.datasets.bnci.base as bnci_base
+
+_orig_make_montage = bnci_base.make_standard_montage
+if "standard_1005" not in mne.channels.get_builtin_montages():
+    def _compat_make_montage(kind, head_size="auto"):
+        mapped = "fsaverage_1005" if kind == "standard_1005" else kind
+        return _orig_make_montage(mapped, head_size=head_size)
+    bnci_base.make_standard_montage = _compat_make_montage
+"""
+
+MOABB_PARADIGM_REFERENCE_SNIPPET = """
+import os
+from moabb.datasets import BNCI2014_001
+from moabb.paradigms import MotorImagery
+
+os.environ["MNE_DATA"] = str(mne_data_dir)
+os.environ["MOABB_DOWNLOAD_PROVIDER"] = "upstream"
+paradigm = MotorImagery(n_classes=4, fmin=8, fmax=30)
+X, y, metadata = paradigm.get_data(BNCI2014_001(), subjects=[1])
+sessions = metadata["session"].to_numpy()
+"""
+
+# Apples-to-apples user-facing setup steps at identical granularity (cache/config,
+# staging/loading, channel/event extraction, filtering/epoching). Internal parser
+# work inside get_data() or EEGDashRaw.raw is excluded on both sides.
 EEGDASH_SETUP_STEPS: tuple[str, ...] = (
-    "Query BIDS catalog by dataset/subject ID with EEGDashDataset",
-    "Download verified BDF recordings and sidecars with download_all()",
-    "Extract 8-30 Hz [2.0, 6.0] s epochs directly from BIDS Raw annotations",
+    "Configure cache_dir (or EEGDASH_CACHE_DIR) and query EEGDashDataset(dataset='nm000139', subject='1')",
+    "Stage integrity-verified BIDS .bdf + sidecars via download_all() (or reload offline with download=False)",
+    "Filter 8-30 Hz and epoch [2.0, 6.0] s directly from BIDS EEG Raw annotations",
 )
 
 MOABB_UPSTREAM_SETUP_STEPS: tuple[str, ...] = (
-    "Configure MNE_DATA and MNE_DATASETS_BNCI_PATH cache environment variables",
-    "Pin MOABB_DOWNLOAD_PROVIDER=upstream to resolve upstream BNCI .mat URLs",
-    "Apply MNE >= 1.14 montage compatibility shim (standard_1005 -> fsaverage_1005)",
-    "Download monolithic per-session .mat archives without pinned SHA-256 checksums",
-    "Parse legacy .mat structs into nested session/run RawArray dictionaries",
+    "Configure MNE_DATA and pin MOABB_DOWNLOAD_PROVIDER=upstream for upstream BNCI URLs",
+    "Fetch and load subject 1 via BNCI2014_001().get_data(subjects=[1]) (unverified HTTPS, no pinned SHA-256)",
     "Extract stim-channel events before dropping 3 EOG + 1 stim non-EEG channels",
-    "Extract 8-30 Hz [2.0, 6.0] s epochs from filtered EEG channels",
+    "Filter 8-30 Hz and epoch [2.0, 6.0] s across the nested session/run dictionary",
+)
+
+MOABB_MNE114_SHIM_STEP = (
+    "Temporary MNE >= 1.14-dev workaround: patch moabb.datasets.bnci.base.make_standard_montage "
+    "(standard_1005 -> fsaverage_1005) around get_data()"
 )
 
 TOOL_AND_DATASET_CREDITS: dict[str, Any] = {
@@ -227,13 +273,11 @@ class _MoabbEnvContext:
         self._mne_data_dir = str(mne_data_dir)
         self._provider = provider
         self._saved_env: dict[str, str | None] = {}
-        self._saved_provider: str | None = None
 
     def __enter__(self) -> _MoabbEnvContext:
         keys = ("MNE_DATA", "MNE_DATASETS_BNCI_PATH", "MOABB_DOWNLOAD_PROVIDER")
         for key in keys:
             self._saved_env[key] = os.environ.get(key)
-        self._saved_provider = moabb.get_download_provider()
         os.environ["MNE_DATA"] = self._mne_data_dir
         os.environ["MNE_DATASETS_BNCI_PATH"] = self._mne_data_dir
         os.environ["MOABB_DOWNLOAD_PROVIDER"] = self._provider
@@ -245,12 +289,35 @@ class _MoabbEnvContext:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = prev
-        if self._saved_provider is not None:
-            os.environ["MOABB_DOWNLOAD_PROVIDER"] = self._saved_provider
+
+
+def _docstring_lines(source: str) -> set[int]:
+    """Return physical 1-based line numbers occupied by AST docstrings."""
+    doc_lines: set[int] = set()
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(
+            node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        ):
+            if (
+                node.body
+                and isinstance(node.body[0], ast.Expr)
+                and isinstance(node.body[0].value, ast.Constant)
+                and isinstance(node.body[0].value.value, str)
+            ):
+                expr = node.body[0]
+                end = getattr(expr, "end_lineno", expr.lineno)
+                for lineno in range(expr.lineno, end + 1):
+                    doc_lines.add(lineno)
+    return doc_lines
 
 
 def count_python_sloc(source: str) -> int:
     """Count non-blank, non-comment, non-docstring executable Python lines.
+
+    Uses :mod:`ast` to exclude module, class, and function/method docstrings
+    (at any indentation level) and :mod:`tokenize` to ignore blank lines and
+    comments.
 
     Parameters
     ----------
@@ -263,12 +330,11 @@ def count_python_sloc(source: str) -> int:
         Number of distinct physical lines containing executable code tokens.
 
     """
+    excluded = _docstring_lines(source)
     code_lines: set[int] = set()
     reader = io.StringIO(source).readline
-    prev_toktype = tokenize.INDENT
-    last_col = 0
     for tok in tokenize.generate_tokens(reader):
-        tok_type, _, (start_line, start_col), (end_line, end_col), _ = tok
+        tok_type, _, (start_line, _), (end_line, _), _ = tok
         if tok_type in (
             tokenize.NL,
             tokenize.NEWLINE,
@@ -278,59 +344,94 @@ def count_python_sloc(source: str) -> int:
             tokenize.ENDMARKER,
             tokenize.ENCODING,
         ):
-            prev_toktype = tok_type
-            last_col = end_col
             continue
-        is_docstring = (
-            tok_type == tokenize.STRING
-            and prev_toktype in (tokenize.INDENT, tokenize.NEWLINE, tokenize.NL)
-            and start_col == 0
-            and last_col == 0
-        )
-        if not is_docstring:
-            for lineno in range(start_line, end_line + 1):
+        for lineno in range(start_line, end_line + 1):
+            if lineno not in excluded:
                 code_lines.add(lineno)
-        prev_toktype = tok_type
-        last_col = end_col
     return len(code_lines)
 
 
 def compute_glue_code_comparison(
     eegdash_snippet: str = EEGDASH_ROUTE_SNIPPET,
     moabb_snippet: str = MOABB_UPSTREAM_ROUTE_SNIPPET,
+    moabb_shim_snippet: str = MOABB_MNE114_SHIM_SNIPPET,
+    moabb_paradigm_snippet: str = MOABB_PARADIGM_REFERENCE_SNIPPET,
     eegdash_steps: Sequence[str] = EEGDASH_SETUP_STEPS,
     moabb_steps: Sequence[str] = MOABB_UPSTREAM_SETUP_STEPS,
+    moabb_shim_step: str = MOABB_MNE114_SHIM_STEP,
 ) -> dict[str, Any]:
-    """Compute glue-code SLOC and manual setup-step savings between routes."""
+    """Compute apples-to-apples glue-code SLOC and setup-step comparisons.
+
+    Reports MOABB upstream counts both *without* and *with* the temporary
+    MNE 1.14-dev montage compatibility shim, plus MOABB's high-level
+    ``MotorImagery`` paradigm SLOC as a reference point.
+    """
     eegdash_sloc = count_python_sloc(eegdash_snippet)
-    moabb_sloc = count_python_sloc(moabb_snippet)
-    sloc_saved = moabb_sloc - eegdash_sloc
-    sloc_reduction_pct = (
-        round(100.0 * sloc_saved / moabb_sloc, 2) if moabb_sloc > 0 else 0.0
+    moabb_base_sloc = count_python_sloc(moabb_snippet)
+    moabb_shim_sloc = count_python_sloc(moabb_shim_snippet)
+    moabb_with_shim_sloc = moabb_base_sloc + moabb_shim_sloc
+    moabb_paradigm_sloc = count_python_sloc(moabb_paradigm_snippet)
+
+    sloc_saved_no_shim = moabb_base_sloc - eegdash_sloc
+    sloc_reduction_no_shim_pct = (
+        round(100.0 * sloc_saved_no_shim / moabb_base_sloc, 2)
+        if moabb_base_sloc > 0
+        else 0.0
     )
-    steps_saved = len(moabb_steps) - len(eegdash_steps)
-    steps_reduction_pct = (
-        round(100.0 * steps_saved / len(moabb_steps), 2) if moabb_steps else 0.0
+    sloc_saved_with_shim = moabb_with_shim_sloc - eegdash_sloc
+    sloc_reduction_with_shim_pct = (
+        round(100.0 * sloc_saved_with_shim / moabb_with_shim_sloc, 2)
+        if moabb_with_shim_sloc > 0
+        else 0.0
     )
+
+    moabb_steps_no_shim = len(moabb_steps)
+    moabb_steps_with_shim = moabb_steps_no_shim + 1
+    steps_saved_no_shim = moabb_steps_no_shim - len(eegdash_steps)
+    steps_saved_with_shim = moabb_steps_with_shim - len(eegdash_steps)
+
     return {
+        "comparison_scope": (
+            "Raw-level MNE epoching for exact zero-phase FIR / volt parity "
+            "(symmetric formatting on both routes); MOABB MotorImagery paradigm "
+            "SLOC reported separately as a high-level reference."
+        ),
         "eegdash_sloc": eegdash_sloc,
-        "moabb_upstream_sloc": moabb_sloc,
-        "sloc_saved": sloc_saved,
-        "sloc_reduction_pct": sloc_reduction_pct,
+        "moabb_upstream_sloc_without_shim": moabb_base_sloc,
+        "moabb_mne114_shim_sloc": moabb_shim_sloc,
+        "moabb_upstream_sloc_with_shim": moabb_with_shim_sloc,
+        "moabb_paradigm_reference_sloc": moabb_paradigm_sloc,
+        "sloc_saved_without_shim": sloc_saved_no_shim,
+        "sloc_reduction_without_shim_pct": sloc_reduction_no_shim_pct,
+        "sloc_saved_with_shim": sloc_saved_with_shim,
+        "sloc_reduction_with_shim_pct": sloc_reduction_with_shim_pct,
         "eegdash_manual_steps": len(eegdash_steps),
-        "moabb_upstream_manual_steps": len(moabb_steps),
-        "manual_steps_saved": steps_saved,
-        "manual_steps_reduction_pct": steps_reduction_pct,
+        "moabb_upstream_manual_steps_without_shim": moabb_steps_no_shim,
+        "moabb_upstream_manual_steps_with_shim": moabb_steps_with_shim,
+        "manual_steps_saved_without_shim": steps_saved_no_shim,
+        "manual_steps_reduction_without_shim_pct": (
+            round(100.0 * steps_saved_no_shim / moabb_steps_no_shim, 2)
+            if moabb_steps_no_shim > 0
+            else 0.0
+        ),
+        "manual_steps_saved_with_shim": steps_saved_with_shim,
+        "manual_steps_reduction_with_shim_pct": (
+            round(100.0 * steps_saved_with_shim / moabb_steps_with_shim, 2)
+            if moabb_steps_with_shim > 0
+            else 0.0
+        ),
         "eegdash_step_list": list(eegdash_steps),
-        "moabb_upstream_step_list": list(moabb_steps),
+        "moabb_upstream_step_list_without_shim": list(moabb_steps),
+        "moabb_mne114_shim_step": moabb_shim_step,
     }
 
 
 def build_alternating_schedule(n_trials: int) -> list[tuple[str, str]]:
     """Build an alternating route order across trials to cancel drift bias.
 
-    Odd-indexed trials (0, 2, ...) run ``moabb_upstream`` then ``eegdash``;
-    even-indexed trials (1, 3, ...) run ``eegdash`` then ``moabb_upstream``.
+    Even-indexed trials (0, 2, ...; 1-based trials 1, 3, ...) run
+    ``moabb_upstream`` then ``eegdash``; odd-indexed trials (1, 3, ...;
+    1-based trials 2, 4, ...) run ``eegdash`` then ``moabb_upstream``.
     """
     if n_trials < 0:
         raise ValueError(f"n_trials must be non-negative, got {n_trials}")
@@ -849,6 +950,33 @@ def _directory_bytes(root: Path) -> int:
     return sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
 
 
+def _extract_moabb_artifact_masks(
+    mne_data_dir: Path,
+    subject_int: int,
+    run_keys: Sequence[tuple[str, str]],
+) -> dict[str, list[bool]]:
+    """Read legacy BNCI per-trial artifact flags while staged .mat files exist."""
+    artifact_mask_by_session: dict[str, list[bool]] = {"0train": [], "1test": []}
+    with _MoabbEnvContext(mne_data_dir, provider="upstream"), _MontageCompatShim():
+        art_nested = BNCI2014_001(artifact_handling="annotate").get_data(
+            subjects=[subject_int]
+        )[subject_int]
+        for session, run in run_keys:
+            raw_art = art_nested[session][run]
+            ev_run = mne.find_events(raw_art, verbose=False)
+            sfreq = float(raw_art.info["sfreq"])
+            art_onsets = [
+                float(ann["onset"])
+                for ann in raw_art.annotations
+                if "artifact" in ann["description"]
+            ]
+            for sample_idx in ev_run[:, 0]:
+                cue_s = sample_idx / sfreq + 2.0
+                flagged = any(abs(cue_s - onset) < 0.05 for onset in art_onsets)
+                artifact_mask_by_session[session].append(flagged)
+    return artifact_mask_by_session
+
+
 def run_eegdash_route(
     *,
     cache_dir: Path,
@@ -857,6 +985,7 @@ def run_eegdash_route(
     trial_index: int,
     order_position: int,
     download_jobs: int = 4,
+    collect_provenance_artifacts: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run one timed trial of the EEGDash route across all four stages."""
     if cache_mode == "cold":
@@ -905,6 +1034,12 @@ def run_eegdash_route(
     eval_res = _evaluate_csp_lr(x_data, y_data, sessions)
     evaluation_s = time.perf_counter() - t3
 
+    input_file_hashes = (
+        collect_input_file_hashes(staged_files, root=cache_dir)
+        if collect_provenance_artifacts
+        else None
+    )
+
     total_s = discovery_s + download_s + preparation_s + evaluation_s
     record_ids = sorted(
         str(rec.record.get("bidspath") or rec.record.get("bids_relpath"))
@@ -941,6 +1076,7 @@ def run_eegdash_route(
         "record_ids": record_ids,
         "staged_files": staged_files,
         "cache_root": cache_dir,
+        "input_file_hashes": input_file_hashes,
     }
     return trial_record, artifacts
 
@@ -953,6 +1089,7 @@ def run_moabb_upstream_route(
     trial_index: int,
     order_position: int,
     probe_unshimmed: bool = False,
+    collect_provenance_artifacts: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run one timed trial of the MOABB upstream BNCI route across four stages."""
     mne_data_dir.mkdir(parents=True, exist_ok=True)
@@ -1002,6 +1139,17 @@ def run_moabb_upstream_route(
         eval_res = _evaluate_csp_lr(x_data, y_data, sessions)
         evaluation_s = time.perf_counter() - t3
 
+    input_file_hashes = (
+        collect_input_file_hashes(local_paths, root=mne_data_dir)
+        if collect_provenance_artifacts
+        else None
+    )
+    artifact_mask_by_session = (
+        _extract_moabb_artifact_masks(mne_data_dir, subject_int, sorted(runs_by_key))
+        if collect_provenance_artifacts
+        else None
+    )
+
     total_s = discovery_s + download_s + preparation_s + evaluation_s
     trial_record = {
         "route": "moabb_upstream",
@@ -1036,6 +1184,8 @@ def run_moabb_upstream_route(
         "staged_files": local_paths,
         "cache_root": mne_data_dir,
         "montage_shim_applied": shim_applied,
+        "input_file_hashes": input_file_hashes,
+        "artifact_mask_by_session": artifact_mask_by_session,
     }
     return trial_record, artifacts
 
@@ -1044,7 +1194,6 @@ def _compute_paired_parity_and_excluded(
     ed_art: dict[str, Any],
     mb_art: dict[str, Any],
     *,
-    mne_data_dir: Path,
     subject_int: int,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Compute paired signal/event parity and matched-vs-excluded scores."""
@@ -1089,25 +1238,12 @@ def _compute_paired_parity_and_excluded(
         else:
             labels_exact = False
 
-    # Identify legacy BNCI artifact-flagged trials to report excluded-case scores.
-    artifact_mask_by_session: dict[str, list[bool]] = {"0train": [], "1test": []}
-    with _MoabbEnvContext(mne_data_dir, provider="upstream"), _MontageCompatShim():
-        art_nested = BNCI2014_001(artifact_handling="annotate").get_data(
-            subjects=[subject_int]
-        )[subject_int]
-        for session, run in run_keys:
-            raw_art = art_nested[session][run]
-            ev_run = mne.find_events(raw_art, verbose=False)
-            sfreq = float(raw_art.info["sfreq"])
-            art_onsets = [
-                float(ann["onset"])
-                for ann in raw_art.annotations
-                if "artifact" in ann["description"]
-            ]
-            for sample_idx in ev_run[:, 0]:
-                cue_s = sample_idx / sfreq + 2.0
-                flagged = any(abs(cue_s - onset) < 0.05 for onset in art_onsets)
-                artifact_mask_by_session[session].append(flagged)
+    # Use precomputed artifact masks collected while staged .mat files were on disk.
+    artifact_mask_by_session = mb_art.get("artifact_mask_by_session")
+    if artifact_mask_by_session is None:
+        artifact_mask_by_session = _extract_moabb_artifact_masks(
+            mb_art["cache_root"], subject_int, run_keys
+        )
 
     art_train_mask = np.asarray(artifact_mask_by_session["0train"], dtype=bool)
     art_test_mask = np.asarray(artifact_mask_by_session["1test"], dtype=bool)
@@ -1133,7 +1269,27 @@ def _compute_paired_parity_and_excluded(
     )
     clean_clf.fit(x_mb[keep_train], y_mb[keep_train])
     clean_pred_clean_test = clean_clf.predict(x_mb[keep_test])
-    clean_pred_excl_test = clean_clf.predict(x_mb[excl_test])
+    clean_pred_excl_test = (
+        clean_clf.predict(x_mb[excl_test]) if len(excl_test) > 0 else np.asarray([])
+    )
+    matched_flagged_acc = (
+        round(
+            float(
+                accuracy_score(
+                    ed_eval["y_true"][art_test_mask],
+                    ed_eval["y_pred"][art_test_mask],
+                )
+            ),
+            6,
+        )
+        if np.any(art_test_mask)
+        else None
+    )
+    retrain_flagged_acc = (
+        round(float(accuracy_score(y_mb[excl_test], clean_pred_excl_test)), 6)
+        if len(excl_test) > 0
+        else None
+    )
 
     sample_ed = ed_runs[run_keys[0]]
     sample_mb = mb_runs[run_keys[0]]
@@ -1196,15 +1352,7 @@ def _compute_paired_parity_and_excluded(
                 ),
                 6,
             ),
-            "matched_model_on_flagged_test_accuracy": round(
-                float(
-                    accuracy_score(
-                        ed_eval["y_true"][art_test_mask],
-                        ed_eval["y_pred"][art_test_mask],
-                    )
-                ),
-                6,
-            ),
+            "matched_model_on_flagged_test_accuracy": matched_flagged_acc,
             "artifact_rejected_retrain_n_train": int(len(keep_train)),
             "artifact_rejected_retrain_n_test": int(len(keep_test)),
             "artifact_rejected_retrain_coverage_pct": round(
@@ -1216,9 +1364,7 @@ def _compute_paired_parity_and_excluded(
             "artifact_rejected_retrain_clean_test_accuracy": round(
                 float(accuracy_score(y_mb[keep_test], clean_pred_clean_test)), 6
             ),
-            "artifact_rejected_retrain_flagged_test_accuracy": round(
-                float(accuracy_score(y_mb[excl_test], clean_pred_excl_test)), 6
-            ),
+            "artifact_rejected_retrain_flagged_test_accuracy": retrain_flagged_acc,
         },
     }
     return parity_stats, evaluation_metrics
@@ -1241,6 +1387,7 @@ def run_benchmark(
 
     cold_schedule = build_alternating_schedule(n_cold)
     for idx, pair in enumerate(cold_schedule, start=1):
+        collect_on_cold = n_warm == 0 and idx == n_cold
         trial_tmp = Path(f"{cold_tmp_prefix}_{idx}")
         if trial_tmp.exists():
             shutil.rmtree(trial_tmp)
@@ -1257,6 +1404,7 @@ def run_benchmark(
                         cache_mode="cold",
                         trial_index=idx,
                         order_position=pos,
+                        collect_provenance_artifacts=collect_on_cold,
                     )
                     trials.append(rec)
                     last_ed_art = art
@@ -1268,6 +1416,7 @@ def run_benchmark(
                         trial_index=idx,
                         order_position=pos,
                         probe_unshimmed=(idx == 1),
+                        collect_provenance_artifacts=collect_on_cold,
                     )
                     trials.append(rec)
                     last_mb_art = art
@@ -1276,6 +1425,7 @@ def run_benchmark(
 
     warm_schedule = build_alternating_schedule(n_warm)
     for idx, pair in enumerate(warm_schedule, start=1):
+        collect_on_warm = idx == n_warm
         for pos, route in enumerate(pair, start=1):
             if route == "eegdash":
                 rec, art = run_eegdash_route(
@@ -1284,6 +1434,7 @@ def run_benchmark(
                     cache_mode="warm",
                     trial_index=idx,
                     order_position=pos,
+                    collect_provenance_artifacts=collect_on_warm,
                 )
                 trials.append(rec)
                 last_ed_art = art
@@ -1295,6 +1446,7 @@ def run_benchmark(
                     trial_index=idx,
                     order_position=pos,
                     probe_unshimmed=(n_cold == 0 and idx == 1),
+                    collect_provenance_artifacts=collect_on_warm,
                 )
                 trials.append(rec)
                 last_mb_art = art
@@ -1307,18 +1459,20 @@ def run_benchmark(
     parity_stats, evaluation_metrics = _compute_paired_parity_and_excluded(
         last_ed_art,
         last_mb_art,
-        mne_data_dir=mne_data_dir,
         subject_int=subject_int,
     )
     discrepancy_table = build_discrepancy_table(parity_stats)
 
-    # Hash staged files from the warm shared cache (or last run).
-    ed_hashes = collect_input_file_hashes(
-        last_ed_art["staged_files"], root=last_ed_art["cache_root"]
-    )
-    mb_hashes = collect_input_file_hashes(
-        last_mb_art["staged_files"], root=last_mb_art["cache_root"]
-    )
+    ed_hashes = last_ed_art.get("input_file_hashes")
+    if ed_hashes is None:
+        ed_hashes = collect_input_file_hashes(
+            last_ed_art["staged_files"], root=last_ed_art["cache_root"]
+        )
+    mb_hashes = last_mb_art.get("input_file_hashes")
+    if mb_hashes is None:
+        mb_hashes = collect_input_file_hashes(
+            last_mb_art["staged_files"], root=last_mb_art["cache_root"]
+        )
 
     split_ids = {
         "train": [
@@ -1359,7 +1513,6 @@ def run_benchmark(
         glue_comparison=glue_comparison,
         discrepancy_table=discrepancy_table,
         random_seeds={
-            "numpy_seed": 42,
             "sklearn_logistic_regression_random_state": 42,
             "csp_solver": "deterministic_eigenvalue",
         },

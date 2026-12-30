@@ -104,29 +104,29 @@ Each cold trial runs in a fresh isolated temporary directory (`/tmp/issue600_col
 
 ### 3.3 Engineering Effort, Glue Code, and Setup Steps Saved
 
-Measured programmatically via `count_python_sloc()` on the minimal self-contained acquisition + preparation code for each route:
+Measured programmatically via `count_python_sloc()` (using AST docstring exclusion + token counting) on symmetrically formatted, minimal raw-level MNE epoching snippets (required for exact zero-phase FIR and volt-level parity across routes). The temporary MNE >= 1.14-dev montage compatibility shim (`standard_1005 -> fsaverage_1005`) is broken out separately from baseline MOABB upstream code, and MOABB's higher-level `MotorImagery` paradigm API is noted as a reference point:
 
-| Work-Saved Dimension | EEGDash (`nm000139`) | MOABB Upstream (`BNCI2014_001`) | Saved by EEGDash |
-| --- | --- | --- | --- |
-| Acquisition + prep glue code (SLOC) | **17** | **35** | **−18 SLOC (−51.43%)** |
-| Manual setup steps | **3** | **7** | **−4 steps (−57.14%)** |
-| Download integrity check | Automatic git-annex SHA-256 + size | None (unverified HTTPS + unpinned `pooch`) | Built-in integrity |
-| Selective session/run download | Yes (`6.41 MB` per run) | No (`~43 MB` monolithic `.mat` per session) | Granular BIDS queries |
-| MNE >= 1.14 compatibility | Works out of the box | Fails unshimmed (`standard_1005` removed) | Zero compatibility shims |
+| Work-Saved Dimension | EEGDash (`nm000139`) | MOABB Upstream (no shim) | MOABB Upstream (with MNE 1.14-dev shim) | Delta / Notes |
+| --- | --- | --- | --- | --- |
+| Raw-level MNE parity glue code (SLOC) | **33** | **32** | **39** (`32 + 7` shim) | `+1` SLOC vs no-shim (`-3.12%`); **−6 SLOC (−15.38%)** with shim |
+| High-level paradigm reference (SLOC) | N/A (BIDS raw API) | **8** (`MotorImagery`) | **15** (`8 + 7` shim) | Uses MOABB default filtering rather than matched raw-level MNE FIR |
+| Manual user setup steps | **3** | **4** | **5** (`4 + 1` shim) | **−1 step (−25.0%)** no-shim; **−2 steps (−40.0%)** with shim |
+| Download integrity check | Automatic git-annex SHA-256 + size | None (unverified HTTPS + unpinned `pooch`) | None | Built-in integrity verification |
+| Selective session/run download | Yes (`6.41 MB` per run) | No (`~43 MB` monolithic `.mat` per session) | No | Granular BIDS catalog queries |
+| MNE >= 1.14-dev compatibility | Works out of the box | Fails unshimmed (`standard_1005` removed) | Works with caller shim | Zero compatibility shims needed in EEGDash |
 
-**EEGDash setup steps (3):**
-1. Query BIDS catalog by dataset/subject ID with `EEGDashDataset`.
-2. Download verified BDF recordings and sidecars with `download_all()`.
-3. Extract 8–30 Hz `[2.0, 6.0]` s epochs directly from BIDS `Raw` annotations.
+**Apples-to-apples user setup steps** (excluding internal `.mat` / `.bdf` parser steps inside `get_data()` or `EEGDashRaw.raw` on both sides):
 
-**MOABB upstream setup steps (7):**
-1. Configure `MNE_DATA` and `MNE_DATASETS_BNCI_PATH` cache environment variables.
-2. Pin `MOABB_DOWNLOAD_PROVIDER=upstream` to resolve upstream BNCI `.mat` URLs.
-3. Apply MNE >= 1.14 montage compatibility shim (`standard_1005 -> fsaverage_1005`).
-4. Download monolithic per-session `.mat` archives without pinned SHA-256 checksums.
-5. Parse legacy `.mat` structs into nested session/run `RawArray` dictionaries.
-6. Extract stim-channel events before dropping 3 EOG + 1 stim non-EEG channels.
-7. Extract 8–30 Hz `[2.0, 6.0]` s epochs from filtered EEG channels.
+- **EEGDash (3 steps):**
+  1. Configure `cache_dir` (or `EEGDASH_CACHE_DIR`) and query `EEGDashDataset(dataset="nm000139", subject="1")`.
+  2. Stage integrity-verified BIDS `.bdf` + sidecars via `download_all()` (or reload offline with `download=False`).
+  3. Filter 8–30 Hz and epoch `[2.0, 6.0]` s directly from BIDS EEG `Raw` annotations.
+- **MOABB upstream (4 baseline steps, +1 temporary MNE 1.14-dev shim step = 5 total):**
+  1. Configure `MNE_DATA` and pin `MOABB_DOWNLOAD_PROVIDER=upstream` for upstream BNCI URLs.
+  2. Fetch and load subject 1 via `BNCI2014_001().get_data(subjects=[1])` (unverified HTTPS, no pinned SHA-256).
+  3. Extract `stim`-channel events before dropping 3 EOG + 1 `stim` non-EEG channels.
+  4. Filter 8–30 Hz and epoch `[2.0, 6.0]` s across the nested session/run dictionary.
+  5. *(Temporary MNE >= 1.14-dev workaround)* Patch `moabb.datasets.bnci.base.make_standard_montage` (`standard_1005 -> fsaverage_1005`) around `get_data()`.
 
 ---
 
@@ -216,7 +216,6 @@ Generated directly by `scripts/replication_2026/bench_600_work_saved.py --proven
     }
   },
   "random_seeds": {
-    "numpy_seed": 42,
     "sklearn_logistic_regression_random_state": 42,
     "csp_solver": "deterministic_eigenvalue"
   },

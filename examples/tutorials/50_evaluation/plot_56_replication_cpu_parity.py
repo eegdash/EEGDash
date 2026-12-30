@@ -67,6 +67,8 @@ EXPECTED_TRIALS_PER_SESSION = 288
 # Caller-side compatibility shim for MNE >= 1.14 + MOABB 1.7.x:
 # MOABB's BNCI loader hardcodes ``make_standard_montage("standard_1005")``,
 # whereas MNE 1.14 renamed that built-in montage to ``"fsaverage_1005"``.
+# Apply only around MOABB calls and restore in ``finally`` so subsequent
+# Sphinx-Gallery pages never inherit a patched module attribute.
 _ORIG_MOABB_MAKE_MONTAGE = bnci_base.make_standard_montage
 
 
@@ -77,8 +79,6 @@ def _compat_make_standard_montage(kind, head_size="auto"):
 
 
 montage_shim_applied = "standard_1005" not in mne.channels.get_builtin_montages()
-if montage_shim_applied:
-    bnci_base.make_standard_montage = _compat_make_standard_montage
 
 cache_dir = get_default_cache_dir()
 local_subject_dir = Path(cache_dir) / "nm000139" / "sub-1"
@@ -106,8 +106,13 @@ eegdash_runs = {
 eegdash_stage_s = time.perf_counter() - t0
 
 t0 = time.perf_counter()
-moabb_ds = BNCI2014_001()
-moabb_nested = moabb_ds.get_data(subjects=[1])
+if montage_shim_applied:
+    bnci_base.make_standard_montage = _compat_make_standard_montage
+try:
+    moabb_ds = BNCI2014_001()
+    moabb_nested = moabb_ds.get_data(subjects=[1])
+finally:
+    bnci_base.make_standard_montage = _ORIG_MOABB_MAKE_MONTAGE
 moabb_runs = {
     (str(session), str(run)): raw
     for session, runs in moabb_nested[1].items()
@@ -191,7 +196,12 @@ for key in run_keys:
         labels_match_all = False
 
 # Count legacy BNCI artifact-flagged trials without altering default epochs.
-moabb_art_nested = BNCI2014_001(artifact_handling="annotate").get_data(subjects=[1])
+if montage_shim_applied:
+    bnci_base.make_standard_montage = _compat_make_standard_montage
+try:
+    moabb_art_nested = BNCI2014_001(artifact_handling="annotate").get_data(subjects=[1])
+finally:
+    bnci_base.make_standard_montage = _ORIG_MOABB_MAKE_MONTAGE
 artifact_mask_by_session = {"0train": [], "1test": []}
 for session, run in run_keys:
     raw_art = moabb_art_nested[1][session][run]
@@ -468,8 +478,9 @@ bar_colors = ["#2ca02c", "#1f77b4", "#6baed6", "#ff7f0e"]
 bars = ax.bar(bar_labels, bar_values, color=bar_colors, width=0.6)
 ax.axhline(0.25, color="black", linestyle=":", lw=1.2, label="4-class chance")
 ax.set_ylim(0.0, 1.0)
+acc_delta = abs(res_ed["accuracy"] - res_mb["accuracy"])
 ax.set_ylabel("Held-out 1test accuracy")
-ax.set_title("Identical CPU CSP+LR (Δ = 0.0000)")
+ax.set_title(f"Identical CPU CSP+LR (Δ = {acc_delta:.4f})")
 for bar, val in zip(bars, bar_values):
     ax.text(
         bar.get_x() + bar.get_width() / 2.0,

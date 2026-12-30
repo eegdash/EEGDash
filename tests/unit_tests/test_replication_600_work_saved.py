@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
+import mne
+import numpy as np
 import pytest
 
 _BENCH_PATH = (
@@ -116,31 +119,278 @@ def test_aggregate_trial_metrics_cold_and_warm():
     assert ed_warm["bytes_read_on_disk"]["mean"] == pytest.approx(76_866_912)
 
 
-def test_sloc_counter_and_glue_code_comparison():
+def test_sloc_counter_ignores_indented_docstrings_and_breaks_out_shim():
     sample = '''"""Module docstring should not count."""
 
 # Leading comment
 import os
 
-x = 1  # inline comment
-y = (
-    x + 2
-)
+
+class Helper:
+    """Class docstring should not count."""
+
+    def run(self):
+        """Indented multiline
+        function docstring should not count.
+        """
+        msg = "executable string assignment counts"
+        return os.path.basename(msg)
 '''
+    # Executable lines: import os, class Helper:, def run(self):, msg = ..., return ...
     assert bench.count_python_sloc(sample) == 5
 
     comp = bench.compute_glue_code_comparison()
     assert comp["eegdash_sloc"] > 0
-    assert comp["moabb_upstream_sloc"] > comp["eegdash_sloc"]
-    assert comp["sloc_saved"] == comp["moabb_upstream_sloc"] - comp["eegdash_sloc"]
-    assert comp["sloc_reduction_pct"] > 0.0
-    assert comp["eegdash_manual_steps"] < comp["moabb_upstream_manual_steps"]
+    assert comp["moabb_upstream_sloc_without_shim"] > 0
+    assert comp["moabb_mne114_shim_sloc"] > 0
     assert (
-        comp["manual_steps_saved"]
-        == comp["moabb_upstream_manual_steps"] - comp["eegdash_manual_steps"]
+        comp["moabb_upstream_sloc_with_shim"]
+        == comp["moabb_upstream_sloc_without_shim"] + comp["moabb_mne114_shim_sloc"]
     )
-    assert len(comp["eegdash_step_list"]) == comp["eegdash_manual_steps"]
-    assert len(comp["moabb_upstream_step_list"]) == comp["moabb_upstream_manual_steps"]
+    assert comp["moabb_paradigm_reference_sloc"] > 0
+    assert (
+        comp["sloc_saved_without_shim"]
+        == comp["moabb_upstream_sloc_without_shim"] - comp["eegdash_sloc"]
+    )
+    assert (
+        comp["sloc_saved_with_shim"]
+        == comp["moabb_upstream_sloc_with_shim"] - comp["eegdash_sloc"]
+    )
+    assert (
+        comp["eegdash_manual_steps"] < comp["moabb_upstream_manual_steps_without_shim"]
+    )
+    assert (
+        comp["moabb_upstream_manual_steps_with_shim"]
+        == comp["moabb_upstream_manual_steps_without_shim"] + 1
+    )
+    assert (
+        len(comp["moabb_upstream_step_list_without_shim"])
+        == comp["moabb_upstream_manual_steps_without_shim"]
+    )
+    assert comp["moabb_mne114_shim_step"]
+
+
+def test_moabb_env_context_restores_unset_and_existing_vars(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    keys = ("MNE_DATA", "MNE_DATASETS_BNCI_PATH", "MOABB_DOWNLOAD_PROVIDER")
+    for key in keys:
+        monkeypatch.delenv(key, raising=False)
+
+    with bench._MoabbEnvContext(tmp_path, provider="upstream"):
+        assert os.environ["MNE_DATA"] == str(tmp_path)
+        assert os.environ["MNE_DATASETS_BNCI_PATH"] == str(tmp_path)
+        assert os.environ["MOABB_DOWNLOAD_PROVIDER"] == "upstream"
+
+    for key in keys:
+        assert key not in os.environ
+
+    monkeypatch.setenv("MNE_DATA", "/custom/mne")
+    monkeypatch.setenv("MOABB_DOWNLOAD_PROVIDER", "nemar")
+    with pytest.raises(RuntimeError, match="boom"):
+        with bench._MoabbEnvContext(tmp_path, provider="upstream"):
+            assert os.environ["MOABB_DOWNLOAD_PROVIDER"] == "upstream"
+            raise RuntimeError("boom")
+
+    assert os.environ["MNE_DATA"] == "/custom/mne"
+    assert os.environ["MOABB_DOWNLOAD_PROVIDER"] == "nemar"
+    assert "MNE_DATASETS_BNCI_PATH" not in os.environ
+
+
+def _make_synthetic_paired_raws():
+    """Build tiny matched EEGDash and MOABB RawArray pairs for offline tests."""
+    sfreq = 100.0
+    n_times = 1000
+    n_ch = 8
+    ch_names = [f"EEG{i}" for i in range(n_ch)]
+    rng = np.random.default_rng(7)
+    data = rng.normal(0.0, 1e-5, size=(n_ch, n_times))
+
+    # 8 trials (2 per class) at samples 100, 200, ..., 800
+    event_samples = np.arange(100, 900, 100, dtype=int)
+    event_codes = np.array([1, 2, 3, 4, 1, 2, 3, 4], dtype=int)
+    code_to_name = {v: k for k, v in bench.EVENT_ID.items()}
+
+    info_ed = mne.create_info(ch_names, sfreq, ["eeg"] * n_ch)
+    raw_ed = mne.io.RawArray(data.copy(), info_ed, verbose=False)
+    raw_ed.set_annotations(
+        mne.Annotations(
+            onset=event_samples / sfreq,
+            duration=np.full(len(event_samples), 0.5),
+            description=[code_to_name[int(c)] for c in event_codes],
+        )
+    )
+
+    stim = np.zeros((1, n_times))
+    stim[0, event_samples] = event_codes
+    eog = np.zeros((3, n_times))
+    info_mb = mne.create_info(
+        ch_names + ["EOG1", "EOG2", "EOG3", "stim"],
+        sfreq,
+        ["eeg"] * n_ch + ["eog"] * 3 + ["stim"],
+    )
+    raw_mb = mne.io.RawArray(
+        np.vstack([data.copy(), eog, stim]), info_mb, verbose=False
+    )
+    return raw_ed, raw_mb
+
+
+def test_cold_only_benchmark_hashes_and_masks_before_tmp_cleanup(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    raw_ed_tr, raw_mb_tr = _make_synthetic_paired_raws()
+    raw_ed_te, raw_mb_te = _make_synthetic_paired_raws()
+
+    rng = np.random.default_rng(123)
+    x_synth = rng.normal(0.0, 1e-5, size=(32, 8, 50))
+    y_synth = np.tile(np.array([1, 2, 3, 4]), 8)
+    # Add small class-correlated variance structure so CSP+LR fits cleanly.
+    for cls in (1, 2, 3, 4):
+        x_synth[y_synth == cls, cls - 1, :] *= 2.5
+    ses_synth = np.array(["0train"] * 16 + ["1test"] * 16)
+    eval_res = bench._evaluate_csp_lr(x_synth, y_synth, ses_synth)
+
+    def _fake_eegdash_route(
+        *,
+        cache_dir: Path,
+        subject: str,
+        cache_mode: str,
+        trial_index: int,
+        order_position: int,
+        download_jobs: int = 4,
+        collect_provenance_artifacts: bool = False,
+    ):
+        bdf_path = cache_dir / "nm000139" / "sub-1_ses-0train_run-0_eeg.bdf"
+        bdf_path.parent.mkdir(parents=True, exist_ok=True)
+        bdf_path.write_bytes(b"cold-eegdash-payload")
+        hashes = (
+            bench.collect_input_file_hashes([bdf_path], root=cache_dir)
+            if collect_provenance_artifacts
+            else None
+        )
+        rec = {
+            "route": "eegdash",
+            "cache_mode": cache_mode,
+            "trial_index": trial_index,
+            "order_position": order_position,
+            "discovery_s": 0.1,
+            "download_s": 1.0,
+            "preparation_s": 0.5,
+            "evaluation_s": 0.2,
+            "total_s": 1.8,
+            "bytes_downloaded": bdf_path.stat().st_size,
+            "bytes_read_on_disk": bdf_path.stat().st_size,
+            "failures": 0,
+            "unshimmed_failures": 0,
+            "n_trials_loaded": len(y_synth),
+            "effective_trial_coverage": 1.0,
+            "accuracy": eval_res["accuracy"],
+            "balanced_accuracy": eval_res["balanced_accuracy"],
+            "cohen_kappa": eval_res["cohen_kappa"],
+        }
+        art = {
+            "runs_by_key": {("0train", "0"): raw_ed_tr, ("1test", "0"): raw_ed_te},
+            "x_data": x_synth,
+            "y_data": y_synth,
+            "sessions": ses_synth,
+            "eval_res": eval_res,
+            "record_ids": ["nm000139/sub-1_ses-0train_run-0_eeg.bdf"],
+            "staged_files": [bdf_path],
+            "cache_root": cache_dir,
+            "input_file_hashes": hashes,
+        }
+        return rec, art
+
+    def _fake_moabb_route(
+        *,
+        mne_data_dir: Path,
+        subject_int: int,
+        cache_mode: str,
+        trial_index: int,
+        order_position: int,
+        probe_unshimmed: bool = False,
+        collect_provenance_artifacts: bool = False,
+    ):
+        mat_path = mne_data_dir / "A01T.mat"
+        mat_path.parent.mkdir(parents=True, exist_ok=True)
+        mat_path.write_bytes(b"cold-moabb-payload")
+        hashes = (
+            bench.collect_input_file_hashes([mat_path], root=mne_data_dir)
+            if collect_provenance_artifacts
+            else None
+        )
+        art_masks = (
+            {
+                "0train": [i == 0 for i in range(16)],
+                "1test": [i == 0 for i in range(16)],
+            }
+            if collect_provenance_artifacts
+            else None
+        )
+        rec = {
+            "route": "moabb_upstream",
+            "cache_mode": cache_mode,
+            "trial_index": trial_index,
+            "order_position": order_position,
+            "discovery_s": 0.001,
+            "download_s": 1.2,
+            "preparation_s": 0.6,
+            "evaluation_s": 0.2,
+            "total_s": 2.001,
+            "bytes_downloaded": mat_path.stat().st_size,
+            "bytes_read_on_disk": mat_path.stat().st_size,
+            "failures": 0,
+            "unshimmed_failures": 1 if probe_unshimmed else 0,
+            "montage_shim_applied": True,
+            "n_trials_loaded": len(y_synth),
+            "effective_trial_coverage": 1.0,
+            "accuracy": eval_res["accuracy"],
+            "balanced_accuracy": eval_res["balanced_accuracy"],
+            "cohen_kappa": eval_res["cohen_kappa"],
+        }
+        art = {
+            "runs_by_key": {("0train", "0"): raw_mb_tr, ("1test", "0"): raw_mb_te},
+            "x_data": x_synth,
+            "y_data": y_synth,
+            "sessions": ses_synth,
+            "eval_res": eval_res,
+            "staged_files": [mat_path],
+            "cache_root": mne_data_dir,
+            "montage_shim_applied": True,
+            "input_file_hashes": hashes,
+            "artifact_mask_by_session": art_masks,
+        }
+        return rec, art
+
+    monkeypatch.setattr(bench, "run_eegdash_route", _fake_eegdash_route)
+    monkeypatch.setattr(bench, "run_moabb_upstream_route", _fake_moabb_route)
+
+    cold_prefix = tmp_path / "cold_bench"
+    report, provenance = bench.run_benchmark(
+        cache_dir=tmp_path / "nonexistent_warm_eegdash",
+        mne_data_dir=tmp_path / "nonexistent_warm_mne",
+        subject="1",
+        n_cold=1,
+        n_warm=0,
+        cold_tmp_prefix=cold_prefix,
+    )
+
+    # Cold temp directory was cleaned up, yet hashes & artifact masks survived.
+    assert not Path(f"{cold_prefix}_1").exists()
+    assert len(provenance["input_files"]["eegdash_nm000139"]) == 1
+    assert len(provenance["input_files"]["moabb_bnci2014_001"]) == 1
+    assert (
+        provenance["input_files"]["eegdash_nm000139"][0]["sha256"]
+        == hashlib.sha256(b"cold-eegdash-payload").hexdigest()
+    )
+    assert (
+        provenance["input_files"]["moabb_bnci2014_001"][0]["sha256"]
+        == hashlib.sha256(b"cold-moabb-payload").hexdigest()
+    )
+    assert report["evaluation"]["excluded_cases"]["legacy_artifact_flagged_train"] == 1
+    assert report["evaluation"]["excluded_cases"]["legacy_artifact_flagged_test"] == 1
+    assert "numpy_seed" not in provenance["random_seeds"]
+    assert provenance["random_seeds"]["sklearn_logistic_regression_random_state"] == 42
 
 
 @pytest.mark.parametrize(
@@ -271,7 +521,10 @@ def test_input_file_hashes_and_provenance_schema(tmp_path: Path):
         compute_summary={"estimated_cost_usd": 0.0, "n_cold_trials_per_route": 3},
         glue_comparison=bench.compute_glue_code_comparison(),
         discrepancy_table=[],
-        random_seeds={"numpy_seed": 42, "sklearn_logistic_regression_random_state": 42},
+        random_seeds={
+            "sklearn_logistic_regression_random_state": 42,
+            "csp_solver": "deterministic_eigenvalue",
+        },
         retrieved_at="2026-12-30T00:00:00+00:00",
     )
 
@@ -289,7 +542,8 @@ def test_input_file_hashes_and_provenance_schema(tmp_path: Path):
         card["pretraining_overlap"]["opaque_foundation_model_policy"]["status"]
         == "unknown"
     )
-    assert card["random_seeds"]["numpy_seed"] == 42
+    assert "numpy_seed" not in card["random_seeds"]
+    assert card["random_seeds"]["sklearn_logistic_regression_random_state"] == 42
     assert card["compute"]["estimated_cost_usd"] == 0.0
     assert card["environment"]["python"]
     assert card["hardware"]["accelerator"] == "cpu"

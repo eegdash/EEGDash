@@ -112,6 +112,53 @@ def test_only_aligned_scalp_electrodes_are_added(tmp_path, layout):
         )
 
 
+@pytest.mark.parametrize("case", ["placed", "no_landmarks", "other_frame", "off_scalp"])
+def test_landmarks_place_a_cap_the_bank_cannot_name(tmp_path, case):
+    """nm000152 names its electrodes EEG001 to EEG017 and gives their coordinates: 105 recordings were skipped."""
+    truth = mne.channels.make_standard_montage("colin27_1005").get_positions()
+    labels = "Fp1 Fp2 F3 F4 C3 C4 P3 P4 O1 O2 F7 F8 T7 T8 P7 P8 Fz".split()
+    bank = Bank(list(truth["ch_pos"]), np.array(list(truth["ch_pos"].values())))
+    # A biosemi64 head: its own electrode positions and its own landmarks, in millimetres.
+    cap = mne.channels.make_standard_montage("biosemi64").get_positions()
+    marks = {
+        k: (cap[n] * 1000).tolist()
+        for k, n in (("NAS", "nasion"), ("LPA", "lpa"), ("RPA", "rpa"))
+    }
+    names = [f"EEG{i:03d}" for i in range(1, 18)]
+    xyz = np.array([cap["ch_pos"][n] for n in labels]) * 1000
+    if case == "off_scalp":
+        xyz *= 3
+    if case == "no_landmarks":
+        del marks["NAS"]
+    path = tmp_path / "sub-1_space-CapTrak_electrodes.tsv"
+    path.write_text(
+        "name\tx\ty\tz\n"
+        + "".join(f"{n}\t{x}\t{y}\t{z}\n" for n, (x, y, z) in zip(names, xyz))
+    )
+    path.with_name("sub-1_space-CapTrak_coordsystem.json").write_text(
+        json.dumps(
+            {
+                "EEGCoordinateSystem": "CapTrak",
+                "EEGCoordinateUnits": "mm",
+                "AnatomicalLandmarkCoordinateSystem": "CapTrak",
+                "AnatomicalLandmarkCoordinateUnits": "m"
+                if case == "other_frame"
+                else "mm",
+                "AnatomicalLandmarkCoordinates": marks,
+            }
+        )
+    )
+    raw = mne.io.RawArray(np.zeros((17, 3000)), mne.create_info(names, 250, "eeg"))
+    result = preprocess_recording(raw, bank, electrodes=path)
+    if case != "placed":
+        assert isinstance(result, Skipped) and result.reason == "lt3_resolvable"
+        return
+    assert result.names == names and result.aligned == names and not result.dropped
+    want = np.array([truth["ch_pos"][n] for n in labels])
+    rms = np.sqrt(((result.positions - want) ** 2).sum(1).mean())
+    assert rms < corpus_convert.ALIGN_MAX_RMS_M
+
+
 def make_bids(root, runs):
     rng = np.random.default_rng(0)
     for subject, run, seconds in runs:

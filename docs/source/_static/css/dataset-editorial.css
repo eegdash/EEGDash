@@ -754,8 +754,9 @@ section:has(> .eegdash-ed-secnum:last-child) + section > h2 {
 }
 
 /* =========================================================================
-   5. Dropcap on the first body paragraph of the "About this dataset"
-      section. Keyed by a wrapper class the generator adds.
+   5. Lede wrapper on the opening paragraphs of the "About this dataset"
+      section. Keyed by a wrapper class the generator adds (plain body text,
+      no drop-cap).
    ========================================================================= */
 
 .eegdash-ed-lede {
@@ -785,7 +786,7 @@ section:has(> .eegdash-ed-secnum:last-child) + section > h2 {
     column-gap: 48px;
     column-rule: 1px solid var(--ed-rule);
   }
-  /* Lede sits at the top of column 1 — keep the drop-cap. */
+  /* Lede sits at the top of column 1 as regular body prose (no drop-cap). */
   article.bd-article .eegdash-ed-readme p,
   article.bd-article .eegdash-ed-readme ul,
   article.bd-article .eegdash-ed-readme ol {

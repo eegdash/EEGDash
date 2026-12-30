@@ -1487,8 +1487,8 @@ html[data-theme="dark"].dataset-summary-page .eegdash-fig-title h3 {
 /* ------------------------------------------------------------------------
    Print / PDF export — optimise for a plain black-on-white catalogue.
    Strip interactive chrome (filters / search / tabs / navbar / footer),
-   drop the editorial drop-cap, expand the scroll wrapper so rows don't
-   get clipped, and keep the table as one unbroken unit.
+   expand the scroll wrapper so rows don't get clipped, and keep the table
+   as one unbroken unit.
    ------------------------------------------------------------------------ */
 @media print {
   .dataset-summary-page .dt-buttons,

@@ -96,15 +96,35 @@ def test_repeated_recordings_deduplicated_with_recording_count(tmp_path: Path):
     assert report.summary["n_datasets"] == 1
     assert report.summary["n_recordings"] == 3
 
-    # Also collapses when one record specifies the version explicitly and another
-    # inherits the exact same version from the catalog DOI.
+    # Also collapses when one record omits the version (inheriting it from the
+    # catalog DOI) and a later record supplies the matching version plus extra
+    # metadata (authors, data_papers) — later bucket metadata MUST be preserved.
     mixed = [
-        _make_record("ds000117", subject="01", version="1.1.0"),
-        _make_record("ds000117", subject="02"),
+        _make_record("ds000117", subject="01"),
+        _make_record(
+            "ds000117",
+            subject="02",
+            version="1.1.0",
+            extra={
+                "authors": ["Wakeman", "Henson"],
+                "data_papers": ["10.1038/sdata.2015.1"],
+            },
+        ),
     ]
     mixed_report = preview_notices(mixed)
     assert len(mixed_report.datasets) == 1
     assert mixed_report.datasets[0].recording_count == 2
+    assert mixed_report.datasets[0].authors == ("Wakeman", "Henson")
+    assert mixed_report.datasets[0].data_papers.status == "resolved"
+    assert mixed_report.datasets[0].data_papers.dois == ("10.1038/sdata.2015.1",)
+
+    # Case-variant IDs (DS000117 vs ds000117) and v-prefixed versions (v1.1.0 vs 1.1.0)
+    # deduplicate cleanly while preserving canonical catalog casing.
+    variant_report = preview_notices(["DS000117", "ds000117@v1.1.0", "ds000117@1.1.0"])
+    assert len(variant_report.datasets) == 1
+    assert variant_report.datasets[0].dataset_id == "ds000117"
+    assert variant_report.datasets[0].version == "1.1.0"
+    assert variant_report.datasets[0].stable_source_id == "ds000117@1.1.0"
 
 
 # ---------------------------------------------------------------------------
@@ -522,6 +542,8 @@ def test_source_vs_corpus_vs_software_separation(tmp_path: Path):
         files=(
             ZarrFileEntry("zarr.json", 10, "a" * 64),
             ZarrFileEntry("0/c/0", 100, "b" * 64, "0", "nm000338", "CC0-1.0"),
+            # First entry for nm000250 omits licence; later entry sets CC-BY-4.0.
+            ZarrFileEntry("1/meta.json", 20, "e" * 64, "1", "nm000250", None),
             ZarrFileEntry("1/c/0", 200, "c" * 64, "1", "nm000250", "CC-BY-4.0"),
             ZarrFileEntry("2/c/0", 300, "d" * 64, "2", "nm000267", "GPL-3.0"),
         ),
@@ -535,6 +557,7 @@ def test_source_vs_corpus_vs_software_separation(tmp_path: Path):
         "nm000267",
         "nm000338",
     ]
+    assert report.datasets[0].license.spdx == "CC-BY-4.0"
     # Layer 2: converted corpus (reuses corpus_store.licence_terms & tier_licences)
     assert report.corpus is not None
     assert report.corpus.corpus_id == "eegdash-corpus-reve-v0"
@@ -717,10 +740,11 @@ def test_top_level_lazy_exports_and_input_variants(tmp_path: Path):
     single_map = preview_notices(
         {
             "dataset": "my-study@3.0",
-            "title": "A & B {study} 100% #1_test\\x",
+            "title": "A & B {study} 100% #1_test\\x $5 x^2 ~10",
+            "doi": "10.1234/bad{brace}doi",  # braces in DOI must be rejected
             "authors": [{"name": "Alice"}, "Bob", "Alice"],
             "year": 2025,
-            "external_links": {"source_url": "https://example.org/study"},
+            "external_links": {"source_url": "https://example.org/study/{id}\n?q=a b"},
             "license": "MIT",
         },
         summary_csv=None,
@@ -728,14 +752,19 @@ def test_top_level_lazy_exports_and_input_variants(tmp_path: Path):
     d = single_map.datasets[0]
     assert d.dataset_id == "my-study"
     assert d.version == "3.0"
+    assert d.dataset_doi is None
     assert d.authors == ("Alice", "Bob")
     assert d.year == 2025
-    assert d.primary_url == "https://example.org/study"
     bib = single_map.to_bibtex(include_software=False)
     assert r"\&" in bib
     assert r"\%" in bib
     assert r"\#" in bib
     assert r"\_" in bib
+    assert r"\$" in bib
+    assert r"\textasciicircum " in bib
+    assert r"\textasciitilde " in bib
+    assert "https://example.org/study/%7Bid%7D?q=a%20b" in bib
+    assert "bad{brace}doi" not in bib
     assert bib.count("{") == bib.count("}")
 
     # Braindecode RawDataset (description-only, no .record)

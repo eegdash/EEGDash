@@ -20,7 +20,7 @@ import re
 import uuid
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -76,9 +76,10 @@ _EEGDASH_AUTHORS: tuple[str, ...] = (
     "Arnaud Delorme",
 )
 
-_DOI_REGEX = re.compile(r"^10\.\d{4,}/\S+$")
+_DOI_REGEX = re.compile(r"^10\.\d{4,}/[^\s{}]+$")
 _DOI_PREFIX_RE = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|doi:)", re.IGNORECASE)
 _DOI_VERSION_RE = re.compile(r"\.v(\d+(?:\.\d+)*)$", re.IGNORECASE)
+_SEMVER_V_PREFIX_RE = re.compile(r"^[vV](\d+(?:\.\d+)*)$")
 _YEAR_RE = re.compile(r"(19\d{2}|20\d{2})")
 _KEY_UNSAFE_RE = re.compile(r"[^A-Za-z0-9_]+")
 _NON_COMMERCIAL_TEXT_RE = re.compile(r"(?:non[- ]?commercial|\bnc\b)", re.IGNORECASE)
@@ -585,6 +586,15 @@ def _extract_doi_version(doi: str | None) -> str | None:
     return match.group(1) if match else None
 
 
+def _normalize_version(version: Any) -> str | None:
+    """Canonicalize a dataset version string (stripping leading ``v``/``V`` on numeric versions)."""
+    cleaned = _clean_str(version)
+    if cleaned is None:
+        return None
+    match = _SEMVER_V_PREFIX_RE.match(cleaned)
+    return match.group(1) if match else cleaned
+
+
 def _extract_year(value: Any) -> int | None:
     """Extract a 4-digit publication year (1900-2099) from an int or string."""
     if value is None or isinstance(value, bool):
@@ -823,8 +833,8 @@ def _add_retained_entry(
     clean_id = dataset_id.strip()
     if not clean_id:
         raise ValueError("Dataset identifier cannot be empty")
-    clean_version = _clean_str(version)
-    key = (clean_id, clean_version)
+    clean_version = _normalize_version(version)
+    key = (clean_id.lower(), clean_version)
     bucket = buckets.get(key)
     if bucket is None:
         bucket = {
@@ -945,7 +955,10 @@ def _extract_source(
         by_ds: dict[str, str | None] = {}
         for entry in source.files:
             if entry.dataset:
-                by_ds.setdefault(entry.dataset, entry.licence)
+                if entry.dataset not in by_ds or (
+                    not by_ds[entry.dataset] and entry.licence
+                ):
+                    by_ds[entry.dataset] = entry.licence
         for ds_id, lic in by_ds.items():
             meta = {"license": lic} if lic else None
             _add_retained_entry(
@@ -1286,12 +1299,26 @@ def _unique_bib_key(candidate: str, used: set[str]) -> str:
 
 
 def _escape_bibtex_text(text: str) -> str:
-    """Escape characters that break BibTeX field values."""
+    """Escape LaTeX/BibTeX special characters that break BibTeX field values."""
     cleaned = text.replace("{", "(").replace("}", ")")
-    cleaned = cleaned.replace("\\", "\\textbackslash ")
-    for char, replacement in (("&", r"\&"), ("%", r"\%"), ("#", r"\#"), ("_", r"\_")):
+    cleaned = cleaned.replace("\\", r"\textbackslash ")
+    for char, replacement in (
+        ("&", r"\&"),
+        ("%", r"\%"),
+        ("#", r"\#"),
+        ("_", r"\_"),
+        ("$", r"\$"),
+        ("^", r"\textasciicircum "),
+        ("~", r"\textasciitilde "),
+    ):
         cleaned = cleaned.replace(char, replacement)
     return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _sanitize_bibtex_url(url: str) -> str:
+    """Strip newlines/whitespace and percent-encode braces so URLs never break BibTeX."""
+    cleaned = re.sub(r"[\r\n]+", "", url.strip())
+    return cleaned.replace("{", "%7B").replace("}", "%7D").replace(" ", "%20")
 
 
 def _format_bibtex_entry(
@@ -1322,13 +1349,15 @@ def _format_dataset_bibtex(key: str, ds: DatasetCitationNotice) -> str:
     note_parts: list[str] = []
     if ds.dataset_doi:
         fields.append(("doi", ds.dataset_doi))
-        fields.append(("url", f"https://doi.org/{ds.dataset_doi}"))
+        fields.append(
+            ("url", _sanitize_bibtex_url(f"https://doi.org/{ds.dataset_doi}"))
+        )
     else:
         fields.append(
             ("howpublished", _escape_bibtex_text(f"Source ID: {ds.stable_source_id}"))
         )
         if ds.primary_url:
-            fields.append(("url", ds.primary_url))
+            fields.append(("url", _sanitize_bibtex_url(ds.primary_url)))
         note_parts.append(f"Stable source ID: {ds.stable_source_id} (DOI unavailable)")
 
     lic_label = ds.license.spdx or ds.license.raw or "Unspecified"
@@ -1363,7 +1392,7 @@ def _format_data_paper_bibtex(
         if entry.get("doi"):
             fields.append(("doi", str(entry["doi"])))
         if entry.get("url"):
-            fields.append(("url", str(entry["url"])))
+            fields.append(("url", _sanitize_bibtex_url(str(entry["url"]))))
         fields.append(
             (
                 "note",
@@ -1378,7 +1407,7 @@ def _format_corpus_bibtex(key: str, corpus: CorpusNotice) -> str:
     fields: list[tuple[str, str]] = [
         ("title", _escape_bibtex_text(f"EEGDash Converted Corpus: {corpus.corpus_id}")),
         ("publisher", "EEGDash"),
-        ("url", corpus.url),
+        ("url", _sanitize_bibtex_url(corpus.url)),
         (
             "note",
             _escape_bibtex_text(f"Format: {corpus.format}. {corpus.licence_policy}"),
@@ -1397,7 +1426,7 @@ def _format_software_bibtex(key: str, software: SoftwareNotice) -> str:
         ),
         ("author", " and ".join(_escape_bibtex_text(a) for a in software.authors)),
         ("version", _escape_bibtex_text(software.version)),
-        ("url", software.repository_url),
+        ("url", _sanitize_bibtex_url(software.repository_url)),
         (
             "note",
             _escape_bibtex_text(
@@ -1607,34 +1636,60 @@ def preview_notices(
     extra_meta = _index_metadata(metadata)
     nemar_map = _load_nemar_citations(nemar_citations)
 
-    # Second-pass dedupe handles the case where one input carried an explicit
-    # version matching the version inferred from the catalog DOI on another.
-    resolved_notices: dict[tuple[str, str | None], DatasetCitationNotice] = {}
+    # Canonicalize (dataset_id.lower(), resolved_version) and merge bucket
+    # metadata BEFORE building notices so metadata from later buckets (such as
+    # authors or data_papers when one record carried an explicit version and
+    # another inherited the same version from the catalog DOI) is never dropped.
+    canonical_buckets: dict[tuple[str, str | None], dict[str, Any]] = {}
     for bucket in buckets.values():
-        ds_id = bucket["dataset_id"]
-        ds_key = ds_id.lower()
-        notice = _build_dataset_notice(
-            dataset_id=ds_id,
+        ds_key = bucket["dataset_id"].lower()
+        csv_row = catalog.get(ds_key, {})
+        extra = extra_meta.get(ds_key, {})
+        canonical_id = _clean_str(csv_row.get("dataset")) or bucket["dataset_id"]
+
+        resolved_version = bucket["version"]
+        if resolved_version is None:
+            explicit_doi = _normalize_doi(
+                bucket["meta"].get("dataset_doi")
+                or bucket["meta"].get("DatasetDOI")
+                or bucket["meta"].get("doi")
+                or extra.get("dataset_doi")
+                or extra.get("DatasetDOI")
+                or extra.get("doi")
+            )
+            resolved_version = _extract_doi_version(
+                explicit_doi or _normalize_doi(csv_row.get("doi"))
+            )
+
+        dedup_key = (ds_key, resolved_version)
+        merged_bucket = canonical_buckets.get(dedup_key)
+        if merged_bucket is None:
+            merged_bucket = {
+                "dataset_id": canonical_id,
+                "version": resolved_version,
+                "recording_count": 0,
+                "meta": {},
+            }
+            canonical_buckets[dedup_key] = merged_bucket
+        merged_bucket["recording_count"] += bucket["recording_count"]
+        _merge_item_metadata(merged_bucket["meta"], bucket["meta"])
+
+    resolved_notices = [
+        _build_dataset_notice(
+            dataset_id=bucket["dataset_id"],
             version=bucket["version"],
             recording_count=bucket["recording_count"],
             item_meta=bucket["meta"],
-            extra_meta=extra_meta.get(ds_key, {}),
-            csv_row=catalog.get(ds_key, {}),
-            nemar_entry=nemar_map.get(ds_key),
+            extra_meta=extra_meta.get(bucket["dataset_id"].lower(), {}),
+            csv_row=catalog.get(bucket["dataset_id"].lower(), {}),
+            nemar_entry=nemar_map.get(bucket["dataset_id"].lower()),
         )
-        dedup_key = notice.dedup_key
-        existing = resolved_notices.get(dedup_key)
-        if existing is None:
-            resolved_notices[dedup_key] = notice
-        else:
-            resolved_notices[dedup_key] = replace(
-                existing,
-                recording_count=existing.recording_count + notice.recording_count,
-            )
+        for bucket in canonical_buckets.values()
+    ]
 
     ordered = tuple(
         sorted(
-            resolved_notices.values(),
+            resolved_notices,
             key=lambda item: (item.dataset_id.lower(), item.version or ""),
         )
     )

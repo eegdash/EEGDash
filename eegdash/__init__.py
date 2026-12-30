@@ -21,6 +21,8 @@ __all__ = [
     "EEGDashDataset",
     "EEGChallengeDataset",
     "DataIntegrityError",
+    "export_citations",
+    "preview_notices",
     "preprocessing",
     "schemas",
 ]
@@ -43,6 +45,10 @@ def __getattr__(name: str):
         from .dataset import EEGChallengeDataset, EEGDashDataset
 
         return EEGDashDataset if name == "EEGDashDataset" else EEGChallengeDataset
+    if name in {"export_citations", "preview_notices"}:
+        from .dataset.citations import export_citations, preview_notices
+
+        return export_citations if name == "export_citations" else preview_notices
     if name == "preprocessing":
         from .hbn import preprocessing
 

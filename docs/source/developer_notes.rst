@@ -11,6 +11,11 @@ Developer Notes
 This guide is for project maintainers and contributors who need to work on the
 EEGDash package, manage the data ingestion pipeline, or administer supporting services.
 
+See the `2027–2031 maintenance proposal <https://github.com/eegdash/EEGDash/blob/develop/GOVERNANCE.md>`_
+for service responsibilities, private reporting, succession and offline recovery.
+The `contributor guide <https://github.com/eegdash/EEGDash/blob/develop/CONTRIBUTING.md>`_
+covers setup, review and release checks.
+
 Package Overview
 ----------------
 
@@ -52,7 +57,7 @@ Local Development
    # Clone and install in editable mode
    git clone https://github.com/eegdash/EEGDash.git
    cd EEGDash
-   pip install -e .[dev,digestion]
+   python -m pip install -e ".[dev,tests,digestion]"
 
    # Verify installation
    python -c "from eegdash import EEGDash; print(EEGDash)"

@@ -12,8 +12,7 @@
 *.egg-info
 *.isorted
 *.json
-!coverage.json
-!coverage.xml
+/coverage.xml
 !codemeta.json
 !docs/source/_extra/**/*.json
 !eegdash/corpora/*.json

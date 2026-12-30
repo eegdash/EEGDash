@@ -8,16 +8,12 @@ responsive, and print rules intact and syntactically balanced.
 
 from __future__ import annotations
 
-import importlib.machinery
-import importlib.util
-import logging as stdlib_logging
 import re
-import sys
-import types
 from pathlib import Path
 
 import pytest
 from docutils.core import publish_parts
+from tests_support.dataset_page import load_dataset_page_module
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STATIC_DIR = REPO_ROOT / "docs" / "source" / "_static"
@@ -27,7 +23,9 @@ ALL_STATIC_CSS = sorted(STATIC_DIR.rglob("*.css"))
 
 _CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 _FIRST_LETTER_RE = re.compile(r"::?first-letter\b", re.IGNORECASE)
-_INITIAL_LETTER_PROP_RE = re.compile(r"(?:^|[;{\s])initial-letter\s*:", re.IGNORECASE)
+_INITIAL_LETTER_PROP_RE = re.compile(
+    r"(?:^|[;{\s])(?:-webkit-)?initial-letter\s*:", re.IGNORECASE
+)
 
 
 def _strip_css_comments(css_text: str) -> str:
@@ -95,36 +93,39 @@ def _walk_css_block(
             out.append((media, selectors, decls))
 
 
-def _ensure_sphinx_logging_shim() -> None:
-    """Allow importing ``dataset_page.sections`` when Sphinx is absent."""
-    if "sphinx" in sys.modules or importlib.util.find_spec("sphinx") is not None:
-        return
-    sphinx = types.ModuleType("sphinx")
-    sphinx.__spec__ = importlib.machinery.ModuleSpec("sphinx", loader=None)
-    sphinx_util = types.ModuleType("sphinx.util")
-    sphinx_util.__spec__ = importlib.machinery.ModuleSpec("sphinx.util", loader=None)
-    sphinx_util_logging = types.ModuleType("sphinx.util.logging")
-    sphinx_util_logging.__spec__ = importlib.machinery.ModuleSpec(
-        "sphinx.util.logging", loader=None
-    )
-    sphinx_util_logging.getLogger = stdlib_logging.getLogger
-    sphinx_util.logging = sphinx_util_logging
-    sphinx.util = sphinx_util
-    sys.modules["sphinx"] = sphinx
-    sys.modules["sphinx.util"] = sphinx_util
-    sys.modules["sphinx.util.logging"] = sphinx_util_logging
-
-
 @pytest.fixture
 def section_module():
     """Import ``docs/source/_extensions/dataset_page/sections.py``."""
-    _ensure_sphinx_logging_shim()
-    pkg_root = REPO_ROOT / "docs" / "source" / "_extensions"
-    if str(pkg_root) not in sys.path:
-        sys.path.insert(0, str(pkg_root))
-    from dataset_page import sections  # type: ignore[import-not-found]
+    return load_dataset_page_module("sections")
 
-    return sections
+
+@pytest.mark.parametrize(
+    ("css_snippet", "should_match"),
+    [
+        (".eegdash-ed-lede p:first-child::first-letter { font-size: 58px; }", True),
+        (".eegdash-ed-lede p:first-letter { float: left; }", True),
+        (".eegdash-ed-lede p { initial-letter: 3; }", True),
+        (".eegdash-ed-lede p { -webkit-initial-letter: 3 2; }", True),
+        (
+            "/* ::first-letter -webkit-initial-letter: 3; */ .lede p { font-size: 17px; }",
+            False,
+        ),
+    ],
+    ids=[
+        "double-colon-first-letter",
+        "single-colon-first-letter",
+        "initial-letter",
+        "webkit-initial-letter",
+        "commented-out-only",
+    ],
+)
+def test_dropcap_detectors_catch_variants(css_snippet: str, should_match: bool) -> None:
+    """Drop-cap regexes catch standard and WebKit variants while ignoring comments."""
+    stripped = _strip_css_comments(css_snippet)
+    found = bool(
+        _FIRST_LETTER_RE.search(stripped) or _INITIAL_LETTER_PROP_RE.search(stripped)
+    )
+    assert found is should_match
 
 
 @pytest.mark.parametrize(
@@ -235,13 +236,6 @@ def test_rendered_dataset_descriptions_preserve_text_without_dropcap(
     for token in expected_tokens:
         assert token in html_body
 
-    # Neither the generated HTML nor the loaded stylesheets may style ::first-letter.
+    # Generated HTML must not inject inline drop-cap styling.
     assert "first-letter" not in html_body.lower()
     assert "initial-letter" not in html_body.lower()
-
-    for css_path in (EDITORIAL_CSS, CUSTOM_CSS):
-        rules = _extract_css_rules(css_path.read_text(encoding="utf-8"))
-        for _, selectors, decls in rules:
-            for sel in selectors:
-                assert not _FIRST_LETTER_RE.search(sel)
-            assert "initial-letter" not in decls

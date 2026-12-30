@@ -37,7 +37,7 @@ No dark-theme (`html[data-theme="dark"]`), responsive (`@media`), or print (`@me
 
 ## Rendered HTML & CSS Cascade Verification
 
-Verification was executed offline via the real RST formatter (`docs/source/_extensions/dataset_page/sections.py::_format_readme_section`) -> `docutils.core.publish_parts(..., writer_name="html5")` and a CSS cascade evaluator comparing pre-fix (`ffca8c36~1`) vs current (`fix/issue-593-remove-dataset-dropcap`). Note: no headless browser binary (`chromium` / `google-chrome` / `playwright`) is installed on this host, so pixel-screenshot rendering remains unverified in a live browser engine; DOM structure and computed CSS cascade are verified directly from the generated HTML and production stylesheets.
+Verification was executed offline via the real RST formatter (`docs/source/_extensions/dataset_page/sections.py::_format_readme_section`) -> `docutils.core.publish_parts(..., writer="html5")` and a CSS cascade evaluator comparing pre-fix (`ffca8c36~1`) vs current (`fix/issue-593-remove-dataset-dropcap`). Note: no headless browser binary (`chromium` / `google-chrome` / `playwright`) is installed on this host, so pixel-screenshot rendering remains unverified in a live browser engine; DOM structure and computed CSS cascade are verified directly from the generated HTML and production stylesheets.
 
 ### 1. DOM Structure Verified Across 3 Description Shapes
 

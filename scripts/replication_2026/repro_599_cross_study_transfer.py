@@ -1248,26 +1248,26 @@ def _standardize_epochs_for_eegnet(
       target-dataset leakage) and invariant to multiplicative dataset gain shift.
     """
     scale = 1e6  # volts -> microvolts for numerical conditioning
-    tr = X_train.astype(np.float32, copy=True) * scale
-    va = X_val.astype(np.float32, copy=True) * scale
-    te = X_test.astype(np.float32, copy=True) * scale
+    train_uv = X_train.astype(np.float32, copy=True) * scale
+    val_uv = X_val.astype(np.float32, copy=True) * scale
+    test_uv = X_test.astype(np.float32, copy=True) * scale
 
     if mode == "source_channel":
-        mean = tr.mean(axis=(0, 2), keepdims=True)
-        std = np.maximum(tr.std(axis=(0, 2), keepdims=True), 1e-6)
-        return (tr - mean) / std, (va - mean) / std, (te - mean) / std
+        mean = train_uv.mean(axis=(0, 2), keepdims=True)
+        std = np.maximum(train_uv.std(axis=(0, 2), keepdims=True), 1e-6)
+        return (train_uv - mean) / std, (val_uv - mean) / std, (test_uv - mean) / std
 
     if mode == "per_trial_channel":
-        tr_out = (tr - tr.mean(axis=2, keepdims=True)) / np.maximum(
-            tr.std(axis=2, keepdims=True), 1e-6
+        train_out = (train_uv - train_uv.mean(axis=2, keepdims=True)) / np.maximum(
+            train_uv.std(axis=2, keepdims=True), 1e-6
         )
-        va_out = (va - va.mean(axis=2, keepdims=True)) / np.maximum(
-            va.std(axis=2, keepdims=True), 1e-6
+        val_out = (val_uv - val_uv.mean(axis=2, keepdims=True)) / np.maximum(
+            val_uv.std(axis=2, keepdims=True), 1e-6
         )
-        te_out = (te - te.mean(axis=2, keepdims=True)) / np.maximum(
-            te.std(axis=2, keepdims=True), 1e-6
+        test_out = (test_uv - test_uv.mean(axis=2, keepdims=True)) / np.maximum(
+            test_uv.std(axis=2, keepdims=True), 1e-6
         )
-        return tr_out, va_out, te_out
+        return train_out, val_out, test_out
 
     raise ValueError(f"Unknown EEGNet standardization mode: {mode!r}")
 

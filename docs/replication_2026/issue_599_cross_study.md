@@ -65,24 +65,18 @@ and **Cho2017** (`nm000245`, 52 participants, 64 EEG channels, 512 Hz).
 
 ```bash
 export PYTHONPATH="$PWD"
-export EEGDASH_CACHE_DIR=/home/molin/eegdash_swarm_cache/eegdash
-export MNE_DATA=/home/molin/eegdash_swarm_cache/mne_data
+export EEGDASH_CACHE_DIR="${EEGDASH_CACHE_DIR:-$HOME/.cache/eegdash}"
 
 # 1. Preprocess all 160 recordings (61 participants) + run Log-Power LR audit
 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2 \
-/home/molin/.venv-eegdash-swarm/bin/python -u \
-  scripts/replication_2026/repro_599_cross_study_transfer.py \
-  --cache-dir "$EEGDASH_CACHE_DIR" \
+python -u scripts/replication_2026/repro_599_cross_study_transfer.py \
   --preprocessed-cache /tmp/repro_599_epochs.npz \
   --output-json /tmp/repro_599_lr_results.json \
   --skip-eegnet
 
 # 2. Run full bidirectional Log-Power LR + 3-seed GPU EEGNet + all controls
 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2 \
-flock -w 1800 /tmp/eegdash_gpu.lock \
-/home/molin/.venv-eegdash-swarm/bin/python -u \
-  scripts/replication_2026/repro_599_cross_study_transfer.py \
-  --cache-dir "$EEGDASH_CACHE_DIR" \
+python -u scripts/replication_2026/repro_599_cross_study_transfer.py \
   --preprocessed-cache /tmp/repro_599_epochs.npz \
   --output-json /tmp/repro_599_full_results.json \
   --device cuda \
@@ -92,8 +86,7 @@ flock -w 1800 /tmp/eegdash_gpu.lock \
   --batch-size 64
 
 # 3. Fast offline unit & regression tests
-/home/molin/.venv-eegdash-swarm/bin/python -m pytest \
-  tests/unit_tests/test_replication_599_cross_study.py -v
+pytest tests/unit_tests/test_replication_599_cross_study.py -v
 ```
 
 ---

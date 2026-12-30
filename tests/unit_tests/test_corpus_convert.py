@@ -727,6 +727,71 @@ def test_bci_crops_a_trailing_acquisition_skip_only(recipe, bank, tmp_path, name
     np.testing.assert_allclose(g["events"][:], [[0, 10.0, 2000, 0.2, 0]])
 
 
+def test_bci_store_reads_padded_windows_and_trials_across_windows(
+    recipe, bank, tmp_path
+):
+    import torch
+    import zarr
+
+    from eegdash.corpus_store import ZarrCorpusMetadata
+
+    cc = recipe("bci-v0")
+    ann = mne.Annotations(
+        [1.0, 3.5, 9.8, 12.0, 25.0],
+        [0.5] * 5,
+        ["left", "right", "right", "BAD_x", "left"],
+    )
+    make_bids(tmp_path / "cache" / DSID, [("01", "01", 25.3), ("01", "02", 26.0)], ann)
+    part = tmp_path / "part"
+    kw = dict(offline=True, bank=bank, accept_unverified=True)
+    cc.convert_shard(DSID, ["01"], tmp_path / "cache", part, **kw)
+    store = merge_parts([part], tmp_path / "rel", "bci", link="copy").store
+    meta = ZarrCorpusMetadata(store)
+    uv, z = meta.dataset(normalize=False, metadata=True), meta.dataset()
+    lengths = [uv[i][2]["length"] for i in range(len(uv))]
+    assert lengths == [2000, 2000, 1060, 2000, 2000, 1200]  # 25.3 s, 26 s at 200 Hz
+    assert (uv[2][0][:, 1060:] == 0).all() and (z[2][0][:, 1060:] == 0).all()
+    assert (z[2][0][:, :1060] != 0).any()  # the padding alone stays 0 once normalised
+    rows = {0: range(3), 1: range(3, 6)}
+
+    def session(d, s):  # a session's valid samples, rejoined from its windows
+        return torch.cat([d[i][0][:, : lengths[i]] for i in rows[s]], 1)
+
+    robust = zarr.open_group(store, mode="r")["0/robust"][:]
+    trials = meta.trials(-0.5, 1.5, normalize=False, metadata=True)
+    assert (
+        trials.event_id == {"left": 0, "right": 1} and trials.n_dropped == 2
+    )  # 25.0 s
+    assert (
+        trials.y.tolist() == [0, 1, 1] * 2 and trials.n_chans.tolist() == [len(CH)] * 6
+    )
+    assert [t[3]["description"] for t in trials] == ["left", "right", "right"] * 2
+    starts = [100, 600, 1860] * 2  # 9.8 s crosses into the session's second window
+    for i, (t, start) in enumerate(zip(trials, starts)):
+        s, cut = t[3]["session"], slice(start, start + 400)
+        assert t[0].shape == (len(CH), 400) and t[3]["start"] == start and s == i // 3
+        assert torch.equal(t[0], session(uv, s)[:, cut])
+        assert torch.equal(meta.trials(-0.5, 1.5)[i][0], session(z, s)[:, cut])
+        want = (session(uv, s).numpy().T - robust[s, 0]) / robust[s, 1]
+        got = meta.trials(-0.5, 1.5, scale="iqr")[i][0]
+        np.testing.assert_allclose(got, np.clip(want, -15, 15).T[:, cut], rtol=1e-5)
+    end = meta.trials(
+        0, 1.0, event_id="left"
+    )  # run 02's 25.0 s ends on its last sample
+    assert (len(end), end.n_dropped) == (3, 1) and end[2][0].shape[1] == 200
+    assert meta.trials(0, 1.005, event_id="left").n_dropped == 2
+    assert meta.trials(0, 0.5, event_id="right").y.tolist() == [0] * 4
+    both = meta.trials(0, 0.5, event_id={"left": 1, "right": 1})
+    assert both.y.tolist() == [1] * 7 and both.n_dropped == 1
+    assert meta.trials(-1.5, 0).n_dropped == 2  # 1.0 s would start before its session
+    for args, kw, error in [
+        ((1, 1), {}, "must exceed"),
+        ((0, 1), {"event_id": ["up"]}, "no trial"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            meta.trials(*args, **kw)
+
+
 def test_bci_events_round_trip_through_convert_and_merge(recipe, bank, tmp_path):
     import zarr
 
@@ -755,8 +820,7 @@ def test_bci_events_round_trip_through_convert_and_merge(recipe, bank, tmp_path)
     assert g["length"][:].tolist() == [2000, 2000, 1060]  # 25.3 s at 200 Hz
     with release.store.with_name("bci-manifest.csv").open(newline="") as file:
         assert next(csv.DictReader(file))["n_events"] == "3"
-    with pytest.raises(ValueError, match=r"\(format, version, window\)"):
-        ZarrCorpusMetadata(release.store).dataset()  # this reader takes version 1 only
+    assert len(ZarrCorpusMetadata(release.store).dataset()) == 3  # version 2 is read
     # an evaluation set in a release part is refused, whatever the process's recipe
     for node in (part / "samples.zarr", part / "samples.zarr" / "0"):
         zarr.open_group(node, mode="r+").attrs["dataset"] = "nm000202"

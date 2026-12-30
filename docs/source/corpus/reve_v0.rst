@@ -201,7 +201,7 @@ default; one not downloaded is refused), normalised as above:
 each item is a sample (C, 2000), float32, 200 Hz, and its electrode positions (C, 3). It
 selects with ``datasets=``, ``buckets=``, ``licences=`` or ``licence_tier="commercial"``;
 ``normalize=False`` gives the stored microvolts, unclipped; ``metadata=True`` adds to each
-item its dataset, bucket, session, row and source file.
+item its dataset, bucket, session, row, source file and valid length (2000 in this store).
 
 .. code-block:: python
 

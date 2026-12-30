@@ -162,14 +162,14 @@ def test_landmarks_place_a_cap_the_bank_cannot_name(tmp_path, case):
     assert rms < corpus_convert.ALIGN_MAX_RMS_M
 
 
-def make_bids(root, runs, annotations=None, channels=CH):
+def make_bids(root, runs, annotations=None, channels=CH, sfreq=250.0):
     rng = np.random.default_rng(0)
     for subject, run, seconds in runs:
         info = mne.create_info(
-            channels + ["EOG1"], 250.0, ["eeg"] * len(channels) + ["eog"]
+            channels + ["EOG1"], sfreq, ["eeg"] * len(channels) + ["eog"]
         )
         raw = mne.io.RawArray(
-            rng.normal(0, 20e-6, (len(channels) + 1, int(250 * seconds))),
+            rng.normal(0, 20e-6, (len(channels) + 1, int(sfreq * seconds))),
             info,
             verbose="ERROR",
         )
@@ -1222,3 +1222,98 @@ def test_bci_events_round_trip_through_convert_and_merge(recipe, bank, tmp_path)
         recipe(name)
         with pytest.raises(ValueError, match="benchmark source"):
             corpus_merge.merge_parts([part], tmp_path / name, "bci", link="copy")
+
+
+# neuralset's eeg_200hz: notch harmonics below min(Nyquist, 301) whose stop band ends below Nyquist, then 0.1-75 Hz
+@pytest.mark.parametrize(
+    "sfreq, notches, band",
+    [
+        (250.0, [50, 60, 100, 120], (0.1, 75)),
+        (1000.0, sorted([*range(50, 301, 50), *range(60, 301, 60)]), (0.1, 75)),
+        (
+            100.0,
+            None,
+            (0.1, None),
+        ),  # no harmonic fits; the low-pass at Nyquist is dropped
+    ],
+)
+def test_unibrain_notches_at_the_native_rate_then_drops_a_low_pass_at_nyquist(
+    recipe, bank, monkeypatch, sfreq, notches, band
+):
+    cc = recipe("unibrain-eeg-v0")
+    calls, filt, notch = [], mne.io.BaseRaw.filter, mne.io.BaseRaw.notch_filter
+    monkeypatch.setattr(
+        mne.io.BaseRaw,
+        "filter",
+        lambda raw, l_freq, h_freq, **kw: calls.append((l_freq, h_freq))
+        or filt(raw, l_freq, h_freq, **kw),
+    )
+    monkeypatch.setattr(
+        mne.io.BaseRaw,
+        "notch_filter",
+        lambda raw, freqs, **kw: calls.append(sorted(freqs)) or notch(raw, freqs, **kw),
+    )
+    raw = mne.io.RawArray(
+        np.random.default_rng(0).normal(0, 20e-6, (len(CH), int(sfreq * 40))),
+        mne.create_info(CH, sfreq, "eeg"),
+        verbose="ERROR",
+    )
+    res = cc.preprocess_recording(raw, bank)
+    assert calls == ([notches] if notches else []) + [band]
+    assert res.data.shape == (200 * 40, len(CH))
+
+
+@pytest.mark.parametrize(
+    "name, skipped", [("unibrain-eeg-v0", True), ("bci-v0", False)]
+)
+def test_unibrain_skips_a_recording_whose_high_pass_outlasts_its_segments(
+    recipe, bank, name, skipped
+):
+    cc = recipe(name)
+    raw = mne.io.RawArray(
+        np.random.default_rng(0).normal(0, 20e-6, (len(CH), 250 * 40)),
+        mne.create_info(CH, 250.0, "eeg"),
+        verbose="ERROR",
+    )
+    raw.set_annotations(mne.Annotations([19.9], [0.2], ["BAD_ACQ_SKIP"]))
+    res = cc.preprocess_recording(raw, bank)  # 0.1 Hz: a 33 s FIR, two 20 s spans
+    assert isinstance(res, cc.Skipped) == skipped
+    if skipped:
+        assert (res.reason, res.detail) == (
+            "fir_too_long",
+            "33.0 s FIR, longest segment 19.9 s",
+        )
+
+
+def test_unibrain_store_has_8_s_windows_and_reads_under_the_default_recipe(
+    recipe, bank, tmp_path
+):
+    from eegdash.corpus_store import ZarrCorpusMetadata
+
+    cc = recipe("unibrain-eeg-v0")
+    root = tmp_path / "cache" / DSID
+    make_bids(root, [("01", "01", 41.3), ("01", "02", 33.0)])  # 33 s: too short
+    make_bids(root, [("01", "03", 40.0)], sfreq=160.0)  # upsampled; exactly 5 windows
+    part = tmp_path / "part"
+    kw = dict(offline=True, bank=bank, accept_unverified=True)
+    summary = cc.convert_shard(DSID, ["01"], tmp_path / "cache", part, **kw)
+    assert summary["skipped_by_reason"] == {"too_short": 1}
+    assert summary["sfreq_native_hist"] == {"250": 1, "160": 1}
+    store = merge_parts([part], tmp_path / "rel", "unibrain", link="copy").store
+    recipe("reve-v1")  # a process of the default recipe reads the store's own window
+    meta = ZarrCorpusMetadata(store)
+    uv = meta.dataset(normalize=False, metadata=True)
+    # 8260 samples at 200 Hz: five whole windows, the partial one dropped; 8000: five, the last
+    # ending at the recording's end (inclusive_end, neuralset's count; REVE would keep four)
+    assert [(m["session"], m["length"]) for *_, m in uv] == [(0, 1600)] * 5 + [
+        (1, 1600)
+    ] * 5
+    import zarr
+
+    robust = zarr.open_group(store, mode="r")["0/robust"][:]
+    z = meta.dataset(scale="iqr", clip=20)
+    for i in (0, 9):
+        s = uv[i][2]["session"]
+        want = np.clip((uv[i][0].numpy().T - robust[s, 0]) / robust[s, 1], -20, 20)
+        assert z[i][0].shape == (len(CH), 1600)
+        np.testing.assert_allclose(z[i][0], want.T, rtol=1e-5, atol=1e-6)

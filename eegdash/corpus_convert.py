@@ -39,6 +39,12 @@ MIN_SFREQ = RECIPE.get(
 KEEP_LAST = RECIPE.get(
     "keep_last_window", False
 )  # the last partial window zero-padded, its length stored
+INCLUSIVE_END = RECIPE.get(
+    "inclusive_end", False
+)  # a window that ends exactly at the recording's end kept (neuralset's count)
+MIN_SECONDS = RECIPE.get(
+    "min_seconds", WINDOW / SFREQ
+)  # a recording this long or shorter is skipped
 # A flat channel keeps a residue of SD 1e-21 to 3e-11 µV (consistent with the band-pass
 # of a constant channel). REVE adds 1e-10 to the SD only when some channel's SD is exactly
 # 0, so it divides the residue by its own SD, into unit-variance noise. No SD of the
@@ -465,7 +471,7 @@ def preprocess_recording(
         ]
         if starts and min(starts) > 0:
             raw = raw.copy().crop(tmax=min(starts), include_tmax=False)
-    if raw.n_times / sfreq <= WINDOW / SFREQ:  # <= 10 s -> would give <= 2000 samples
+    if raw.n_times / sfreq <= MIN_SECONDS:
         return Skipped("too_short", f"{raw.n_times / sfreq:.1f} s")
     types = raw.get_channel_types()
     eeg = [n for n, t in zip(raw.ch_names, types) if t == "eeg"]
@@ -518,6 +524,30 @@ def preprocess_recording(
             raw, consecutive=True, shortest_event=1, mask=2**16 - 1, verbose="ERROR"
         )
         stim = [((s - raw.first_samp) / sfreq, 0.0, str(c)) for s, _, c in found]
+    h_freq = H_FREQ  # h_freq null: no low-pass, only the resampler's anti-aliasing
+    if h_freq is not None and "h_freq_max_ratio" in RECIPE:
+        h_freq = min(h_freq, RECIPE["h_freq_max_ratio"] * sfreq)
+    elif h_freq is not None and h_freq >= sfreq / 2:  # neuralset drops it
+        h_freq = None
+    if RECIPE.get("skip_fir_too_long"):
+        # neuralset refuses a FIR longer than the longest span raw.filter filters alone (between its default
+        # skip_by_annotation's annotations), where MNE only warns. MNE has no public API for these spans.
+        from mne.annotations import _annotations_starts_stops
+        from mne.filter import create_filter
+
+        starts, stops = _annotations_starts_stops(
+            raw, ("edge", "bad_acq_skip"), invert=True
+        )
+        longest = (stops - starts).max(initial=0)
+        n_fir = max(
+            len(create_filter(None, sfreq, L_FREQ, None, verbose="ERROR")),
+            len(create_filter(None, sfreq, None, h_freq, verbose="ERROR")),
+        )
+        if n_fir > longest:
+            return Skipped(
+                "fir_too_long",
+                f"{n_fir / sfreq:.1f} s FIR, longest segment {longest / sfreq:.1f} s",
+            )
     raw = raw.copy().pick([eeg[i] for i in idx]).load_data(verbose="ERROR")
     if (
         typed_from_names
@@ -526,12 +556,18 @@ def preprocess_recording(
     jobs = filter_jobs(
         len(raw.ch_names) * raw.n_times * 8, n_jobs
     )  # float64 in memory; no copy to count it
-    raw.filter(  # h_freq null: no low-pass, only the resampler's anti-aliasing
-        L_FREQ,
-        None if H_FREQ is None else min(H_FREQ, RECIPE["h_freq_max_ratio"] * sfreq),
-        n_jobs=jobs,
-        verbose="ERROR",
-    )
+    # neuralset's notch: each harmonic up to notch_max_hz whose stop band ends below Nyquist
+    if RECIPE.get("notch"):
+        nyquist = sfreq / 2
+        freqs = [
+            f
+            for base in RECIPE["notch"]
+            for f in np.arange(base, min(nyquist, RECIPE["notch_max_hz"] + 1), base)
+            if f * 1.0025 + 0.5 < nyquist
+        ]
+        if freqs:
+            raw.notch_filter(freqs, n_jobs=jobs, verbose="ERROR")
+    raw.filter(L_FREQ, h_freq, n_jobs=jobs, verbose="ERROR")
     if abs(sfreq - SFREQ) > 1e-6:
         raw.resample(
             SFREQ, method=RECIPE["resample_method"], n_jobs=jobs, verbose="ERROR"
@@ -601,6 +637,8 @@ class ZarrGroupWriter:
 
     * ``keep_last_window``: the last partial window, zero-padded, and
       ``length`` (N,), int32, the valid samples of each window
+    * ``inclusive_end``: a window ending exactly at the session's end kept, so ``T // window``
+      windows instead of REVE's ``(T - 1) // window``
     * ``robust``: ``robust`` (S, 2, C), float32, per-session median and interquartile range
     * ``events``: ``events`` (E, 5), float64, rows of session, onset s, sample, duration s
       and type code, the codes' descriptions in the ``event_types`` attribute
@@ -682,7 +720,7 @@ class ZarrGroupWriter:
             q25, q50, q75 = np.percentile(prep.data, [25, 50, 75], axis=0)
             grp.robust.append(np.stack([q50, q75 - q25]).astype("<f4"))
         # REVE excludes the end at T - WINDOW; a recipe that keeps the last window pads it
-        n = T // WINDOW if KEEP_LAST else (T - 1) // WINDOW
+        n = T // WINDOW if KEEP_LAST or INCLUSIVE_END else (T - 1) // WINDOW
         samples = prep.data[: n * WINDOW].reshape(
             n, WINDOW, C
         )  # offsets are 0, 2000, 4000, … so this is exact

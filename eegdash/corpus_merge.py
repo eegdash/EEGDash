@@ -42,7 +42,11 @@ from .dataset._source_inference import nemar_twin_of
 
 # The recipe of every conversion and merge in this process: ``eegdash/corpora/<name>.json``,
 # named by EEGDASH_CORPUS_RECIPE (default reve-v1). Keys a recipe lacks keep reve-v1's behaviour:
-# min_sfreq = sfreq, the last partial window dropped, no robust statistics, no events, no crop.
+# min_sfreq = sfreq, the last partial window dropped, no robust statistics, no events, no crop,
+# min_seconds = window / sfreq, no notch (notch: base frequencies in Hz, harmonics to notch_max_hz),
+# a FIR longer than the longest unannotated span filtered with MNE's warning (skip_fir_too_long: skipped).
+# Without h_freq_max_ratio (the low-pass clamped to that fraction of the native rate), a low-pass at or
+# above Nyquist is dropped, as neuralset does.
 RECIPE = json.loads(
     Path(__file__)
     .with_name("corpora")

@@ -1,0 +1,22 @@
+{
+  "name": "unibrain-eeg",
+  "version": 0,
+  "sfreq": 200,
+  "l_freq": 0.1,
+  "h_freq": 75,
+  "notch": [50, 60],
+  "notch_max_hz": 300,
+  "resample_method": "fft",
+  "window": 1600,
+  "min_channels": 3,
+  "units": "uV",
+  "min_sfreq": 100,
+  "min_seconds": 33,
+  "skip_fir_too_long": true,
+  "keep_last_window": false,
+  "inclusive_end": true,
+  "robust": true,
+  "events": true,
+  "crop_trailing_skip": true,
+  "refused": []
+}

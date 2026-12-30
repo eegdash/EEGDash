@@ -460,12 +460,13 @@ class ZarrCorpusMetadata:
 
         A bare string is one value; ``licence_tier`` selects as in
         :meth:`ZarrFileList.filter`, so a store downloaded with a tier is read
-        with the same tier. Raises ``ValueError`` for a store of
-        another format, version or window, a dataset or licence the store does
-        not hold, a selection with no bucket, and a selected bucket whose group
-        is absent from disk (rerun :meth:`eegdash.EEGDashCorpus.download_zarr`
-        to complete an interrupted download; a bucket missing only some chunk
-        files is not detected here, ``download_zarr`` checks every file).
+        with the same tier. Raises ``ValueError`` for a store of another
+        format or version, a window its buckets do not have, a dataset or
+        licence the store does not hold, a selection with no bucket, and a
+        selected bucket whose group is absent from disk (rerun
+        :meth:`eegdash.EEGDashCorpus.download_zarr` to complete an interrupted
+        download; a bucket missing only some chunk files is not detected here,
+        ``download_zarr`` checks every file).
 
         ``buckets`` keeps these bucket numbers (str or int), combined with
         ``licences``, ``licence_tier`` and ``datasets`` (a bucket is kept when it matches every
@@ -614,10 +615,10 @@ class ZarrCorpusMetadata:
 
     def _select(self, licences, datasets, licence_tier, buckets, scale) -> list[dict]:
         """The rows of the buckets every filter keeps, checked on disk."""
-        from .corpus_merge import RECIPE  # noqa: PLC0415
+        import zarr  # noqa: PLC0415
 
         kind = tuple(self._attrs.get(k) for k in ("format", "version", "window"))
-        if kind[::2] != ("reve-samples", RECIPE["window"]) or kind[1] not in (1, 2):
+        if kind[0] != "reve-samples" or kind[1] not in (1, 2):
             raise ValueError(f"{self.path}: (format, version, window) {kind}")
         if scale not in ("sd", "iqr"):
             raise ValueError(f"scale {scale!r}: 'sd' or 'iqr'")
@@ -650,6 +651,12 @@ class ZarrCorpusMetadata:
             if not (self.path / str(b["bucket"]) / "zarr.json").exists()
         ]:
             raise ValueError(f"{self.path}: selected buckets missing on disk {missing}")
+        # the store's own window (a recipe's), which a merge checks every bucket against
+        data = zarr.open_array(
+            str(self.path / str(rows[0]["bucket"]) / "data"), mode="r"
+        )
+        if data.shape[1] != kind[2]:
+            raise ValueError(f"{self.path}: (format, version, window) {kind}")
         if (
             scale == "iqr"
             and not (self.path / str(rows[0]["bucket"]) / "robust").exists()

@@ -343,6 +343,60 @@ def dataset_positions(
     return idx, out, np.array(pos, dtype=np.float32), rms
 
 
+def landmark_positions(
+    path: Path, names: list[str], bank: Bank
+) -> tuple[list[int], list[str], np.ndarray]:
+    """Channels of `names` placed from an electrodes.tsv whose names the bank does not know (nm000152: EEG001 to
+    EEG017), by fitting the NAS, LPA and RPA of its coordsystem.json to the template head of the bank's 10-05 names.
+    Same return as `dataset_positions` without the residual. Empty when a landmark is missing or the electrodes land
+    off the template's scalp.
+    """
+    import mne
+
+    none = ([], [], np.zeros((0, 3), dtype=np.float32))
+    sidecar = path.with_name(path.name.replace("_electrodes.tsv", "_coordsystem.json"))
+    try:
+        coords = read_electrodes_tsv(path)
+        meta = json.loads(sidecar.read_text(encoding="utf-8-sig"))
+        marks = meta["AnatomicalLandmarkCoordinates"]
+        src = np.array([marks[k] for k in ("NAS", "LPA", "RPA")], dtype=np.float64)
+    except (OSError, ValueError, KeyError, TypeError, csv.Error):
+        return none
+    same_frame = all(
+        meta.get(f"AnatomicalLandmarkCoordinate{k}") == meta.get(f"EEGCoordinate{k}")
+        for k in ("System", "Units")
+    )
+    if src.shape != (3, 3) or not np.all(np.isfinite(src)) or not same_frame:
+        return none
+    head = mne.channels.make_standard_montage("colin27_1005").get_positions()
+    dst = np.array([head[k] for k in ("nasion", "lpa", "rpa")])
+    s, r, t = similarity_fit(src, dst)
+    folded: dict[str, str] = {}
+    for k in coords:
+        folded.setdefault(k.casefold(), k)
+    idx, out = [], []
+    for i, n in enumerate(names):
+        k = None if NON_EEG_RE.search(n.strip()) else _tsv_lookup(coords, folded, n)
+        if k is not None and k not in out:
+            idx.append(i)
+            out.append(k)
+    if not idx or s <= 0:
+        return none
+    pos = s * np.array([coords[k] for k in out]) @ r.T + t
+    scalp = np.array([p for n, p in head["ch_pos"].items() if n in bank.exact])
+    if not len(scalp):
+        return none
+    # Montages define the preauricular points differently, which leaves a shift of about 15 mm: slide onto the scalp.
+    for _ in range(50):
+        gap = pos[:, None] - scalp[None]
+        near = np.linalg.norm(gap, axis=-1).argmin(1)
+        pos = pos - gap[np.arange(len(pos)), near].mean(0)
+    off = np.linalg.norm(pos[:, None] - scalp[None], axis=-1).min(1)
+    if not np.sqrt((off**2).mean()) <= ALIGN_MAX_RMS_M:
+        return none
+    return idx, out, pos.astype(np.float32)
+
+
 # ----------------------------------------------------------------------------- preprocessing
 @dataclass
 class Prepared:
@@ -396,17 +450,28 @@ def preprocess_recording(
         return Skipped(
             "no_eeg", "no EEG-typed channels and no name resolves in the position bank"
         )
-    if len(kept) < MIN_RESOLVABLE:
-        return Skipped("lt3_resolvable", f"{len(kept)} of {len(eeg)}")
     a_idx, a_names, a_pos = [], [], np.zeros((0, 3), dtype=np.float32)
-    if electrodes is not None and dropped:
+    if len(kept) < MIN_RESOLVABLE:
+        # Only recordings that were skipped before take this path: the output of every other one is unchanged.
+        if electrodes is not None and not typed_from_names:
+            a_idx, a_names, a_pos = landmark_positions(Path(electrodes), eeg, bank)
+        if len(a_idx) < MIN_RESOLVABLE:
+            return Skipped("lt3_resolvable", f"{len(kept)} of {len(eeg)}")
+        kept, canonical = [], []  # every position from the file, none from the bank
+        placed = {eeg[i] for i in a_idx}
+        dropped = [n for n in eeg if n not in placed]
+    elif electrodes is not None and dropped:
         a_idx, a_names, a_pos, _ = dataset_positions(
             Path(electrodes), eeg, kept, canonical, bank
         )
         placed = {eeg[i] for i in a_idx}
         dropped = [n for n in dropped if n not in placed]
     idx, canonical = kept + a_idx, canonical + a_names
-    pos = np.concatenate([bank.positions(canonical[: len(kept)]), a_pos])
+    pos = (
+        np.concatenate([bank.positions(canonical[: len(kept)]), a_pos])
+        if kept
+        else a_pos
+    )
     by_file = np.argsort(
         idx, kind="stable"
     )  # pick in file order, so the data rows follow idx whatever pick does

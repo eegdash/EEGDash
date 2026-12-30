@@ -283,7 +283,7 @@
       "repositories": [],
       "eegdash_interfaces": [
         "eegdash.nemar_backend.NemarMetadataClient (schema_version 0.6.2 support)",
-        "scripts/ingestions/1_fetch_sources/nemar.py + _nemar_records.py",
+        "scripts/ingestions/1_fetch_sources/nemar.py + scripts/ingestions/_nemar_records.py",
         "eegdash.local_bids.discover_local_bids_records + EEGDashDataset"
       ],
       "strum_nemar_audit": {

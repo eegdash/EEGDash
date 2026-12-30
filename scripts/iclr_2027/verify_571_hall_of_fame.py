@@ -41,6 +41,12 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+from eegdash import EEGDash, EEGDashDataset
+from eegdash.dataset.snapshot import DatasetSnapshot
+from eegdash.local_bids import discover_local_bids_records
+from eegdash.nemar_backend import NemarMetadataClient
+from eegdash.paths import get_default_cache_dir
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_JSON_PATH = REPO_ROOT / "docs/iclr_2027/issue_571_hall_of_fame_audit.json"
 DEFAULT_MD_PATH = REPO_ROOT / "docs/iclr_2027/issue_571_hall_of_fame_audit.md"
@@ -132,7 +138,7 @@ CURATED_PAPERS: tuple[dict[str, Any], ...] = (
         "github_repos": [],
         "eegdash_interfaces": [
             "eegdash.nemar_backend.NemarMetadataClient (schema_version 0.6.2 support)",
-            "scripts/ingestions/1_fetch_sources/nemar.py + _nemar_records.py",
+            "scripts/ingestions/1_fetch_sources/nemar.py + scripts/ingestions/_nemar_records.py",
             "eegdash.local_bids.discover_local_bids_records + EEGDashDataset",
         ],
     },
@@ -1442,8 +1448,6 @@ def load_eegdash_catalog(
             snapshot_rows = []
 
     if not snapshot_rows:
-        from eegdash.dataset.snapshot import DatasetSnapshot
-
         snap = DatasetSnapshot.build()
         snapshot_rows = snap.rows().to_dict(orient="records")
         snapshot_source = str(snap.source)
@@ -1473,10 +1477,6 @@ def probe_strum_live(
     download_sample: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Run live EEGDash + NEMAR + real signal readability probe for ``nm000284``."""
-    from eegdash import EEGDash, EEGDashDataset
-    from eegdash.local_bids import discover_local_bids_records
-    from eegdash.nemar_backend import NemarMetadataClient
-
     in_package_csv = False
     if PACKAGE_CSV_PATH.exists():
         with PACKAGE_CSV_PATH.open(encoding="utf-8") as handle:
@@ -1816,9 +1816,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--cache-dir",
         type=Path,
         default=Path(
-            os.environ.get(
-                "EEGDASH_CACHE_DIR", "/home/molin/eegdash_swarm_cache/eegdash"
-            )
+            os.environ.get("EEGDASH_CACHE_DIR") or str(get_default_cache_dir())
         ),
         help="EEGDash cache directory for snapshot and STRUM sample probe.",
     )

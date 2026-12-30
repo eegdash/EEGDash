@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -62,6 +63,19 @@ _OUTCOME_RANK: dict[RepairOutcome, int] = {
 def _outcome_rank(outcome: RepairOutcome) -> int:
     """Return severity rank for selecting an aggregate trace outcome."""
     return _OUTCOME_RANK[outcome]
+
+
+def _file_stat_signature(path: Path | str | None) -> tuple[int, int, int] | None:
+    """Return lightweight ``(st_size, st_mtime_ns, st_ino)`` for a regular file."""
+    if path is None:
+        return None
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    return (st.st_size, st.st_mtime_ns, st.st_ino)
 
 
 def sha256_file(path: Path | str | None) -> str | None:
@@ -222,6 +236,12 @@ class RecordingRepairTrace:
     rules: list[RepairRuleRecord] = field(default_factory=list)
     error: str | None = None
     schema_version: str = TRACE_SCHEMA_VERSION
+    _pre_stat: tuple[int, int, int] | None = field(
+        default=None, repr=False, compare=False
+    )
+    _post_stat: tuple[int, int, int] | None = field(
+        default=None, repr=False, compare=False
+    )
 
     @classmethod
     def for_path(
@@ -229,13 +249,28 @@ class RecordingRepairTrace:
         path: Path | str,
         *,
         recording_id: str | None = None,
+        eager_hash: bool = False,
     ) -> RecordingRepairTrace:
-        """Create a trace initialized with the pre-read SHA-256 of *path*."""
+        """Create a trace for *path* using cheap ``os.stat`` by default.
+
+        Parameters
+        ----------
+        path : pathlib.Path | str
+            Primary recording file path.
+        recording_id : str | None, default None
+            Logical recording identifier. Defaults to ``str(path)``.
+        eager_hash : bool, default False
+            When ``False`` (default), capture only ``os.stat`` metadata on the
+            hot path and defer SHA-256 hashing until :meth:`compute_input_sha256`,
+            :meth:`verify_original_integrity`, or :meth:`to_dict` is called.
+
+        """
         path_str = str(path)
         return cls(
             recording_id=recording_id or path_str,
             recording_path=path_str,
-            input_sha256=sha256_file(path),
+            input_sha256=sha256_file(path) if eager_hash else None,
+            _pre_stat=_file_stat_signature(path),
         )
 
     def record_rule(
@@ -268,12 +303,53 @@ class RecordingRepairTrace:
         self.rules.append(record)
         return record
 
+    def compute_input_sha256(self, path: Path | str | None = None) -> str | None:
+        """Lazily compute and cache ``input_sha256`` when original bytes are intact."""
+        if self.input_sha256 is not None:
+            return self.input_sha256
+        if self.original_file_intact is False:
+            return None
+        target = path if path is not None else self.recording_path
+        digest = sha256_file(target)
+        self.input_sha256 = digest
+        if self.original_file_intact is True and self.post_read_sha256 is None:
+            self.post_read_sha256 = digest
+        return digest
+
+    def snapshot_post_read_stat(self, path: Path | str | None = None) -> bool | None:
+        """Compare post-read ``os.stat`` metadata without hashing unchanged files."""
+        target = path if path is not None else self.recording_path
+        self._post_stat = _file_stat_signature(target)
+        if self._pre_stat is not None and self._post_stat is not None:
+            if self._post_stat == self._pre_stat:
+                self.original_file_intact = True
+            else:
+                self.original_file_intact = False
+                self.post_read_sha256 = sha256_file(target)
+        elif self._pre_stat is not None:
+            self.original_file_intact = False
+            self.post_read_sha256 = None
+        else:
+            self.original_file_intact = None
+        return self.original_file_intact
+
     def verify_original_integrity(self, path: Path | str | None = None) -> bool | None:
         """Re-hash the input file and record whether its bytes stayed untouched."""
         target = path if path is not None else self.recording_path
+        post_stat = _file_stat_signature(target)
+        self._post_stat = post_stat
         self.post_read_sha256 = sha256_file(target)
-        if self.input_sha256 is not None and self.post_read_sha256 is not None:
-            self.original_file_intact = self.post_read_sha256 == self.input_sha256
+        if self.input_sha256 is not None:
+            if self.post_read_sha256 is not None:
+                self.original_file_intact = self.post_read_sha256 == self.input_sha256
+            else:
+                self.original_file_intact = False
+        elif self._pre_stat is not None:
+            if post_stat is not None and post_stat == self._pre_stat:
+                self.input_sha256 = self.post_read_sha256
+                self.original_file_intact = True
+            else:
+                self.original_file_intact = False
         else:
             self.original_file_intact = None
         return self.original_file_intact
@@ -302,6 +378,8 @@ class RecordingRepairTrace:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize this trace into a JSON-compatible dictionary."""
+        if self.input_sha256 is None and self.original_file_intact is not False:
+            self.compute_input_sha256()
         return {
             "schema_version": self.schema_version,
             "recording_id": self.recording_id,

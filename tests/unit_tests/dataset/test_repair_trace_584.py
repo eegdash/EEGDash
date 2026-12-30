@@ -37,6 +37,7 @@ from eegdash.dataset.repair_trace import (
     RecordingRepairTrace,
     RepairOutcome,
     RepairRuleRecord,
+    _file_stat_signature,
     get_active_trace,
     record_active_repair,
     run_traced_repair,
@@ -314,6 +315,66 @@ def _assert_preserves_reference(
             )
 
 
+def _write_edf_bids_tree(root: Path, *, task: str = "rest") -> Path:
+    """Write a minimal valid 2-channel EDF BIDS recording."""
+    eeg_dir = root / "sub-01" / "eeg"
+    eeg_dir.mkdir(parents=True, exist_ok=True)
+    (root / "dataset_description.json").write_text(
+        json.dumps({"Name": root.name, "BIDSVersion": "1.9.0"})
+    )
+    labels = ["Cz", "Pz"]
+    n_records, n_samples = 2, 100
+    ns, nbytes = len(labels), 2
+    dmax = 2 ** (8 * nbytes - 1) - 1
+    header = b"".join(
+        [
+            "0".ljust(8).encode("latin-1"),
+            "X X X X".ljust(80).encode("latin-1"),
+            "X".ljust(80).encode("latin-1"),
+            "29.10.24".ljust(8).encode("latin-1"),
+            "10.47.59".ljust(8).encode("latin-1"),
+            str(256 * (ns + 1)).ljust(8).encode("latin-1"),
+            "".ljust(44).encode("latin-1"),
+            str(n_records).ljust(8).encode("latin-1"),
+            "1".ljust(8).encode("latin-1"),
+            str(ns).ljust(4).encode("latin-1"),
+        ]
+    )
+    header += b"".join(lbl.ljust(16).encode("latin-1") for lbl in labels)
+    for width, value in (
+        (80, ""),
+        (8, "uV"),
+        (8, -3200),
+        (8, 3200),
+        (8, -dmax - 1),
+        (8, dmax),
+        (80, ""),
+        (8, n_samples),
+        (32, ""),
+    ):
+        header += str(value).ljust(width).encode("latin-1") * ns
+    samples = np.random.default_rng(5842).integers(
+        -1000, 1000, (n_records, ns, n_samples)
+    )
+    body = samples.astype("<i4").view(np.uint8).reshape(-1, 4)[:, :nbytes].tobytes()
+    stem = f"sub-01_task-{task}_eeg"
+    edf_path = eeg_dir / f"{stem}.edf"
+    edf_path.write_bytes(header + body)
+    (eeg_dir / f"{stem}.json").write_text(
+        json.dumps(
+            {
+                "TaskName": task,
+                "SamplingFrequency": float(n_samples),
+                "EEGReference": "Cz",
+            }
+        )
+    )
+    (eeg_dir / f"sub-01_task-{task}_channels.tsv").write_text(
+        "name\ttype\tunits\n" + "".join(f"{ch}\tEEG\tuV\n" for ch in labels)
+    )
+    return edf_path
+
+
 def _sample_eeglab_uv() -> np.ndarray:
     rng = np.random.default_rng(5841)
     return (rng.standard_normal((len(CH_NAMES), EEGLAB_N_TIMES)) * 25.0).astype("<f4")
@@ -422,10 +483,54 @@ def test_repair_trace_serialization_roundtrip_and_rollup(tmp_path):
     assert "eeglab_own_fdt_override" in col_data["rule_rollup"]
 
 
+def test_clean_read_avoids_sha256_and_computes_lazily(tmp_path):
+    """Hot-path clean reads must perform 0 sha256_file calls; hashing is lazy."""
+    clean_root = tmp_path / "bv-lazy"
+    vhdr_clean, _ = _write_clean_brainvision_bids(clean_root)
+    expected_sha = sha256_file(vhdr_clean)
+
+    ds = _make_eegdashraw(
+        clean_root,
+        tmp_path,
+        "sub-01/eeg/sub-01_task-rest_eeg.vhdr",
+        {"subject": "01", "task": "rest"},
+    )
+    with patch(
+        "eegdash.dataset.repair_trace.sha256_file", wraps=sha256_file
+    ) as spy_hash:
+        raw = ds.raw
+        assert raw.n_times == N_TIMES
+        assert spy_hash.call_count == 0
+        trace = ds.repair_trace
+        assert trace is not None
+        assert trace.outcome is RepairOutcome.UNCHANGED
+        assert trace.original_file_intact is True
+        assert trace.input_sha256 is None
+
+        # Serialization lazily computes and caches SHA-256 exactly once
+        payload = trace.to_dict()
+        assert spy_hash.call_count == 1
+        assert payload["input_sha256"] == expected_sha
+        assert payload["post_read_sha256"] == expected_sha
+        assert payload["original_file_intact"] is True
+
+        # Subsequent serialization reuses cached digest (0 extra hashes)
+        assert trace.to_dict()["input_sha256"] == expected_sha
+        assert spy_hash.call_count == 1
+
+        # Post-read disk mutation is detected on explicit integrity verification
+        vhdr_clean.write_bytes(vhdr_clean.read_bytes() + b"\n; mutated\n")
+        assert trace.verify_original_integrity() is False
+        assert trace.original_file_intact is False
+        assert trace.post_read_sha256 != expected_sha
+
+
 def test_repair_trace_edge_cases_and_atomic_write_failure(tmp_path, monkeypatch):
     assert sha256_file(None) is None
     assert sha256_file(tmp_path) is None
     assert sha256_file(tmp_path / "does_not_exist.set") is None
+    assert _file_stat_signature(None) is None
+    assert _file_stat_signature(tmp_path) is None
 
     unreadable = tmp_path / "unreadable.set"
     unreadable.write_bytes(b"abc")
@@ -434,7 +539,34 @@ def test_repair_trace_edge_cases_and_atomic_write_failure(tmp_path, monkeypatch)
 
     missing_trace = RecordingRepairTrace.for_path(tmp_path / "missing.vhdr")
     assert missing_trace.input_sha256 is None
+    assert missing_trace.snapshot_post_read_stat() is None
     assert missing_trace.verify_original_integrity() is None
+
+    # Cover stat-based mutation, deletion, and eager-hash branches
+    mut_file = tmp_path / "mut.bin"
+    mut_file.write_bytes(b"v1")
+    stat_trace = RecordingRepairTrace.for_path(mut_file)
+    mut_file.write_bytes(b"v2-longer")
+    assert stat_trace.snapshot_post_read_stat() is False
+    assert stat_trace.compute_input_sha256() is None
+    assert stat_trace.to_dict()["input_sha256"] is None
+    assert stat_trace.verify_original_integrity() is False
+
+    del_file = tmp_path / "del.bin"
+    del_file.write_bytes(b"temp")
+    del_trace = RecordingRepairTrace.for_path(del_file)
+    del_file.unlink()
+    assert del_trace.snapshot_post_read_stat() is False
+    assert del_trace.post_read_sha256 is None
+
+    eager_file = tmp_path / "eager.bin"
+    eager_file.write_bytes(b"abc")
+    eager_trace = RecordingRepairTrace.for_path(eager_file, eager_hash=True)
+    assert eager_trace.input_sha256 == sha256_file(eager_file)
+    assert eager_trace.compute_input_sha256() == eager_trace.input_sha256
+    assert eager_trace.verify_original_integrity() is True
+    eager_file.unlink()
+    assert eager_trace.verify_original_integrity() is False
 
     # Inactive context is a clean no-op
     assert get_active_trace() is None
@@ -494,8 +626,9 @@ def test_brainvision_pointer_override_three_cases(tmp_path):
     assert ds_clean.repair_trace is not None
     assert ds_clean.repair_trace.outcome is RepairOutcome.UNCHANGED
     assert ds_clean.repair_trace.applied_rules == []
-    assert ds_clean.repair_trace.input_sha256 == clean_sha
     assert ds_clean.repair_trace.original_file_intact is True
+    assert ds_clean.repair_trace.verify_original_integrity() is True
+    assert ds_clean.repair_trace.input_sha256 == clean_sha
     _assert_preserves_reference(
         raw_clean,
         ref_raw,
@@ -532,9 +665,10 @@ def test_brainvision_pointer_override_three_cases(tmp_path):
     trace = ds_dmg.repair_trace
     assert trace is not None
     assert trace.outcome is RepairOutcome.FULL_RECOVERY
+    assert trace.original_file_intact is True
+    assert trace.verify_original_integrity() is True
     assert trace.input_sha256 == dmg_sha
     assert trace.post_read_sha256 == dmg_sha
-    assert trace.original_file_intact is True
     assert [r.rule_id for r in trace.applied_rules] == ["brainvision_pointer_override"]
     _assert_preserves_reference(
         raw_dmg,
@@ -569,6 +703,7 @@ def test_brainvision_pointer_override_three_cases(tmp_path):
     assert bad_trace is not None
     assert bad_trace.outcome is RepairOutcome.FAILED
     assert bad_trace.original_file_intact is True
+    assert bad_trace.verify_original_integrity() is True
     assert bad_trace.input_sha256 == bad_sha
     bv_rules = [
         r for r in bad_trace.rules if r.rule_id == "brainvision_pointer_override"
@@ -606,8 +741,9 @@ def test_eeglab_own_fdt_override_three_cases(tmp_path):
     assert ds_clean.repair_trace is not None
     assert ds_clean.repair_trace.outcome is RepairOutcome.UNCHANGED
     assert ds_clean.repair_trace.applied_rules == []
-    assert ds_clean.repair_trace.input_sha256 == clean_sha
     assert ds_clean.repair_trace.original_file_intact is True
+    assert ds_clean.repair_trace.verify_original_integrity() is True
+    assert ds_clean.repair_trace.input_sha256 == clean_sha
     _assert_preserves_reference(
         raw_clean,
         ref_raw,
@@ -643,8 +779,9 @@ def test_eeglab_own_fdt_override_three_cases(tmp_path):
     trace = ds_dmg.repair_trace
     assert trace is not None
     assert trace.outcome is RepairOutcome.FULL_RECOVERY
-    assert trace.input_sha256 == dmg_sha
     assert trace.original_file_intact is True
+    assert trace.verify_original_integrity() is True
+    assert trace.input_sha256 == dmg_sha
     assert [r.rule_id for r in trace.applied_rules] == ["eeglab_own_fdt_override"]
     assert trace.applied_rules[0].warnings
     _assert_preserves_reference(
@@ -719,8 +856,9 @@ def test_eeglab_own_fdt_override_three_cases(tmp_path):
         _ = ds_bad.raw
     assert ds_bad.repair_trace is not None
     assert ds_bad.repair_trace.outcome is RepairOutcome.FAILED
-    assert ds_bad.repair_trace.input_sha256 == bad_sha
     assert ds_bad.repair_trace.original_file_intact is True
+    assert ds_bad.repair_trace.verify_original_integrity() is True
+    assert ds_bad.repair_trace.input_sha256 == bad_sha
 
 
 # ---------------------------------------------------------------------------
@@ -940,10 +1078,17 @@ def test_eeglab_truncated_salvage_three_cases(tmp_path):
     trace = ds_dmg.repair_trace
     assert trace is not None
     assert trace.outcome is RepairOutcome.TRUNCATED
-    assert trace.input_sha256 == dmg_sha
     assert trace.original_file_intact is True
-    assert [r.rule_id for r in trace.applied_rules] == ["eeglab_truncated_salvage"]
-    assert trace.applied_rules[0].after_summary["kept_samples"] == keep
+    assert trace.verify_original_integrity() is True
+    assert trace.input_sha256 == dmg_sha
+    assert [r.rule_id for r in trace.applied_rules] == [
+        "eeglab_truncated_salvage",
+        "direct_reader_fallback",
+    ]
+    salvage_rule = next(
+        r for r in trace.applied_rules if r.rule_id == "eeglab_truncated_salvage"
+    )
+    assert salvage_rule.after_summary["kept_samples"] == keep
     _assert_preserves_reference(
         raw_dmg,
         ref_raw,
@@ -971,8 +1116,9 @@ def test_eeglab_truncated_salvage_three_cases(tmp_path):
         _ = ds_bad.raw
     assert ds_bad.repair_trace is not None
     assert ds_bad.repair_trace.outcome is RepairOutcome.FAILED
-    assert ds_bad.repair_trace.input_sha256 == bad_sha
     assert ds_bad.repair_trace.original_file_intact is True
+    assert ds_bad.repair_trace.verify_original_integrity() is True
+    assert ds_bad.repair_trace.input_sha256 == bad_sha
     assert any(
         r.rule_id == "eeglab_truncated_salvage"
         and r.attempted
@@ -1030,8 +1176,9 @@ def test_tail_crop_unreadable_samples_three_cases(tmp_path):
     trace = ds_dmg.repair_trace
     assert trace is not None
     assert trace.outcome is RepairOutcome.TRUNCATED
-    assert trace.input_sha256 == set_sha
     assert trace.original_file_intact is True
+    assert trace.verify_original_integrity() is True
+    assert trace.input_sha256 == set_sha
     assert sha256_file(fdt_dmg) == fdt_sha
     assert [r.rule_id for r in trace.applied_rules] == ["tail_crop_unreadable_samples"]
     assert trace.applied_rules[0].after_summary["kept_samples"] == keep
@@ -1062,8 +1209,9 @@ def test_tail_crop_unreadable_samples_three_cases(tmp_path):
     bad_trace = ds_bad.repair_trace
     assert bad_trace is not None
     assert bad_trace.outcome is RepairOutcome.FAILED
-    assert bad_trace.input_sha256 == bad_sha
     assert bad_trace.original_file_intact is True
+    assert bad_trace.verify_original_integrity() is True
+    assert bad_trace.input_sha256 == bad_sha
     tail_rules = [
         r for r in bad_trace.rules if r.rule_id == "tail_crop_unreadable_samples"
     ]
@@ -1111,8 +1259,9 @@ def test_preflight_participants_and_channels_tsv_repairs_three_cases(tmp_path):
     trace = ds_dmg.repair_trace
     assert trace is not None
     assert trace.outcome is RepairOutcome.FULL_RECOVERY
-    assert trace.input_sha256 == vhdr_sha
     assert trace.original_file_intact is True
+    assert trace.verify_original_integrity() is True
+    assert trace.input_sha256 == vhdr_sha
     assert {r.rule_id for r in trace.applied_rules} == {
         "participants_tsv_id_repair",
         "channels_tsv_repair",
@@ -1270,17 +1419,79 @@ def test_vhdr_header_regenerate_three_cases(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 7. Post-load & fallback rules (negative duration, events retry, codecs,
-#    ALLEEG, direct reader fallback)
+# 7. Post-load & fallback rules (full 3-case coverage + centralized call sites)
 # ---------------------------------------------------------------------------
 
 
-def test_postload_and_fallback_rules_traced(tmp_path):
-    # Negative annotation duration clamping (post-load)
-    bv_root = tmp_path / "bv-negdur"
-    vhdr, _ = _write_clean_brainvision_bids(bv_root)
-    ref_raw = mne.io.read_raw_brainvision(vhdr, preload=True, verbose="ERROR")
-    ds_neg = _make_eegdashraw(
+def test_clamp_negative_annotation_durations_three_cases(tmp_path):
+    """End-to-end EEGLAB .set negative event duration + post-load clamping."""
+    data_uv = _sample_eeglab_uv()
+    clean_events = np.zeros(
+        2, dtype=[("type", "O"), ("latency", "O"), ("duration", "O")]
+    )
+    clean_events[0] = ("go", 8.0, 0.0)
+    clean_events[1] = ("stop", 13.0, 4.0)
+
+    # Case 1: Clean EEGLAB .set with non-negative event durations
+    clean_root = tmp_path / "neg-clean"
+    _write_eeglab_bids_tree(
+        clean_root, data_uv, external_fdt=False, events=clean_events
+    )
+    ds_clean = _make_eegdashraw(
+        clean_root,
+        tmp_path,
+        "sub-01/eeg/sub-01_task-rest_eeg.set",
+        {"subject": "01", "task": "rest"},
+    )
+    raw_clean = ds_clean.raw
+    assert ds_clean.repair_trace is not None
+    assert ds_clean.repair_trace.outcome is RepairOutcome.UNCHANGED
+    assert ds_clean.repair_trace.applied_rules == []
+
+    # Case 2a: Real end-to-end EEGLAB .set with negative event duration (NO mocks!)
+    dmg_events = np.zeros(2, dtype=[("type", "O"), ("latency", "O"), ("duration", "O")])
+    dmg_events[0] = ("go", 8.0, -3.0)
+    dmg_events[1] = ("stop", 13.0, 4.0)
+    dmg_root = tmp_path / "neg-e2e"
+    set_dmg = _write_eeglab_bids_tree(
+        dmg_root, data_uv, external_fdt=False, events=dmg_events
+    )
+    set_sha = sha256_file(set_dmg)
+    ds_e2e = _make_eegdashraw(
+        dmg_root,
+        tmp_path,
+        "sub-01/eeg/sub-01_task-rest_eeg.set",
+        {"subject": "01", "task": "rest"},
+    )
+    raw_e2e = ds_e2e.raw
+    trace_e2e = ds_e2e.repair_trace
+    assert trace_e2e is not None
+    assert trace_e2e.outcome is RepairOutcome.PARTIAL_RECOVERY
+    assert trace_e2e.original_file_intact is True
+    assert trace_e2e.verify_original_integrity() is True
+    assert trace_e2e.input_sha256 == set_sha
+    assert [r.rule_id for r in trace_e2e.applied_rules] == [
+        "clamp_negative_annotation_durations"
+    ]
+    assert trace_e2e.applied_rules[0].trigger == "exception:AssertionError"
+    assert np.all(raw_e2e.annotations.duration >= 0.0)
+    np.testing.assert_allclose(
+        raw_e2e.annotations.duration, [0.0, 4.0 / EEGLAB_SFREQ], atol=1e-6
+    )
+    _assert_preserves_reference(
+        raw_e2e,
+        raw_clean,
+        rtol=EEGLAB_RTOL,
+        atol=EEGLAB_ATOL,
+        check_positions=True,
+        check_events=True,
+    )
+
+    # Case 2b: Post-load negative duration clamping (bypassing crop)
+    bv_root = tmp_path / "neg-post"
+    vhdr_post, _ = _write_clean_brainvision_bids(bv_root)
+    ref_raw = mne.io.read_raw_brainvision(vhdr_post, preload=True, verbose="ERROR")
+    ds_post = _make_eegdashraw(
         bv_root,
         tmp_path,
         "sub-01/eeg/sub-01_task-rest_eeg.vhdr",
@@ -1288,18 +1499,58 @@ def test_postload_and_fallback_rules_traced(tmp_path):
     )
     raw_with_neg = ref_raw.copy()
     raw_with_neg._annotations = mne.Annotations([0.5], [-0.25], ["bad_dur"])
-    with patch.object(ds_neg, "_load_raw", return_value=raw_with_neg):
-        out = ds_neg.raw
+    with patch.object(ds_post, "_load_raw", return_value=raw_with_neg):
+        out = ds_post.raw
     assert np.all(out.annotations.duration >= 0.0)
-    assert ds_neg.repair_trace is not None
-    assert ds_neg.repair_trace.outcome is RepairOutcome.PARTIAL_RECOVERY
-    assert ds_neg.repair_trace.original_file_intact is True
-    assert [r.rule_id for r in ds_neg.repair_trace.applied_rules] == [
+    assert ds_post.repair_trace is not None
+    assert ds_post.repair_trace.outcome is RepairOutcome.PARTIAL_RECOVERY
+    assert [r.rule_id for r in ds_post.repair_trace.applied_rules] == [
         "clamp_negative_annotation_durations"
     ]
 
-    # Retry without events.tsv on AssertionError
-    ev_root = tmp_path / "bv-noev"
+    # Case 3: Irrecoverable (AssertionError persists and no events.tsv to hide)
+    bad_root = tmp_path / "neg-bad"
+    _write_clean_brainvision_bids(bad_root)
+    (bad_root / "sub-01" / "eeg" / "sub-01_task-rest_events.tsv").unlink()
+    ds_bad = _make_eegdashraw(
+        bad_root,
+        tmp_path,
+        "sub-01/eeg/sub-01_task-rest_eeg.vhdr",
+        {"subject": "01", "task": "rest"},
+    )
+    with (
+        patch.object(ds_bad, "_read_raw_bids", side_effect=AssertionError("bad state")),
+        pytest.raises(AssertionError, match="bad state"),
+    ):
+        _ = ds_bad.raw
+    assert ds_bad.repair_trace is not None
+    assert ds_bad.repair_trace.outcome is RepairOutcome.FAILED
+    assert any(
+        r.rule_id == "clamp_negative_annotation_durations"
+        and r.attempted
+        and not r.applied
+        and r.outcome is RepairOutcome.FAILED
+        for r in ds_bad.repair_trace.rules
+    )
+
+
+def test_retry_without_events_tsv_three_cases(tmp_path):
+    # Case 1: Clean
+    clean_root = tmp_path / "noev-clean"
+    vhdr_clean, _ = _write_clean_brainvision_bids(clean_root)
+    ref_raw = mne.io.read_raw_brainvision(vhdr_clean, preload=True, verbose="ERROR")
+    ds_clean = _make_eegdashraw(
+        clean_root,
+        tmp_path,
+        "sub-01/eeg/sub-01_task-rest_eeg.vhdr",
+        {"subject": "01", "task": "rest"},
+    )
+    _ = ds_clean.raw
+    assert ds_clean.repair_trace is not None
+    assert ds_clean.repair_trace.outcome is RepairOutcome.UNCHANGED
+
+    # Case 2: Damaged recoverable (malformed events.tsv skipped in memory)
+    ev_root = tmp_path / "noev-dmg"
     _write_clean_brainvision_bids(ev_root)
     ds_noev = _make_eegdashraw(
         ev_root,
@@ -1323,9 +1574,48 @@ def test_postload_and_fallback_rules_traced(tmp_path):
         raw_noev, ref_raw, rtol=BV_RTOL, atol=BV_ATOL, check_events=False
     )
 
-    # Unsupported BIDS entities -> direct_reader_fallback
-    direct_root = tmp_path / "bv-direct"
-    vhdr_direct, _ = _write_clean_brainvision_bids(direct_root)
+    # Case 3: Irrecoverable (retry without events.tsv also fails)
+    bad_root = tmp_path / "noev-bad"
+    _write_clean_brainvision_bids(bad_root)
+    ds_bad = _make_eegdashraw(
+        bad_root,
+        tmp_path,
+        "sub-01/eeg/sub-01_task-rest_eeg.vhdr",
+        {"subject": "01", "task": "rest"},
+    )
+    with (
+        patch.object(
+            ds_bad, "_read_raw_bids", side_effect=AssertionError("unrecoverable")
+        ),
+        pytest.raises(AssertionError, match="unrecoverable"),
+    ):
+        _ = ds_bad.raw
+    assert ds_bad.repair_trace is not None
+    assert ds_bad.repair_trace.outcome is RepairOutcome.FAILED
+    assert any(
+        r.rule_id == "retry_without_events_tsv" and r.attempted and not r.applied
+        for r in ds_bad.repair_trace.rules
+    )
+
+
+def test_direct_reader_fallback_and_retry_sites_three_cases(tmp_path):
+    # Case 1: Clean BIDS read (no fallback)
+    clean_root = tmp_path / "dir-clean"
+    vhdr_clean, _ = _write_clean_brainvision_bids(clean_root)
+    ref_raw = mne.io.read_raw_brainvision(vhdr_clean, preload=True, verbose="ERROR")
+    ds_clean = _make_eegdashraw(
+        clean_root,
+        tmp_path,
+        "sub-01/eeg/sub-01_task-rest_eeg.vhdr",
+        {"subject": "01", "task": "rest"},
+    )
+    _ = ds_clean.raw
+    assert ds_clean.repair_trace is not None
+    assert ds_clean.repair_trace.outcome is RepairOutcome.UNCHANGED
+
+    # Case 2a: Unsupported BIDS entities -> direct_reader_fallback
+    direct_root = tmp_path / "dir-unsup"
+    _write_clean_brainvision_bids(direct_root)
     ds_direct = _make_eegdashraw(
         direct_root,
         tmp_path,
@@ -1344,9 +1634,126 @@ def test_postload_and_fallback_rules_traced(tmp_path):
         raw_direct, ref_raw, rtol=BV_RTOL, atol=BV_ATOL, check_events=False
     )
 
-    # EEGLAB latin-1 codec retry (recovered vs failed)
+    # Case 2b: Centralized direct-reader fallback sites inside _load_raw
+    for trigger_err, expected_trigger in (
+        (
+            ValueError("PosixPath('sub-01_task-rest_eeg.vhdr') is not in list"),
+            "scans_tsv_path_mismatch",
+        ),
+        (FileNotFoundError("missing sidecar"), "missing_sidecar_or_file"),
+        (ValueError("Unallowed character in entity"), "unallowed_bids_entity"),
+        (IndexError("empty scans list"), "exception:IndexError"),
+        (RuntimeError('RecordingType is "epoched"'), "recording_type_epoched"),
+        (KeyError("FIFFV_COIL_NONE"), "fiffv_coil_none"),
+    ):
+        ds_site = _make_eegdashraw(
+            direct_root,
+            tmp_path,
+            "sub-01/eeg/sub-01_task-rest_eeg.vhdr",
+            {"subject": "01", "task": "rest"},
+        )
+        with patch.object(ds_site, "_read_raw_bids", side_effect=trigger_err):
+            raw_site = ds_site.raw
+        assert ds_site.repair_trace is not None
+        assert ds_site.repair_trace.outcome is RepairOutcome.PARTIAL_RECOVERY
+        assert [r.rule_id for r in ds_site.repair_trace.applied_rules] == [
+            "direct_reader_fallback"
+        ]
+        assert ds_site.repair_trace.applied_rules[0].trigger == expected_trigger
+        _assert_preserves_reference(
+            raw_site, ref_raw, rtol=BV_RTOL, atol=BV_ATOL, check_events=False
+        )
+
+    # Case 2c: Centralized retry sites for channels_tsv_repair & participants_tsv_id_repair
+    retry_root = tmp_path / "retry-tsvs"
+    _write_clean_brainvision_bids(retry_root)
+    ds_ch_retry = _make_eegdashraw(
+        retry_root,
+        tmp_path,
+        "sub-01/eeg/sub-01_task-rest_eeg.vhdr",
+        {"subject": "01", "task": "rest"},
+    )
+    with (
+        patch.object(
+            ds_ch_retry,
+            "_read_raw_bids",
+            side_effect=[KeyError("name"), ref_raw.copy()],
+        ),
+        patch(
+            "eegdash.dataset.base._repair_channels_tsv",
+            side_effect=[False, True],
+        ),
+    ):
+        _ = ds_ch_retry.raw
+    assert ds_ch_retry.repair_trace is not None
+    assert [r.rule_id for r in ds_ch_retry.repair_trace.applied_rules] == [
+        "channels_tsv_repair"
+    ]
+    assert ds_ch_retry.repair_trace.applied_rules[0].trigger == "exception:KeyError"
+
+    ds_part_retry = _make_eegdashraw(
+        retry_root,
+        tmp_path,
+        "sub-01/eeg/sub-01_task-rest_eeg.vhdr",
+        {"subject": "01", "task": "rest"},
+    )
+    with (
+        patch.object(
+            ds_part_retry,
+            "_read_raw_bids",
+            side_effect=[ValueError("'sub-01' is not in list"), ref_raw.copy()],
+        ),
+        patch(
+            "eegdash.dataset.base._repair_participants_tsv_ids",
+            side_effect=[False, True],
+        ),
+    ):
+        _ = ds_part_retry.raw
+    assert ds_part_retry.repair_trace is not None
+    assert [r.rule_id for r in ds_part_retry.repair_trace.applied_rules] == [
+        "participants_tsv_id_repair"
+    ]
+    assert (
+        ds_part_retry.repair_trace.applied_rules[0].trigger == "retry_participants_tsv"
+    )
+
+    # Case 3: Irrecoverable direct_reader_fallback (missing binary .eeg)
+    bad_root = tmp_path / "dir-bad"
+    vhdr_bad, _ = _write_clean_brainvision_bids(bad_root)
+    vhdr_bad.with_suffix(".eeg").unlink()
+    ds_bad = _make_eegdashraw(
+        bad_root,
+        tmp_path,
+        "sub-01/eeg/sub-01_task-rest_eeg.vhdr",
+        {"subject": "01", "task": "rest"},
+    )
+    ds_bad._unsupported_bids_entities = {"part": "mag"}
+    with pytest.raises(FileNotFoundError):
+        _ = ds_bad.raw
+    assert ds_bad.repair_trace is not None
+    assert ds_bad.repair_trace.outcome is RepairOutcome.FAILED
+    assert ds_bad.repair_trace.rules[0].rule_id == "direct_reader_fallback"
+    assert ds_bad.repair_trace.rules[0].applied is False
+
+
+def test_codec_and_alleeg_fallbacks_three_cases(tmp_path):
+    # --- eeglab_latin1_codec: Clean / Damaged Recoverable / Irrecoverable ---
     codec_root = tmp_path / "set-codec"
-    _write_eeglab_bids_tree(codec_root, _sample_eeglab_uv(), external_fdt=False)
+    set_path = _write_eeglab_bids_tree(
+        codec_root, _sample_eeglab_uv(), external_fdt=False
+    )
+    set_ref = mne.io.read_raw_eeglab(set_path, preload=True, verbose="ERROR")
+
+    ds_set_clean = _make_eegdashraw(
+        codec_root,
+        tmp_path,
+        "sub-01/eeg/sub-01_task-rest_eeg.set",
+        {"subject": "01", "task": "rest"},
+    )
+    _ = ds_set_clean.raw
+    assert ds_set_clean.repair_trace is not None
+    assert ds_set_clean.repair_trace.outcome is RepairOutcome.UNCHANGED
+
     ds_codec = _make_eegdashraw(
         codec_root,
         tmp_path,
@@ -1365,22 +1772,67 @@ def test_postload_and_fallback_rules_traced(tmp_path):
 
     with patch.object(ds_codec, "_read_raw_bids", side_effect=_flaky_codec):
         raw_codec = ds_codec.raw
-    assert raw_codec.n_times == EEGLAB_N_TIMES
     assert ds_codec.repair_trace is not None
     assert ds_codec.repair_trace.outcome is RepairOutcome.FULL_RECOVERY
+    assert ds_codec.repair_trace.original_file_intact is True
     assert [r.rule_id for r in ds_codec.repair_trace.applied_rules] == [
         "eeglab_latin1_codec"
     ]
+    _assert_preserves_reference(
+        raw_codec, set_ref, rtol=EEGLAB_RTOL, atol=EEGLAB_ATOL, check_events=False
+    )
 
-    # EDF latin-1 encoding retry
+    ds_codec_fail = _make_eegdashraw(
+        codec_root,
+        tmp_path,
+        "sub-01/eeg/sub-01_task-rest_eeg.set",
+        {"subject": "01", "task": "rest"},
+    )
+    with (
+        patch.object(
+            ds_codec_fail,
+            "_read_raw_bids",
+            side_effect=TypeError("buffer is too small for requested array"),
+        ),
+        pytest.raises(TypeError, match="buffer is too small"),
+    ):
+        _ = ds_codec_fail.raw
+    assert ds_codec_fail.repair_trace is not None
+    assert ds_codec_fail.repair_trace.outcome is RepairOutcome.FAILED
+    assert ds_codec_fail.repair_trace.rules[0].rule_id == "eeglab_latin1_codec"
+    assert ds_codec_fail.repair_trace.rules[0].applied is False
+
+    # --- edf_latin1_encoding (real EDF BIDS fixture): Clean / Damaged / Irrecoverable ---
     edf_root = tmp_path / "edf-codec"
-    vhdr_edf, _ = _write_clean_brainvision_bids(edf_root)
+    edf_path = _write_edf_bids_tree(edf_root)
+    edf_ref = mne.io.read_raw_edf(edf_path, preload=True, verbose="ERROR")
+
+    ds_edf_clean = _make_eegdashraw(
+        edf_root,
+        tmp_path,
+        "sub-01/eeg/sub-01_task-rest_eeg.edf",
+        {"subject": "01", "task": "rest"},
+    )
+    raw_edf_clean = ds_edf_clean.raw
+    assert ds_edf_clean.repair_trace is not None
+    assert ds_edf_clean.repair_trace.outcome is RepairOutcome.UNCHANGED
+    assert ds_edf_clean.repair_trace.original_file_intact is True
+    _assert_preserves_reference(
+        raw_edf_clean,
+        edf_ref,
+        rtol=0.0,
+        atol=0.0,
+        exact_samples=True,
+        check_events=False,
+    )
+
     ds_edf = _make_eegdashraw(
         edf_root,
         tmp_path,
-        "sub-01/eeg/sub-01_task-rest_eeg.vhdr",
+        "sub-01/eeg/sub-01_task-rest_eeg.edf",
         {"subject": "01", "task": "rest"},
     )
+    orig_edf_read = ds_edf._read_raw_bids
     edf_calls = {"n": 0}
 
     def _flaky_edf(extra_params=None):
@@ -1388,21 +1840,43 @@ def test_postload_and_fallback_rules_traced(tmp_path):
         if edf_calls["n"] == 1:
             raise Exception("try encoding='latin1'")
         assert extra_params == {"encoding": "latin1"}
-        return ref_raw.copy()
+        return orig_edf_read(extra_params=extra_params)
 
     with patch.object(ds_edf, "_read_raw_bids", side_effect=_flaky_edf):
-        _ = ds_edf.raw
+        raw_edf_dmg = ds_edf.raw
     assert ds_edf.repair_trace is not None
     assert ds_edf.repair_trace.outcome is RepairOutcome.FULL_RECOVERY
+    assert ds_edf.repair_trace.original_file_intact is True
     assert [r.rule_id for r in ds_edf.repair_trace.applied_rules] == [
         "edf_latin1_encoding"
     ]
+    _assert_preserves_reference(
+        raw_edf_dmg, edf_ref, rtol=BV_RTOL, atol=BV_ATOL, check_events=False
+    )
 
-    # EEGLAB ALLEEG first dataset fallback (recovered + irrecoverable)
-    alleeg_root = tmp_path / "set-alleeg"
-    _write_eeglab_bids_tree(alleeg_root, _sample_eeglab_uv(), external_fdt=False)
+    ds_edf_fail = _make_eegdashraw(
+        edf_root,
+        tmp_path,
+        "sub-01/eeg/sub-01_task-rest_eeg.edf",
+        {"subject": "01", "task": "rest"},
+    )
+    with (
+        patch.object(
+            ds_edf_fail,
+            "_read_raw_bids",
+            side_effect=Exception("try encoding='latin1'"),
+        ),
+        pytest.raises(Exception, match="encoding='latin1'"),
+    ):
+        _ = ds_edf_fail.raw
+    assert ds_edf_fail.repair_trace is not None
+    assert ds_edf_fail.repair_trace.outcome is RepairOutcome.FAILED
+    assert ds_edf_fail.repair_trace.rules[0].rule_id == "edf_latin1_encoding"
+    assert ds_edf_fail.repair_trace.rules[0].applied is False
+
+    # --- eeglab_alleeg_first_dataset: Clean / Damaged / Irrecoverable ---
     ds_alleeg = _make_eegdashraw(
-        alleeg_root,
+        codec_root,
         tmp_path,
         "sub-01/eeg/sub-01_task-rest_eeg.set",
         {"subject": "01", "task": "rest"},
@@ -1413,18 +1887,21 @@ def test_postload_and_fallback_rules_traced(tmp_path):
         ),
         patch(
             "eegdash.dataset.base._load_raw_eeglab_alleeg",
-            return_value=ref_raw.copy(),
+            return_value=set_ref.copy(),
         ),
     ):
-        _ = ds_alleeg.raw
+        raw_alleeg = ds_alleeg.raw
     assert ds_alleeg.repair_trace is not None
     assert ds_alleeg.repair_trace.outcome is RepairOutcome.PARTIAL_SELECTION
     assert [r.rule_id for r in ds_alleeg.repair_trace.applied_rules] == [
         "eeglab_alleeg_first_dataset"
     ]
+    _assert_preserves_reference(
+        raw_alleeg, set_ref, rtol=EEGLAB_RTOL, atol=EEGLAB_ATOL, check_events=False
+    )
 
     ds_alleeg_fail = _make_eegdashraw(
-        alleeg_root,
+        codec_root,
         tmp_path,
         "sub-01/eeg/sub-01_task-rest_eeg.set",
         {"subject": "01", "task": "rest"},

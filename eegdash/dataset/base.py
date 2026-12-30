@@ -1630,7 +1630,9 @@ class EEGDashRaw(RawDataset):
                 issues=[f"Missing required CTF file(s): {', '.join(still_missing)}"],
             )
 
-    def _repair_current_channels_tsv(self) -> bool:
+    def _repair_current_channels_tsv(
+        self, *, trigger: str = "preflight_channels_tsv"
+    ) -> bool:
         """Never rewrite siblings absent from this record's sparse key map."""
         current = self.filecache.with_name(
             self.filecache.stem.rsplit("_", 1)[0] + "_channels.tsv"
@@ -1638,10 +1640,56 @@ class EEGDashRaw(RawDataset):
         eligible = {current} | {
             path for path in self._dep_paths if path.name.endswith("_channels.tsv")
         }
-        return _repair_channels_tsv(
+        repaired = _repair_channels_tsv(
             self.filecache.parent,
             protected=self._protected_cache_paths(),
             eligible=eligible,
+        )
+        if repaired:
+            record_active_repair(
+                "channels_tsv_repair",
+                trigger=trigger,
+                attempted=True,
+                applied=True,
+                outcome=RepairOutcome.FULL_RECOVERY,
+                before_summary={"parent": str(self.filecache.parent)},
+                after_summary={"repaired": True},
+            )
+        return repaired
+
+    def _repair_participants_tsv(
+        self, *, trigger: str = "preflight_participants_tsv"
+    ) -> bool:
+        """Align participants.tsv subject IDs with sub-* folders and trace it."""
+        repaired = _repair_participants_tsv_ids(
+            self.bids_root, protected=self._protected_cache_paths()
+        )
+        if repaired:
+            record_active_repair(
+                "participants_tsv_id_repair",
+                trigger=trigger,
+                attempted=True,
+                applied=True,
+                outcome=RepairOutcome.FULL_RECOVERY,
+                before_summary={"bids_root": str(self.bids_root)},
+                after_summary={"repaired": True},
+            )
+        return repaired
+
+    def _load_raw_direct_traced(
+        self,
+        trigger: str,
+        *,
+        before_summary: dict[str, Any] | None = None,
+    ) -> BaseRaw:
+        """Load via the direct MNE reader (bypassing MNE-BIDS) and trace it."""
+        return run_traced_repair(
+            "direct_reader_fallback",
+            partial(_load_raw_direct, self.filecache),
+            trigger=trigger,
+            success_outcome=RepairOutcome.PARTIAL_RECOVERY,
+            before_summary=before_summary or {},
+            after_summary_fn=_raw_trace_summary,
         )
 
     def _protected_cache_paths(self) -> set[Path]:
@@ -1651,6 +1699,8 @@ class EEGDashRaw(RawDataset):
 
     def _regenerate_vhdr_preflight(self, reason: str) -> None:
         """Attempt VHDR header regeneration from metadata or sibling and trace it."""
+        if self._repair_trace is not None and self.filecache.is_file():
+            self._repair_trace.compute_input_sha256(self.filecache)
         source = None
         if _generate_vhdr_from_metadata(self.filecache, self.record):
             source = "metadata"
@@ -1693,31 +1743,11 @@ class EEGDashRaw(RawDataset):
             try:
                 # Helper: Fix participants.tsv ID padding to match sub-* folder names
                 if self.bids_root and self.bids_root.exists():
-                    if _repair_participants_tsv_ids(
-                        self.bids_root, protected=self._protected_cache_paths()
-                    ):
-                        record_active_repair(
-                            "participants_tsv_id_repair",
-                            trigger="preflight_participants_tsv",
-                            attempted=True,
-                            applied=True,
-                            outcome=RepairOutcome.FULL_RECOVERY,
-                            before_summary={"bids_root": str(self.bids_root)},
-                            after_summary={"repaired": True},
-                        )
+                    self._repair_participants_tsv()
 
                 if self.filecache and self.filecache.parent.exists():
                     _warn_no_coordsystem(self.bidspath, self.record.get("dataset"))
-                    if self._repair_current_channels_tsv():
-                        record_active_repair(
-                            "channels_tsv_repair",
-                            trigger="preflight_channels_tsv",
-                            attempted=True,
-                            applied=True,
-                            outcome=RepairOutcome.FULL_RECOVERY,
-                            before_summary={"parent": str(self.filecache.parent)},
-                            after_summary={"repaired": True},
-                        )
+                    self._repair_current_channels_tsv()
 
                 # Helper: Handle VHDR files - generate if missing, repair if broken
                 if (
@@ -1881,7 +1911,7 @@ class EEGDashRaw(RawDataset):
                 trace.error = f"{type(exc).__name__}: {exc}"
                 raise
             finally:
-                trace.verify_original_integrity(self.filecache)
+                trace.snapshot_post_read_stat(self.filecache)
 
     def _fill_derived_positions(self) -> None:
         """Place iEEG channels MNE-BIDS left unpositioned, from their contacts.
@@ -2099,13 +2129,9 @@ class EEGDashRaw(RawDataset):
                 self._unsupported_bids_entities,
                 self.filecache,
             )
-            return run_traced_repair(
-                "direct_reader_fallback",
-                partial(_load_raw_direct, self.filecache),
-                trigger="unsupported_bids_entities",
-                success_outcome=RepairOutcome.PARTIAL_RECOVERY,
+            return self._load_raw_direct_traced(
+                "unsupported_bids_entities",
                 before_summary={"entities": dict(self._unsupported_bids_entities)},
-                after_summary_fn=_raw_trace_summary,
             )
 
         # mne_bids.read_raw_bids raises for .nwb ("allowed, but not yet
@@ -2153,7 +2179,9 @@ class EEGDashRaw(RawDataset):
                 # trials are concatenated, as in the TypeError branch below.
                 if 'RecordingType is "epoched"' in msg and self.filecache:
                     try:
-                        return _load_raw_direct(self.filecache)
+                        return self._load_raw_direct_traced(
+                            "recording_type_epoched", before_summary={"error": msg}
+                        )
                     except TypeError as direct_err:
                         if "number of trials is" not in str(direct_err):
                             raise
@@ -2188,7 +2216,10 @@ class EEGDashRaw(RawDataset):
                     # For supported formats, try direct MNE reader (bypasses BIDS)
                     if self.filecache:
                         try:
-                            return _load_raw_direct(self.filecache)
+                            return self._load_raw_direct_traced(
+                                "unrecoverable_runtime_error",
+                                before_summary={"error": msg},
+                            )
                         except Exception as direct_err:
                             logger.debug(
                                 "Direct reader fallback also failed: %s",
@@ -2243,7 +2274,10 @@ class EEGDashRaw(RawDataset):
                         except Exception as bids_err:
                             logger.debug("Partial BIDS read failed: %s", bids_err)
                         try:
-                            return _load_raw_direct(self.filecache)
+                            return self._load_raw_direct_traced(
+                                "split_fif_missing_continuation",
+                                before_summary={"error": msg},
+                            )
                         except Exception as fallback_error:
                             raise DataIntegrityError(
                                 message=(
@@ -2291,7 +2325,9 @@ class EEGDashRaw(RawDataset):
                         "FIFFV_COIL_NONE montage error — falling back to direct reader."
                     )
                     try:
-                        return _load_raw_direct(self.filecache)
+                        return self._load_raw_direct_traced(
+                            "fiffv_coil_none", before_summary={"error": msg}
+                        )
                     except Exception as fallback_error:
                         raise DataIntegrityError(
                             message=f"FIFFV_COIL_NONE and direct reader failed: {fallback_error}",
@@ -2305,7 +2341,9 @@ class EEGDashRaw(RawDataset):
 
                 # Malformed channels.tsv (empty or missing 'name' column)
                 if isinstance(first_error, KeyError) and first_error.args == ("name",):
-                    if self.filecache and self._repair_current_channels_tsv():
+                    if self.filecache and self._repair_current_channels_tsv(
+                        trigger="exception:KeyError"
+                    ):
                         logger.info("Repaired malformed channels.tsv, retrying load...")
                         try:
                             return self._read_raw_bids()
@@ -2378,7 +2416,10 @@ class EEGDashRaw(RawDataset):
                     # handles missing chanlocs and other sidecar issues.
                     if self.filecache:
                         try:
-                            return _load_raw_direct(self.filecache)
+                            return self._load_raw_direct_traced(
+                                f"exception:{type(first_error).__name__}",
+                                before_summary={"error": msg},
+                            )
                         except Exception as direct_err:
                             logger.debug(
                                 "Direct reader fallback also failed: %s",
@@ -2406,15 +2447,15 @@ class EEGDashRaw(RawDataset):
                         "scans.tsv path mismatch — falling back to direct reader."
                     )
                     try:
-                        return _load_raw_direct(self.filecache)
+                        return self._load_raw_direct_traced(
+                            "scans_tsv_path_mismatch", before_summary={"error": msg}
+                        )
                     except Exception as fallback_error:
                         raise fallback_error from first_error
 
                 # Subject/session ID mismatch between folders and participants.tsv
                 if "is not in list" in msg and self.bids_root:
-                    if _repair_participants_tsv_ids(
-                        self.bids_root, protected=self._protected_cache_paths()
-                    ):
+                    if self._repair_participants_tsv(trigger="retry_participants_tsv"):
                         logger.info(
                             "Repaired participants.tsv ID padding, retrying load..."
                         )
@@ -2426,7 +2467,9 @@ class EEGDashRaw(RawDataset):
                 # Invalid BIDS entity characters (hyphens/underscores in task, etc.)
                 if "Unallowed" in msg and self.filecache:
                     try:
-                        return _load_raw_direct(self.filecache)
+                        return self._load_raw_direct_traced(
+                            "unallowed_bids_entity", before_summary={"error": msg}
+                        )
                     except Exception as fallback_error:
                         raise fallback_error from first_error
 
@@ -2437,7 +2480,9 @@ class EEGDashRaw(RawDataset):
                         "falling back to direct MNE reader."
                     )
                     try:
-                        return _load_raw_direct(self.filecache)
+                        return self._load_raw_direct_traced(
+                            "non_numeric_run", before_summary={"error": msg}
+                        )
                     except Exception as fallback_error:
                         raise fallback_error from first_error
 
@@ -2450,7 +2495,9 @@ class EEGDashRaw(RawDataset):
                         msg,
                     )
                     try:
-                        return _load_raw_direct(self.filecache)
+                        return self._load_raw_direct_traced(
+                            "missing_sidecar_or_file", before_summary={"error": msg}
+                        )
                     except FileNotFoundError as fallback_error:
                         # Both MNE-BIDS and direct reader can't find a
                         # required file (e.g. .fdt missing from S3).
@@ -2469,7 +2516,17 @@ class EEGDashRaw(RawDataset):
                 # only hide events.tsv as a last resort.
                 try:
                     with _fix_negative_annotation_durations():
-                        return self._read_raw_bids()
+                        return run_traced_repair(
+                            "clamp_negative_annotation_durations",
+                            self._read_raw_bids,
+                            trigger="exception:AssertionError",
+                            success_outcome=RepairOutcome.PARTIAL_RECOVERY,
+                            before_summary={"error": str(first_error)},
+                            after_summary_fn=_raw_trace_summary,
+                            warnings=[
+                                "Clamped negative annotation duration(s) to 0.0 during BIDS read."
+                            ],
+                        )
                 except Exception:
                     pass
                 # Still failing — hide the events file and retry.
@@ -2513,7 +2570,10 @@ class EEGDashRaw(RawDataset):
                         "— falling back to direct reader."
                     )
                     try:
-                        return _load_raw_direct(self.filecache)
+                        return self._load_raw_direct_traced(
+                            "exception:IndexError",
+                            before_summary={"error": str(first_error)},
+                        )
                     except Exception as fallback_error:
                         raise fallback_error from first_error
 
@@ -2567,7 +2627,10 @@ class EEGDashRaw(RawDataset):
                 "coordsystem.json generation failed — falling back to direct reader."
             )
             try:
-                return _load_raw_direct(self.filecache)
+                return self._load_raw_direct_traced(
+                    "coordsystem_generation_failed",
+                    before_summary={"error": str(first_error)},
+                )
             except Exception as fallback_error:
                 raise fallback_error from first_error
         raise first_error

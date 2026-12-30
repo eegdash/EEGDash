@@ -8,10 +8,14 @@ traces to `EEGDashRaw` (`ds.repair_trace`) and EEGLAB reader fallbacks
 original recording bytes on disk.
 
 Each `RecordingRepairTrace` is keyed by `recording_id`, `recording_path`, and
-the pre-read SHA-256 digest (`input_sha256`), and verifies post-read byte
-integrity (`post_read_sha256`, `original_file_intact`). Active traces propagate
-through a thread- and async-safe `contextvars.ContextVar` (`trace_context`) so
-clean reads incur no extra repair work when no fallback triggers.
+the SHA-256 digest (`input_sha256`). On the hot path (`EEGDashRaw._ensure_raw`),
+only lightweight `os.stat` metadata (`st_size`, `st_mtime_ns`, `st_ino`) is
+captured before and after loading—performing **0 `sha256_file` calls** on clean
+reads—while `input_sha256` and `post_read_sha256` are computed lazily on demand
+in `compute_input_sha256()`, `verify_original_integrity()`, or `to_dict()` /
+`to_json()`. Active traces propagate through a thread- and async-safe
+`contextvars.ContextVar` (`trace_context`) so clean reads incur no extra repair
+work when no fallback triggers.
 
 ### Trace Outcomes (`RepairOutcome`)
 
@@ -42,15 +46,15 @@ All rules below are exercised across **Clean** (`outcome="unchanged"`),
 | `eeglab_drop_invalid_events` | `io/eeglab.py` | `partial_recovery` | Yes (`.set` untouched) | Signal (V), `sfreq`, `n_times`, channel order, 3D positions, all valid surviving events + timing | Clean / Damaged (empty & negative) / Irrecoverable |
 | `eeglab_truncated_salvage` | `io/eeglab.py` | `truncated` | Yes (`.set` untouched) | Complete leading `keep` samples (V), `sfreq`, channel order (no padding) | Clean / Damaged / Irrecoverable (0 samples & `eog=` refusal) |
 | `tail_crop_unreadable_samples` | `dataset/base.py` | `truncated` | Yes (`.set` & `.fdt` untouched) | Complete leading `keep` samples (V), `sfreq`, channel order (no padding) | Clean / Damaged / Irrecoverable (0 complete samples) |
-| `participants_tsv_id_repair` | `dataset/base.py` | `full_recovery` | Yes (primary recording untouched; annex-keyed TSVs skipped) | Signal (V), `sfreq`, `n_times`, channel order, 3D positions, events | Clean / Damaged / Irrecoverable (annex-protected) |
-| `channels_tsv_repair` | `dataset/base.py` | `full_recovery` | Yes (primary recording untouched; annex-keyed TSVs skipped) | Signal (V), `sfreq`, `n_times`, channel order, 3D positions, events | Clean / Damaged / Irrecoverable (annex-protected) |
+| `participants_tsv_id_repair` | `dataset/base.py` (preflight + retry) | `full_recovery` | Yes (primary recording untouched; annex-keyed TSVs skipped) | Signal (V), `sfreq`, `n_times`, channel order, 3D positions, events | Clean / Damaged (preflight & retry) / Irrecoverable (annex-protected) |
+| `channels_tsv_repair` | `dataset/base.py` (preflight + retry) | `full_recovery` | Yes (primary recording untouched; annex-keyed TSVs skipped) | Signal (V), `sfreq`, `n_times`, channel order, 3D positions, events | Clean / Damaged (preflight & retry) / Irrecoverable (annex-protected) |
 | `vhdr_header_regenerate` | `dataset/base.py` | `full_recovery` | Rewrites missing/corrupt non-annex `.vhdr` only; refuses annex placeholders | Signal (V), `sfreq`, `n_times`, channel order, 3D positions, events (sibling/metadata) | Clean / Damaged (sibling & metadata) / Irrecoverable (placeholder & no source) |
-| `clamp_negative_annotation_durations` | `dataset/base.py` | `partial_recovery` | Yes | Signal (V), `sfreq`, `n_times`, channel order, event onsets/labels (negative durations clamped to `0.0`) | Clean / Damaged / Irrecoverable |
-| `retry_without_events_tsv` | `dataset/base.py` | `partial_recovery` | Yes (sidecar untouched) | Signal (V), `sfreq`, `n_times`, channel order (malformed `events.tsv` skipped in memory) | Clean / Damaged / Irrecoverable |
-| `direct_reader_fallback` | `dataset/base.py` | `partial_recovery` | Yes | Signal (V), `sfreq`, `n_times`, channel order (BIDS sidecars not applied) | Clean / Damaged / Irrecoverable |
-| `eeglab_latin1_codec` | `dataset/base.py` | `full_recovery` | Yes | Signal (V), `sfreq`, `n_times`, channel order | Clean / Damaged / Irrecoverable |
-| `edf_latin1_encoding` | `dataset/base.py` | `full_recovery` | Yes | Signal (V), `sfreq`, `n_times`, channel order | Clean / Damaged / Irrecoverable |
-| `eeglab_alleeg_first_dataset` | `dataset/base.py` | `partial_selection` | Yes | First dataset signal (V), `sfreq`, `n_times`, channel order | Clean / Damaged / Irrecoverable |
+| `clamp_negative_annotation_durations` | `dataset/base.py` (BIDS retry + post-load) | `partial_recovery` | Yes | Signal (V), `sfreq`, `n_times`, channel order, 3D positions, event onsets/labels (negative durations clamped to `0.0`) | Clean / Damaged (end-to-end EEGLAB `.set` & post-load) / Irrecoverable |
+| `retry_without_events_tsv` | `dataset/base.py` | `partial_recovery` | Yes (sidecar untouched) | Signal (V), `sfreq`, `n_times`, channel order (malformed `events.tsv` skipped in memory) | Clean / Damaged (injected `AssertionError`) / Irrecoverable |
+| `direct_reader_fallback` | `dataset/base.py` (centralized `_load_raw_direct_traced`) | `partial_recovery` | Yes | Signal (V), `sfreq`, `n_times`, channel order (BIDS sidecars not applied) | Clean / Damaged (7 fallback triggers) / Irrecoverable (missing `.eeg`) |
+| `eeglab_latin1_codec` | `dataset/base.py` | `full_recovery` | Yes | Signal (V), `sfreq`, `n_times`, channel order | Clean / Damaged (injected `TypeError` on real `.set`) / Irrecoverable |
+| `edf_latin1_encoding` | `dataset/base.py` | `full_recovery` | Yes | Signal (V), `sfreq`, `n_times`, channel order | Clean / Damaged (injected decode error on real `.edf`) / Irrecoverable |
+| `eeglab_alleeg_first_dataset` | `dataset/base.py` | `partial_selection` | Yes | First dataset signal (V), `sfreq`, `n_times`, channel order | Clean / Damaged (injected `NotImplementedError` on `.set`) / Irrecoverable |
 
 ### Per-Rule Rollup Totals Schema
 

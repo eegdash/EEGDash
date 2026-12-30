@@ -13,11 +13,16 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from eegdash.api import _CATALOG_SEARCH_FIELDS, EEGDash
-from eegdash.http_api_client import (
-    EEGDashAPIClient,
+from eegdash.bids_metadata import (
+    _OP_NOT_IN,
+    _check_constraint_conflict,
+    _literal_value_set,
     _merge_clause,
+    build_query_from_kwargs,
+    merge_query,
     normalize_regex_query,
 )
+from eegdash.http_api_client import EEGDashAPIClient
 
 
 def _resp(payload, status_code=200):
@@ -89,10 +94,18 @@ def client_and_session():
             {"$nor": [{"task": re.compile("artifact", re.IGNORECASE)}]},
             {"$nor": [{"task": {"$regex": "artifact", "$options": "i"}}]},
         ),
-        # Plain $in without regex is untouched.
+        # Plain $in, $all, and nested $in without regex are untouched.
         (
             {"task": {"$in": ["rest", "sleep"]}},
             {"task": {"$in": ["rest", "sleep"]}},
+        ),
+        (
+            {"tags": {"$all": ["eeg", "rest"]}},
+            {"tags": {"$all": ["eeg", "rest"]}},
+        ),
+        (
+            {"task": {"$not": {"$in": ["rest", "sleep"]}}},
+            {"task": {"$not": {"$in": ["rest", "sleep"]}}},
         ),
         # Single pattern inside $in collapses to direct field regex.
         (
@@ -111,6 +124,44 @@ def client_and_session():
                     {"task": {"$regex": "rest", "$options": "i"}},
                     {"task": "sleep"},
                 ],
+            },
+        ),
+        # Field-level not-in with patterns expands to $nor.
+        (
+            {"task": {_OP_NOT_IN: [re.compile("rest", re.IGNORECASE), "sleep"]}},
+            {
+                "$nor": [
+                    {"task": {"$regex": "rest", "$options": "i"}},
+                    {"task": "sleep"},
+                ]
+            },
+        ),
+        # Field-level not-in preserves sibling operators on the same field.
+        (
+            {
+                "task": {
+                    _OP_NOT_IN: [re.compile("artifact", re.IGNORECASE)],
+                    "$ne": "bad",
+                }
+            },
+            {
+                "task": {"$ne": "bad"},
+                "$nor": [{"task": {"$regex": "artifact", "$options": "i"}}],
+            },
+        ),
+        # Simultaneous $in and not-in with patterns on one field compose under $and.
+        (
+            {
+                "task": {
+                    "$in": [re.compile("rest", re.IGNORECASE)],
+                    _OP_NOT_IN: [re.compile("bad", re.IGNORECASE)],
+                }
+            },
+            {
+                "$and": [
+                    {"task": {"$regex": "rest", "$options": "i"}},
+                    {"$nor": [{"task": {"$regex": "bad", "$options": "i"}}]},
+                ]
             },
         ),
         # Sibling operator on same field is preserved alongside $in expansion.
@@ -189,10 +240,93 @@ def test_normalize_regex_query_rejects_invalid_patterns(bad_pattern, match):
         normalize_regex_query({"task": bad_pattern})
 
 
+@pytest.mark.parametrize(
+    "bad_query,match",
+    [
+        ({"tags": {"$all": [re.compile("a")]}}, r"Operator '\$all'"),
+        (
+            {"task": {"$not": {"$in": [re.compile("rest")]}}},
+            r"Nested operator '\$in'",
+        ),
+        (
+            {"task": {"$not": {_OP_NOT_IN: [re.compile("rest")]}}},
+            r"Nested operator",
+        ),
+        (
+            {"tasks": {"$elemMatch": {"$in": [re.compile("rest")]}}},
+            r"Nested operator '\$in'",
+        ),
+        (
+            {"tasks": {"$elemMatch": {"$all": [re.compile("a")]}}},
+            r"Nested operator '\$all'",
+        ),
+    ],
+)
+def test_normalize_regex_query_rejects_unsupported_pattern_containers(bad_query, match):
+    with pytest.raises(ValueError, match=match):
+        normalize_regex_query(bad_query)
+
+
 def test_merge_clause_handles_multi_key_and_existing_and():
     target = {"$and": [{"a": 1}]}
     _merge_clause(target, {"b": 2, "c": 3})
     assert target == {"$and": [{"a": 1}, {"b": 2, "c": 3}]}
+
+
+def test_build_query_from_kwargs_shares_pattern_validation_and_list_expansion():
+    assert build_query_from_kwargs(task=[re.compile("rest", re.IGNORECASE)]) == {
+        "task": {"$regex": "rest", "$options": "i"}
+    }
+    assert build_query_from_kwargs(
+        dataset="ds002718", task=[re.compile("rest", re.IGNORECASE), "sleep"]
+    ) == {
+        "dataset": "ds002718",
+        "$or": [
+            {"task": {"$regex": "rest", "$options": "i"}},
+            {"task": "sleep"},
+        ],
+    }
+    with pytest.raises(ValueError, match="Unsupported regex flag"):
+        build_query_from_kwargs(task=re.compile("rest", re.VERBOSE))
+    with pytest.raises(ValueError, match="strings, not bytes"):
+        build_query_from_kwargs(task=re.compile(b"rest"))
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("rest", {"rest"}),
+        ({"$in": ["rest", "sleep"]}, {"rest", "sleep"}),
+        (re.compile("rest"), None),
+        ({"$regex": "rest"}, None),
+        ({"$in": [{"$regex": "rest"}]}, None),
+        ({"$in": ["rest"], "$ne": "bad"}, None),
+        (["rest"], None),
+    ],
+)
+def test_literal_value_set_classifies_literals_vs_operators(value, expected):
+    assert _literal_value_set(value) == expected
+
+
+def test_check_constraint_conflict_skips_regex_key_but_enforces_literal_keys():
+    # Direct helper: None or regex skips without raising.
+    _check_constraint_conflict({"task": None}, {"task": "rest"}, "task")
+    _check_constraint_conflict(
+        {"task": {"$regex": "rest", "$options": "i"}}, {"task": "rest"}, "task"
+    )
+    # Per-key check in merge_query: regex on task MUST NOT mask conflict on dataset.
+    with pytest.raises(ValueError, match="Conflicting constraints for 'dataset'"):
+        merge_query(
+            {"dataset": "ds1", "task": re.compile("rest", re.IGNORECASE)},
+            dataset="ds2",
+            task="rest",
+        )
+    with pytest.raises(ValueError, match="Conflicting constraints for 'dataset'"):
+        merge_query(
+            {"dataset": "ds1", "task": {"$regex": "rest", "$options": "i"}},
+            dataset="ds2",
+            task="rest",
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -355,6 +489,12 @@ def test_find_still_rejects_conflicting_plain_scalar_constraints(mocked_eegdash)
     eeg, _ = mocked_eegdash
     with pytest.raises(ValueError, match="Conflicting constraints"):
         eeg.find({"subject": "01"}, subject="02")
+    with pytest.raises(ValueError, match="Conflicting constraints for 'dataset'"):
+        eeg.find(
+            {"dataset": "ds1", "task": re.compile("rest", re.IGNORECASE)},
+            dataset="ds2",
+            task="rest",
+        )
 
 
 @pytest.mark.parametrize(
@@ -422,18 +562,20 @@ def test_search_datasets_supports_compiled_regex_across_alias_fields(mocked_eegd
     assert sent_query["modality"] == {"$regex": "eeg", "$options": "i"}
     assert sent_query["task"] == {"$regex": "rest", "$options": "i"}
     assert sent_query["license"] == {"$regex": "^CC", "$options": "i"}
-    # First multi-path regex (clinical_group) sits at $or; second (source) moves into $and.
-    assert sent_query["$or"] == [
-        {"clinical.group": {"$regex": "adhd", "$options": "i"}},
-        {"clinical_group": {"$regex": "adhd", "$options": "i"}},
-    ]
+    # Both multi-path regexes collect under $and, matching string-filter behavior.
     assert sent_query["$and"] == [
+        {
+            "$or": [
+                {"clinical.group": {"$regex": "adhd", "$options": "i"}},
+                {"clinical_group": {"$regex": "adhd", "$options": "i"}},
+            ]
+        },
         {
             "$or": [
                 {"source": {"$regex": "openneuro|nemar", "$options": "i"}},
                 {"provider": {"$regex": "openneuro|nemar", "$options": "i"}},
             ]
-        }
+        },
     ]
 
 

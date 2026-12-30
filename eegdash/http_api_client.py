@@ -5,131 +5,18 @@
 
 import json
 import os
-import re
-from collections.abc import Mapping
 from typing import Any
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from .bids_metadata import normalize_regex_query
 from .dataset._source_inference import nemar_twin_of
-from .nemar_backend import NemarMetadataClient
 
 DEFAULT_API_URL = "https://data.eegdash.org"
 # Retry on 429 (Too Many Requests) and standard server errors
 _RETRY = Retry(total=5, status_forcelist=[429, 500, 502, 503, 504], backoff_factor=1.0)
-# The EEGDash REST API accepts only MongoDB $options i, m, s.
-_SUPPORTED_REGEX_FLAGS: tuple[tuple[re.RegexFlag, str], ...] = (
-    (re.IGNORECASE, "i"),
-    (re.MULTILINE, "m"),
-    (re.DOTALL, "s"),
-)
-_ALLOWED_REGEX_FLAG_MASK: int = re.UNICODE | re.IGNORECASE | re.MULTILINE | re.DOTALL
-
-
-def _pattern_to_mongo(pattern: re.Pattern[Any]) -> dict[str, str]:
-    """Convert a compiled :class:`re.Pattern` to a MongoDB ``$regex`` dict.
-
-    Validates that *pattern* is a non-empty ``str`` and uses only flags
-    supported by the EEGDash API server (``re.IGNORECASE``, ``re.MULTILINE``,
-    ``re.DOTALL``).
-    """
-    if not isinstance(pattern.pattern, str):
-        raise ValueError("Regex query patterns must be strings, not bytes.")
-    if not pattern.pattern:
-        raise ValueError("Received an empty regex pattern in query.")
-    unsupported = pattern.flags & ~_ALLOWED_REGEX_FLAG_MASK
-    if unsupported:
-        raise ValueError(
-            f"Unsupported regex flag(s) {re.RegexFlag(unsupported)!r} for "
-            f"pattern {pattern.pattern!r}. EEGDash queries support only "
-            "re.IGNORECASE, re.MULTILINE, and re.DOTALL."
-        )
-    clause: dict[str, str] = {"$regex": pattern.pattern}
-    options = "".join(
-        flag for bit, flag in _SUPPORTED_REGEX_FLAGS if pattern.flags & bit
-    )
-    if options:
-        clause["$options"] = options
-    return clause
-
-
-def _merge_clause(target: dict[str, Any], clause: dict[str, Any]) -> None:
-    """Merge *clause* into *target*, moving colliding keys under ``$and``."""
-    if len(clause) == 1:
-        key, value = next(iter(clause.items()))
-        if key not in target and key != "$and":
-            target[key] = value
-            return
-    target["$and"] = [*target.get("$and", []), clause]
-
-
-def _normalize_value(value: Any) -> Any:
-    """Recursively normalize ``re.Pattern`` instances inside a query value."""
-    if isinstance(value, re.Pattern):
-        return _pattern_to_mongo(value)
-    if isinstance(value, Mapping):
-        return _normalize_mapping(value)
-    if isinstance(value, (list, tuple)):
-        return [_normalize_value(item) for item in value]
-    return value
-
-
-def _expand_pattern_membership(
-    field: str, operator_map: Mapping[str, Any]
-) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Rewrite ``$in`` lists containing ``re.Pattern`` into ``$or`` clauses.
-
-    JSON MongoDB queries cannot place ``{"$regex": ...}`` objects inside
-    ``$in``. Expanding them to ``$or`` preserves exact matching semantics while
-    keeping sibling operators on *field* intact.
-    """
-    remaining: dict[str, Any] = {}
-    extra: list[dict[str, Any]] = []
-    for op, operand in operator_map.items():
-        if (
-            op == "$in"
-            and isinstance(operand, (list, tuple, set))
-            and any(isinstance(item, re.Pattern) for item in operand)
-        ):
-            branches = [{field: _normalize_value(item)} for item in operand]
-            extra.append(branches[0] if len(branches) == 1 else {"$or": branches})
-        else:
-            remaining[op] = _normalize_value(operand)
-    return remaining, extra
-
-
-def _normalize_mapping(mapping: Mapping[str, Any]) -> dict[str, Any]:
-    """Return a copy of *mapping* with nested ``re.Pattern`` values normalized."""
-    out: dict[str, Any] = {}
-    extra_clauses: list[dict[str, Any]] = []
-    for key, value in mapping.items():
-        if not key.startswith("$") and isinstance(value, Mapping):
-            remaining, expanded = _expand_pattern_membership(key, value)
-            if remaining or not expanded:
-                out[key] = remaining
-            extra_clauses.extend(expanded)
-        else:
-            out[key] = _normalize_value(value)
-    if len(extra_clauses) == 1:
-        _merge_clause(out, extra_clauses[0])
-    elif extra_clauses:
-        out["$and"] = [*out.get("$and", []), *extra_clauses]
-    return out
-
-
-def normalize_regex_query(query: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """Return a JSON-serializable copy of *query* with ``re.Pattern`` normalized.
-
-    Recursively converts compiled :class:`re.Pattern` values anywhere in *query*
-    (top-level fields, nested operators such as ``$and``/``$or``/``$nor``/
-    ``$not``/``$elemMatch``, and ``$in`` lists) into MongoDB
-    ``$regex`` clauses accepted by the EEGDash REST API. Never mutates *query*.
-    """
-    if query is None or not isinstance(query, Mapping):
-        return query  # type: ignore[return-value]
-    return _normalize_mapping(query)
 
 
 def _nemar_twin(dataset_id: Any) -> str | None:
@@ -387,6 +274,8 @@ def get_client(
     if backend == "nemar":
         if api_url is not None or database != "eegdash" or auth_token is not None:
             raise ValueError("NEMAR does not support EEGDash URL/database/auth options")
+        from .nemar_backend import NemarMetadataClient  # noqa: PLC0415
+
         return NemarMetadataClient()
     if backend != "eegdash":
         raise ValueError(f"Unknown EEGDash backend: {backend!r}")

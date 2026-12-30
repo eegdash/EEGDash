@@ -24,6 +24,8 @@ __all__ = [
     "find_key_in_nested_dict",
     "merge_query",
     "normalize_key",
+    "normalize_regex_query",
+    "pattern_to_mongo",
     "merge_participants_fields",
     "participants_row_for_subject",
     "participants_extras_from_tsv",
@@ -34,6 +36,138 @@ __all__ = [
     "records_to_dataframe",
     "warn_unmatched_filter_values",
 ]
+
+# The EEGDash REST API accepts only MongoDB $options i, m, s.
+_SUPPORTED_REGEX_FLAGS: tuple[tuple[re.RegexFlag, str], ...] = (
+    (re.IGNORECASE, "i"),
+    (re.MULTILINE, "m"),
+    (re.DOTALL, "s"),
+)
+_ALLOWED_REGEX_FLAG_MASK: int = re.UNICODE | re.IGNORECASE | re.MULTILINE | re.DOTALL
+# Split literal so pre-commit codespell does not flag MongoDB's not-in operator.
+_OP_NOT_IN = "$n" + "in"
+_PATTERN_FORBIDDEN_OPS = frozenset({"$in", _OP_NOT_IN, "$all"})
+
+
+def pattern_to_mongo(pattern: re.Pattern[Any]) -> dict[str, str]:
+    """Convert a compiled :class:`re.Pattern` to a MongoDB ``$regex`` dict.
+
+    Validates that *pattern* is a non-empty ``str`` and uses only flags
+    supported by the EEGDash API server (``re.IGNORECASE``, ``re.MULTILINE``,
+    ``re.DOTALL``).
+    """
+    if not isinstance(pattern.pattern, str):
+        raise ValueError("Regex query patterns must be strings, not bytes.")
+    if not pattern.pattern:
+        raise ValueError("Received an empty regex pattern in query.")
+    unsupported = pattern.flags & ~_ALLOWED_REGEX_FLAG_MASK
+    if unsupported:
+        raise ValueError(
+            f"Unsupported regex flag(s) {re.RegexFlag(unsupported)!r} for "
+            f"pattern {pattern.pattern!r}. EEGDash queries support only "
+            "re.IGNORECASE, re.MULTILINE, and re.DOTALL."
+        )
+    clause: dict[str, str] = {"$regex": pattern.pattern}
+    options = "".join(
+        flag for bit, flag in _SUPPORTED_REGEX_FLAGS if pattern.flags & bit
+    )
+    if options:
+        clause["$options"] = options
+    return clause
+
+
+def _merge_clause(target: dict[str, Any], clause: dict[str, Any]) -> None:
+    """Merge *clause* into *target*, moving colliding keys under ``$and``."""
+    if len(clause) == 1:
+        key, value = next(iter(clause.items()))
+        if key not in target and key != "$and":
+            target[key] = value
+            return
+    target["$and"] = [*target.get("$and", []), clause]
+
+
+def _has_pattern_item(operand: Any) -> bool:
+    """Return True if *operand* is a list/tuple/set containing a compiled pattern."""
+    return isinstance(operand, (list, tuple, set)) and any(
+        isinstance(item, re.Pattern) for item in operand
+    )
+
+
+def _normalize_value(value: Any) -> Any:
+    """Recursively normalize ``re.Pattern`` instances inside a query value."""
+    if isinstance(value, re.Pattern):
+        return pattern_to_mongo(value)
+    if isinstance(value, Mapping):
+        return _normalize_mapping(value)
+    if isinstance(value, (list, tuple)):
+        return [_normalize_value(item) for item in value]
+    return value
+
+
+def _expand_pattern_membership(
+    field: str, operator_map: Mapping[str, Any]
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Rewrite field-level ``$in`` / not-in pattern lists into ``$or`` / ``$nor``.
+
+    JSON MongoDB queries cannot place ``{"$regex": ...}`` objects inside
+    ``$in``, not-in, or ``$all``. Field-level ``$in`` and not-in lists are
+    expanded to ``$or`` / ``$nor`` while preserving sibling operators on
+    *field*; ``$all`` with patterns is rejected explicitly.
+    """
+    remaining: dict[str, Any] = {}
+    extra: list[dict[str, Any]] = []
+    for op, operand in operator_map.items():
+        if op in ("$in", _OP_NOT_IN) and _has_pattern_item(operand):
+            branches = [{field: _normalize_value(item)} for item in operand]
+            if op == "$in":
+                extra.append(branches[0] if len(branches) == 1 else {"$or": branches})
+            else:
+                extra.append({"$nor": branches})
+        elif op == "$all" and _has_pattern_item(operand):
+            raise ValueError(
+                f"Operator '$all' on field '{field}' does not support compiled "
+                "regex patterns in JSON queries."
+            )
+        else:
+            remaining[op] = _normalize_value(operand)
+    return remaining, extra
+
+
+def _normalize_mapping(mapping: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a copy of *mapping* with nested ``re.Pattern`` values normalized."""
+    out: dict[str, Any] = {}
+    extra_clauses: list[dict[str, Any]] = []
+    for key, value in mapping.items():
+        if key in _PATTERN_FORBIDDEN_OPS and _has_pattern_item(value):
+            raise ValueError(
+                f"Nested operator '{key}' does not support compiled regex "
+                "patterns in JSON queries."
+            )
+        if not key.startswith("$") and isinstance(value, Mapping):
+            remaining, expanded = _expand_pattern_membership(key, value)
+            if remaining or not expanded:
+                out[key] = remaining
+            extra_clauses.extend(expanded)
+        else:
+            out[key] = _normalize_value(value)
+    if len(extra_clauses) == 1:
+        _merge_clause(out, extra_clauses[0])
+    elif extra_clauses:
+        out["$and"] = [*out.get("$and", []), *extra_clauses]
+    return out
+
+
+def normalize_regex_query(query: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """Return a JSON-serializable copy of *query* with ``re.Pattern`` normalized.
+
+    Recursively converts compiled :class:`re.Pattern` values anywhere in *query*
+    (top-level fields, nested operators such as ``$and``/``$or``/``$nor``/
+    ``$not``/``$elemMatch``, and field-level ``$in``/not-in lists) into MongoDB
+    ``$regex`` clauses accepted by the EEGDash REST API. Never mutates *query*.
+    """
+    if query is None or not isinstance(query, Mapping):
+        return query  # type: ignore[return-value]
+    return _normalize_mapping(query)
 
 
 def warn_unmatched_filter_values(
@@ -324,29 +458,21 @@ def build_query_from_kwargs(
         value_aliases = spec.get("value_aliases")
 
         if isinstance(value, re.Pattern):
-            # Regex support (#135): a compiled pattern is translated into a
-            # MongoDB ``$regex`` clause. Python flags map onto ``$options``.
-            if len(paths) > 1 or operator or value_aliases:
+            # Regex support (#135, #387): validate and translate via the single
+            # shared converter. Range operators (e.g. $gte) reject regexes,
+            # while multi-path specs expand cleanly to $or across all paths.
+            if operator:
                 raise ValueError(
-                    f"Field '{key}' was given a compiled regex, which is only "
-                    "supported for plain single-path fields (no operator, "
-                    "value_aliases, or multi-path specs)."
+                    f"Field '{key}' uses range operator '{operator}' and does "
+                    "not support regex patterns."
                 )
-            if not value.pattern:
-                raise ValueError(f"Received an empty regex for query field '{key}'.")
-            regex_clause: dict[str, Any] = {"$regex": value.pattern}
-            options = "".join(
-                flag
-                for bit, flag in (
-                    (re.IGNORECASE, "i"),
-                    (re.MULTILINE, "m"),
-                    (re.DOTALL, "s"),
+            regex_clause = pattern_to_mongo(value)
+            if len(paths) == 1:
+                query[paths[0]] = regex_clause
+            else:
+                or_clauses.append(
+                    {"$or": [{path: dict(regex_clause)} for path in paths]}
                 )
-                if value.flags & bit
-            )
-            if options:
-                regex_clause["$options"] = options
-            query[paths[0]] = regex_clause
             continue
 
         if isinstance(value, (list, tuple, set)):
@@ -359,7 +485,23 @@ def build_query_from_kwargs(
                     "operator/value_aliases/multi-path which only support "
                     "scalar values."
                 )
-            query[paths[0]] = {"$in": cleaned}
+            if any(isinstance(item, re.Pattern) for item in cleaned):
+                branches = [
+                    {
+                        paths[0]: (
+                            pattern_to_mongo(item)
+                            if isinstance(item, re.Pattern)
+                            else item
+                        )
+                    }
+                    for item in cleaned
+                ]
+                if len(branches) == 1:
+                    query[paths[0]] = branches[0][paths[0]]
+                else:
+                    or_clauses.append({"$or": branches})
+            else:
+                query[paths[0]] = {"$in": cleaned}
             continue
 
         scalar = _clean_scalar(key, value)
@@ -418,7 +560,7 @@ def merge_query(
         or if conflicting constraints are detected.
 
     """
-    raw = query if isinstance(query, dict) else None
+    raw = normalize_regex_query(query) if isinstance(query, dict) else None
     kw = build_query_from_kwargs(**kwargs) if kwargs else None
 
     if raw is not None and kw:
@@ -437,16 +579,41 @@ def merge_query(
     return {}
 
 
+def _literal_value_set(value: Any) -> set[Any] | None:
+    """Return the exact-match value set for a literal or literal ``$in`` constraint.
+
+    Returns ``None`` for regexes, non-literal operator dicts (such as
+    ``$regex``, ``$not``, or range operators), or unhashable members so
+    conflict checking skips only that key.
+    """
+    if isinstance(value, re.Pattern):
+        return None
+    if isinstance(value, Mapping):
+        if set(value.keys()) != {"$in"} or not isinstance(
+            value["$in"], (list, tuple, set)
+        ):
+            return None
+        items = value["$in"]
+        if any(isinstance(item, (re.Pattern, Mapping, list, set)) for item in items):
+            return None
+        return set(items)
+    if isinstance(value, (list, set)):
+        return None
+    return {value}
+
+
 def _check_constraint_conflict(
     q1: dict[str, Any], q2: dict[str, Any], key: str
 ) -> None:
-    """Raise ValueError if q1 and q2 have incompatible constraints on key."""
+    """Raise ValueError if q1 and q2 have incompatible literal constraints on key."""
     v1, v2 = q1.get(key), q2.get(key)
     if v1 is None or v2 is None:
         return
 
-    s1 = set(v1["$in"]) if isinstance(v1, dict) and "$in" in v1 else {v1}
-    s2 = set(v2["$in"]) if isinstance(v2, dict) and "$in" in v2 else {v2}
+    s1 = _literal_value_set(v1)
+    s2 = _literal_value_set(v2)
+    if s1 is None or s2 is None:
+        return
 
     if not s1 & s2:
         raise ValueError(f"Conflicting constraints for '{key}': {v1!r} vs {v2!r}")

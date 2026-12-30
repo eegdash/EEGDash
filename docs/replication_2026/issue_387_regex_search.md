@@ -12,14 +12,16 @@ Prior to this change, compiled `re.Pattern` filters were only translated to Mong
 
 ## Design (One Path Per Operation)
 
-- **`eegdash/http_api_client.py` (`normalize_regex_query`)**: Single pure, non-mutating recursive normalizer shared by `EEGDashAPIClient._get` / `update_many` and all `EEGDash` query methods:
+- **`eegdash/bids_metadata.py` (`pattern_to_mongo`, `normalize_regex_query`, `build_query_from_kwargs`, `merge_query`)**: Single canonical query-building and regex-normalization path shared by `EEGDash`, `EEGDashAPIClient`, and `EEGDashDataset`:
   - Converts every `re.Pattern` to `{"$regex": pattern}` (+ `"$options"` from `re.IGNORECASE` → `i`, `re.MULTILINE` → `m`, `re.DOTALL` → `s`).
-  - Raises `ValueError` on empty patterns, `bytes` patterns, or unsupported flags (`re.VERBOSE`, `re.ASCII`, `re.LOCALE`).
-  - Rewrites field-level `$in` lists containing any `re.Pattern` into `$or` (or direct field regex for single-pattern `$in`), preserving sibling operators and existing `$or` / `$and` clauses without mutating caller dicts or lists.
-- **`eegdash/api.py` (`_prepare_query`, `find_datasets`, `search_datasets`)**:
-  - Routes `find`, `count`, `find_one`, `exists`, and `update_field` through `_prepare_query` (validating kwarg pattern flags up front, combining overlapping regex constraints with `$and`, and normalizing via `normalize_regex_query`).
-  - Normalizes `find_datasets(query, ...)` via `normalize_regex_query`.
-  - Extends `search_datasets` to support compiled `re.Pattern` on `modality`, `task`, `clinical_group`, `source`, and `license`, plus an optional `query: str | re.Pattern | None` argument mirroring the website search palette fields (`dataset_id`, `name`, `computed_title`, `tasks`, `task`, `recording_modality`, `tags.pathology`, `tags.modality`, `tags.type`).
+  - Raises `ValueError` on empty patterns, `bytes` patterns, unsupported flags (`re.VERBOSE`, `re.ASCII`, `re.LOCALE`), and unsupported nested/array pattern containers (`$all`, or nested `$in`/not-in inside `$not`/`$elemMatch`).
+  - Rewrites field-level `$in` / not-in lists containing any `re.Pattern` into `$or` / `$nor` (or direct field regex for single-pattern `$in`), preserving sibling operators and existing `$or` / `$and` clauses without mutating caller dicts or lists.
+  - Supports multi-path `field_spec` regex filters in `build_query_from_kwargs` (rejecting only range `operator` fields) and performs per-key conflict checking in `merge_query` so regexes on one field never mask conflicting literal constraints on another.
+- **`eegdash/http_api_client.py`**: Re-exports and invokes `normalize_regex_query` on `_get` and `update_many` so direct client calls also serialize `re.Pattern` safely.
+- **`eegdash/api.py` (`find_datasets`, `search_datasets`)**:
+  - `find`, `count`, `find_one`, `exists`, and `update_field` delegate directly to `merge_query`.
+  - `find_datasets(query, ...)` normalizes `query` via `normalize_regex_query`.
+  - `search_datasets` supports compiled `re.Pattern` on `modality`, `task`, `clinical_group`, `source`, and `license` via `build_query_from_kwargs`, plus an optional `query: str | re.Pattern | None` argument mirroring the website search palette fields (`dataset_id`, `name`, `computed_title`, `tasks`, `task`, `recording_modality`, `tags.pathology`, `tags.modality`, `tags.type`).
 
 ## Before / After Live API Verification
 

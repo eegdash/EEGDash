@@ -14,8 +14,11 @@ from collections.abc import Mapping
 from typing import Any
 
 from .bids_metadata import (
+    _merge_clause,
     build_query_from_kwargs,
     merge_query,
+    normalize_regex_query,
+    pattern_to_mongo,
     records_to_dataframe,
     warn_unmatched_filter_values,
 )
@@ -25,12 +28,7 @@ from .const import (
     DATASET_QUERY_FIELD_SPEC,
     DATASET_SUMMARY_COLUMNS,
 )
-from .http_api_client import (
-    _merge_clause,
-    _pattern_to_mongo,
-    get_client,
-    normalize_regex_query,
-)
+from .http_api_client import get_client
 
 # Dataset catalog fields searched by the website search palette (eegdash-search.js).
 _CATALOG_SEARCH_FIELDS: tuple[str, ...] = (
@@ -46,56 +44,10 @@ _CATALOG_SEARCH_FIELDS: tuple[str, ...] = (
 )
 
 
-def _validate_kwarg_patterns(kwargs: Mapping[str, Any]) -> None:
-    """Validate compiled regex flags/patterns in keyword filters up front."""
-    for value in kwargs.values():
-        if isinstance(value, re.Pattern):
-            _pattern_to_mongo(value)
-        elif isinstance(value, (list, tuple, set)):
-            for item in value:
-                if isinstance(item, re.Pattern):
-                    _pattern_to_mongo(item)
-
-
-def _value_has_regex(value: Any) -> bool:
-    """Return True when *value* contains a compiled pattern or ``$regex``/``$not``."""
-    if isinstance(value, re.Pattern):
-        return True
-    if isinstance(value, (list, tuple, set)):
-        return any(isinstance(item, re.Pattern) for item in value)
-    if isinstance(value, Mapping):
-        return "$regex" in value or "$not" in value
-    return False
-
-
-def _prepare_query(
-    query: dict[str, Any] | None,
-    *,
-    require_query: bool,
-    **kwargs: Any,
-) -> dict[str, Any]:
-    """Merge and regex-normalize a positional query dict and keyword filters."""
-    _validate_kwarg_patterns(kwargs)
-    if isinstance(query, Mapping) and kwargs:
-        shared = set(query.keys()) & set(kwargs.keys())
-        if any(
-            _value_has_regex(query[k]) or _value_has_regex(kwargs[k]) for k in shared
-        ):
-            kw_query = merge_query(None, require_query=require_query, **kwargs)
-            return {
-                "$and": [
-                    normalize_regex_query(query),
-                    normalize_regex_query(kw_query),
-                ]
-            }
-    merged = merge_query(query, require_query=require_query, **kwargs)
-    return normalize_regex_query(merged) or {}
-
-
 def _build_catalog_search_clause(query: str | re.Pattern[str]) -> dict[str, Any]:
     """Build a webpage-mirroring ``$or`` regex clause across catalog fields."""
     if isinstance(query, re.Pattern):
-        regex_clause = _pattern_to_mongo(query)
+        regex_clause = pattern_to_mongo(query)
     elif isinstance(query, str):
         cleaned = query.strip()
         if not cleaned:
@@ -106,21 +58,6 @@ def _build_catalog_search_clause(query: str | re.Pattern[str]) -> dict[str, Any]
             "search_datasets query must be a string, compiled re.Pattern, or None."
         )
     return {"$or": [{field: dict(regex_clause)} for field in _CATALOG_SEARCH_FIELDS]}
-
-
-def _build_dataset_regex_clause(key: str, pattern: re.Pattern[str]) -> dict[str, Any]:
-    """Convert a compiled regex for a ``search_datasets`` filter into a Mongo clause."""
-    spec = DATASET_QUERY_FIELD_SPEC.get(key, {})
-    if spec.get("operator"):
-        raise ValueError(
-            f"Field '{key}' uses range operator '{spec['operator']}' and does not "
-            "support regex patterns."
-        )
-    regex_clause = _pattern_to_mongo(pattern)
-    paths = list(spec.get("paths") or [key])
-    if len(paths) == 1:
-        return {paths[0]: regex_clause}
-    return {"$or": [{path: dict(regex_clause)} for path in paths]}
 
 
 class EEGDash:
@@ -278,20 +215,15 @@ class EEGDash:
             "n_subjects_min": n_subjects_min,
         }
         kw = {k: v for k, v in kw.items() if v is not None}
-        regex_kw = {k: v for k, v in kw.items() if isinstance(v, re.Pattern)}
-        plain_kw = {k: v for k, v in kw.items() if not isinstance(v, re.Pattern)}
-
         mongo_query: dict[str, Any] = (
             build_query_from_kwargs(
                 allowed_fields=DATASET_QUERY_ALLOWED,
                 field_spec=DATASET_QUERY_FIELD_SPEC,
-                **plain_kw,
+                **kw,
             )
-            if plain_kw
+            if kw
             else {}
         )
-        for key, pattern in regex_kw.items():
-            _merge_clause(mongo_query, _build_dataset_regex_clause(key, pattern))
         if query is not None:
             _merge_clause(mongo_query, _build_catalog_search_clause(query))
 
@@ -339,7 +271,7 @@ class EEGDash:
         """
         limit = kwargs.pop("limit", None)
         skip = kwargs.pop("skip", None)
-        final_query = _prepare_query(query, require_query=True, **kwargs)
+        final_query = merge_query(query, require_query=True, **kwargs)
         find_kwargs = {
             k: v for k, v in {"limit": limit, "skip": skip}.items() if v is not None
         }
@@ -397,7 +329,7 @@ class EEGDash:
         """
         kwargs.pop("limit", None)
         kwargs.pop("skip", None)
-        final_query = _prepare_query(query, require_query=False, **kwargs)
+        final_query = merge_query(query, require_query=False, **kwargs)
         return self._client.count_documents(final_query)
 
     def find_one(
@@ -423,7 +355,7 @@ class EEGDash:
         >>> record = eeg.find_one(data_name="ds002718_sub-001_eeg.set")
 
         """
-        final_query = _prepare_query(query, require_query=True, **kwargs)
+        final_query = merge_query(query, require_query=True, **kwargs)
         return self._client.find_one(final_query)
 
     def get_dataset(self, dataset_id: str) -> Mapping[str, Any] | None:
@@ -551,7 +483,7 @@ class EEGDash:
         >>> eeg.update_field({"dataset": "ds002718"}, subject="01", update={"entities": new_entities})
 
         """
-        final_query = _prepare_query(query, require_query=True, **kwargs)
+        final_query = merge_query(query, require_query=True, **kwargs)
         return self._client.update_many(final_query, update)
 
     def update_dataset(self, dataset_id: str, update: dict[str, Any]) -> int:

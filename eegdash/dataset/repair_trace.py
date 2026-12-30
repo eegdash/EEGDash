@@ -307,9 +307,13 @@ class RecordingRepairTrace:
         """Lazily compute and cache ``input_sha256`` when original bytes are intact."""
         if self.input_sha256 is not None:
             return self.input_sha256
-        if self.original_file_intact is False:
+        if self.original_file_intact is False or self._pre_stat is None:
             return None
         target = path if path is not None else self.recording_path
+        if _file_stat_signature(target) != self._pre_stat:
+            self.original_file_intact = False
+            self.post_read_sha256 = sha256_file(target)
+            return None
         digest = sha256_file(target)
         self.input_sha256 = digest
         if self.original_file_intact is True and self.post_read_sha256 is None:
@@ -320,15 +324,22 @@ class RecordingRepairTrace:
         """Compare post-read ``os.stat`` metadata without hashing unchanged files."""
         target = path if path is not None else self.recording_path
         self._post_stat = _file_stat_signature(target)
-        if self._pre_stat is not None and self._post_stat is not None:
+        if self.input_sha256 is not None:
+            self.post_read_sha256 = sha256_file(target)
+            self.original_file_intact = (
+                self.post_read_sha256 is not None
+                and self.post_read_sha256 == self.input_sha256
+            )
+            return self.original_file_intact
+        if self._pre_stat is not None:
             if self._post_stat == self._pre_stat:
                 self.original_file_intact = True
             else:
                 self.original_file_intact = False
                 self.post_read_sha256 = sha256_file(target)
-        elif self._pre_stat is not None:
+        elif self._post_stat is not None:
             self.original_file_intact = False
-            self.post_read_sha256 = None
+            self.post_read_sha256 = sha256_file(target)
         else:
             self.original_file_intact = None
         return self.original_file_intact
@@ -340,16 +351,18 @@ class RecordingRepairTrace:
         self._post_stat = post_stat
         self.post_read_sha256 = sha256_file(target)
         if self.input_sha256 is not None:
-            if self.post_read_sha256 is not None:
-                self.original_file_intact = self.post_read_sha256 == self.input_sha256
-            else:
-                self.original_file_intact = False
+            self.original_file_intact = (
+                self.post_read_sha256 is not None
+                and self.post_read_sha256 == self.input_sha256
+            )
         elif self._pre_stat is not None:
             if post_stat is not None and post_stat == self._pre_stat:
                 self.input_sha256 = self.post_read_sha256
                 self.original_file_intact = True
             else:
                 self.original_file_intact = False
+        elif post_stat is not None:
+            self.original_file_intact = False
         else:
             self.original_file_intact = None
         return self.original_file_intact
@@ -506,6 +519,8 @@ def run_traced_repair(
             warnings=warnings,
         )
         raise
+    if _ACTIVE_TRACE.get() is None:
+        return result
     after = after_summary_fn(result) if after_summary_fn is not None else {}
     record_active_repair(
         rule_id,

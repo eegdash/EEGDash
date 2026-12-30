@@ -524,6 +524,27 @@ def test_clean_read_avoids_sha256_and_computes_lazily(tmp_path):
         assert trace.original_file_intact is False
         assert trace.post_read_sha256 != expected_sha
 
+    # Clean read followed by disk mutation BEFORE to_dict() must NOT fabricate
+    # input_sha256 from the mutated post-read bytes.
+    mut_root = tmp_path / "bv-lazy-mut"
+    vhdr_mut, _ = _write_clean_brainvision_bids(mut_root)
+    ds_mut = _make_eegdashraw(
+        mut_root,
+        tmp_path,
+        "sub-01/eeg/sub-01_task-rest_eeg.vhdr",
+        {"subject": "01", "task": "rest"},
+    )
+    _ = ds_mut.raw
+    assert ds_mut.repair_trace is not None
+    assert ds_mut.repair_trace.input_sha256 is None
+    assert ds_mut.repair_trace.original_file_intact is True
+    vhdr_mut.write_bytes(vhdr_mut.read_bytes() + b"\n; mutated-before-to-dict\n")
+    mut_sha = sha256_file(vhdr_mut)
+    mut_payload = ds_mut.repair_trace.to_dict()
+    assert mut_payload["input_sha256"] is None
+    assert mut_payload["post_read_sha256"] == mut_sha
+    assert mut_payload["original_file_intact"] is False
+
 
 def test_repair_trace_edge_cases_and_atomic_write_failure(tmp_path, monkeypatch):
     assert sha256_file(None) is None
@@ -568,9 +589,19 @@ def test_repair_trace_edge_cases_and_atomic_write_failure(tmp_path, monkeypatch)
     eager_file.unlink()
     assert eager_trace.verify_original_integrity() is False
 
-    # Inactive context is a clean no-op
+    # Inactive context is a clean no-op (does not invoke after_summary_fn)
     assert get_active_trace() is None
     assert record_active_repair("noop_rule", applied=True) is None
+    assert (
+        run_traced_repair(
+            "noop_rule",
+            lambda: "ok",
+            trigger="inactive",
+            success_outcome=RepairOutcome.FULL_RECOVERY,
+            after_summary_fn=lambda _: (_ for _ in ()).throw(AssertionError("called")),
+        )
+        == "ok"
+    )
 
     # Atomic write error leaves existing file intact and removes temp file
     target = tmp_path / "keep.json"
@@ -1338,6 +1369,7 @@ def test_vhdr_header_regenerate_three_cases(tmp_path):
         encoding="utf-8",
     )
     vhdr_dmg.write_text("CORRUPTED HEADER BYTES\n", encoding="utf-8")
+    corrupt_sha = sha256_file(vhdr_dmg)
 
     ds_dmg = _make_eegdashraw(
         dmg_root,
@@ -1349,6 +1381,11 @@ def test_vhdr_header_regenerate_three_cases(tmp_path):
     trace = ds_dmg.repair_trace
     assert trace is not None
     assert trace.outcome is RepairOutcome.FULL_RECOVERY
+    regenerated_sha = sha256_file(vhdr_dmg)
+    assert regenerated_sha != corrupt_sha
+    assert trace.original_file_intact is False
+    assert trace.input_sha256 == corrupt_sha
+    assert trace.post_read_sha256 == regenerated_sha
     regen = [r for r in trace.applied_rules if r.rule_id == "vhdr_header_regenerate"]
     assert len(regen) == 1
     assert regen[0].after_summary["source"] == "sibling"
@@ -1381,6 +1418,11 @@ def test_vhdr_header_regenerate_three_cases(tmp_path):
     assert ds_meta.repair_trace is not None
     assert ds_meta.repair_trace.applied_rules[0].rule_id == "vhdr_header_regenerate"
     assert ds_meta.repair_trace.applied_rules[0].after_summary["source"] == "metadata"
+    meta_payload = ds_meta.repair_trace.to_dict()
+    assert meta_payload["input_sha256"] is None
+    assert meta_payload["post_read_sha256"] == sha256_file(vhdr_meta)
+    assert meta_payload["original_file_intact"] is False
+    assert ds_meta.repair_trace.verify_original_integrity() is False
 
     # Irrecoverable 1: git-annex placeholder .eeg
     ph_root = tmp_path / "vhdr-placeholder"
@@ -1716,6 +1758,40 @@ def test_direct_reader_fallback_and_retry_sites_three_cases(tmp_path):
     assert (
         ds_part_retry.repair_trace.applied_rules[0].trigger == "retry_participants_tsv"
     )
+
+    # Case 2d: _retry_without_projectors routes through _load_raw_direct_traced
+    # and traces stripped projectors cleanly.
+    ds_proj = _make_eegdashraw(
+        direct_root,
+        tmp_path,
+        "sub-01/eeg/sub-01_task-rest_eeg.vhdr",
+        {"subject": "01", "task": "rest"},
+    )
+    raw_with_proj = ref_raw.copy()
+    raw_with_proj.set_eeg_reference(projection=True, verbose="ERROR")
+    assert len(raw_with_proj.info["projs"]) == 1
+    with (
+        patch.object(
+            ds_proj,
+            "_read_raw_bids",
+            side_effect=ValueError("projector channels not found in data"),
+        ),
+        patch(
+            "eegdash.dataset.base._load_raw_direct",
+            return_value=raw_with_proj,
+        ),
+    ):
+        raw_proj = ds_proj.raw
+    assert raw_proj.info["projs"] == []
+    assert ds_proj.repair_trace is not None
+    assert ds_proj.repair_trace.outcome is RepairOutcome.PARTIAL_RECOVERY
+    assert [r.rule_id for r in ds_proj.repair_trace.applied_rules] == [
+        "direct_reader_fallback",
+        "strip_conflicting_projectors",
+    ]
+    assert ds_proj.repair_trace.applied_rules[0].trigger == "projector_channel_mismatch"
+    assert ds_proj.repair_trace.applied_rules[1].before_summary["n_projs"] == 1
+    assert ds_proj.repair_trace.applied_rules[1].after_summary["n_projs"] == 0
 
     # Case 3: Irrecoverable direct_reader_fallback (missing binary .eeg)
     bad_root = tmp_path / "dir-bad"

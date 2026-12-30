@@ -33,9 +33,10 @@ work when no fallback triggers.
 ## Per-Rule Preservation & Verification Summary
 
 All rules below are exercised across **Clean** (`outcome="unchanged"`),
-**Damaged Recoverable** (`applied=true`), and **Irrecoverable**
-(`attempted=true`, `applied=false`, `outcome="failed"`) test regimes in
-`tests/unit_tests/dataset/test_repair_trace_584.py`.
+**Damaged Recoverable** (`applied=true`), and **Irrecoverable** (either a
+rule-level refusal with `attempted=true`, `applied=false`, `outcome="failed"`,
+or a terminal failure with `trace.outcome="failed"` and `trace.error` set) test
+regimes in `tests/unit_tests/dataset/test_repair_trace_584.py`.
 
 | `rule_id` | Layer | Default Outcome | Original Recording Intact | Preserved Quantities vs. Clean Reference | 3-Case Test Coverage |
 | --- | --- | --- | --- | --- | --- |
@@ -51,7 +52,7 @@ All rules below are exercised across **Clean** (`outcome="unchanged"`),
 | `vhdr_header_regenerate` | `dataset/base.py` | `full_recovery` | Rewrites missing/corrupt non-annex `.vhdr` only; refuses annex placeholders | Signal (V), `sfreq`, `n_times`, channel order, 3D positions, events (sibling/metadata) | Clean / Damaged (sibling & metadata) / Irrecoverable (placeholder & no source) |
 | `clamp_negative_annotation_durations` | `dataset/base.py` (BIDS retry + post-load) | `partial_recovery` | Yes | Signal (V), `sfreq`, `n_times`, channel order, 3D positions, event onsets/labels (negative durations clamped to `0.0`) | Clean / Damaged (end-to-end EEGLAB `.set` & post-load) / Irrecoverable |
 | `retry_without_events_tsv` | `dataset/base.py` | `partial_recovery` | Yes (sidecar untouched) | Signal (V), `sfreq`, `n_times`, channel order (malformed `events.tsv` skipped in memory) | Clean / Damaged (injected `AssertionError`) / Irrecoverable |
-| `direct_reader_fallback` | `dataset/base.py` (centralized `_load_raw_direct_traced`) | `partial_recovery` | Yes | Signal (V), `sfreq`, `n_times`, channel order (BIDS sidecars not applied) | Clean / Damaged (7 fallback triggers) / Irrecoverable (missing `.eeg`) |
+| `direct_reader_fallback` | `dataset/base.py` (centralized `_load_raw_direct_traced`) | `partial_recovery` | Yes | Signal (V), `sfreq`, `n_times`, channel order (BIDS sidecars not applied) | Clean / Damaged (8 fallback triggers incl. projector mismatch) / Irrecoverable (missing `.eeg`) |
 | `eeglab_latin1_codec` | `dataset/base.py` | `full_recovery` | Yes | Signal (V), `sfreq`, `n_times`, channel order | Clean / Damaged (injected `TypeError` on real `.set`) / Irrecoverable |
 | `edf_latin1_encoding` | `dataset/base.py` | `full_recovery` | Yes | Signal (V), `sfreq`, `n_times`, channel order | Clean / Damaged (injected decode error on real `.edf`) / Irrecoverable |
 | `eeglab_alleeg_first_dataset` | `dataset/base.py` | `partial_selection` | Yes | First dataset signal (V), `sfreq`, `n_times`, channel order | Clean / Damaged (injected `NotImplementedError` on `.set`) / Irrecoverable |

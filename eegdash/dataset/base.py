@@ -82,12 +82,16 @@ from .repair_trace import (
 
 def _raw_trace_summary(raw: BaseRaw) -> dict[str, Any]:
     """Return concise metadata summary for a loaded MNE Raw object."""
-    return {
-        "n_channels": len(raw.ch_names),
-        "n_times": int(raw.n_times),
-        "sfreq": float(raw.info["sfreq"]),
-        "n_annotations": len(raw.annotations),
+    info = getattr(raw, "info", None)
+    sfreq = info.get("sfreq") if hasattr(info, "get") else None
+    summary: dict[str, Any] = {
+        "n_channels": len(getattr(raw, "ch_names", ())),
+        "n_times": int(getattr(raw, "n_times", 0)),
+        "n_annotations": len(getattr(raw, "annotations", ())),
     }
+    if sfreq is not None:
+        summary["sfreq"] = float(sfreq)
+    return summary
 
 
 # Error messages indicating unrecoverable data corruption — the source
@@ -2672,11 +2676,25 @@ class EEGDashRaw(RawDataset):
             "and removing projectors."
         )
         try:
-            raw = _load_raw_direct(self.filecache)
+            raw = self._load_raw_direct_traced(
+                "projector_channel_mismatch",
+                before_summary={"error": str(first_error)},
+            )
         except Exception as fallback_error:
             raise fallback_error from first_error
-        if raw.info.get("projs"):
+        projs = raw.info.get("projs") or []
+        if projs:
+            n_projs = len(projs)
             raw.del_proj()
+            record_active_repair(
+                "strip_conflicting_projectors",
+                trigger="projector_channel_mismatch",
+                attempted=True,
+                applied=True,
+                outcome=RepairOutcome.PARTIAL_RECOVERY,
+                before_summary={"n_projs": n_projs, "error": str(first_error)},
+                after_summary={"n_projs": 0, **_raw_trace_summary(raw)},
+            )
         return raw
 
     def _retry_without_events_tsv(self, first_error: Exception) -> BaseRaw:

@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import mne
+import mne_bids
+import moabb.datasets.bnci.base as bnci_base
+import moabb.datasets.gigadb as moabb_gigadb
 import numpy as np
 import pytest
 
@@ -65,6 +69,21 @@ def test_join_trial_events_perfect_match():
     assert res["n_label_mismatches"] == 0
     assert res["n_source_only"] == 0
     assert res["n_bids_only"] == 0
+
+
+def test_join_trial_events_duplicate_keys_keep_rate_bounded():
+    """Duplicate composite keys keep exact_match_rate <= 1.0 and are reported."""
+    k1 = parity.TrialKey("nm000139", "1", "0train", "0", 250)
+    k2 = parity.TrialKey("nm000139", "1", "0train", "0", 2253)
+    source = [(k1, "tongue"), (k1, "tongue"), (k2, "feet")]
+    bids = [(k1, "tongue"), (k1, "tongue"), (k2, "feet")]
+
+    res = parity.join_trial_events(source, bids)
+    assert res["n_duplicate_keys"] == 1
+    assert res["total_union_keys"] == 2
+    assert res["matched_exact"] == 2
+    assert 0.0 <= res["exact_match_rate"] <= 1.0
+    assert res["exact_match_rate"] == 1.0
 
 
 @pytest.mark.parametrize(
@@ -221,13 +240,63 @@ def test_compute_array_metrics_rejects_mismatched_channels():
 
 
 def test_standard_montage_compat_resolves_and_restores():
-    """MNE 1.14 montage shim resolves standard_1005 inside context and cleans up."""
+    """MNE 1.14 montage shim resolves standard_1005 and restores all 4 targets."""
+    orig_targets = (
+        mne.channels.make_standard_montage,
+        mne.channels.montage.make_standard_montage,
+        bnci_base.make_standard_montage,
+        moabb_gigadb.make_standard_montage,
+    )
     with parity.standard_montage_compat():
         montage = mne.channels.make_standard_montage("standard_1005")
         assert "Cz" in montage.ch_names
+
     assert (
-        mne.channels.montage.make_standard_montage is parity._ORIG_MAKE_STANDARD_MONTAGE
-    )
+        mne.channels.make_standard_montage,
+        mne.channels.montage.make_standard_montage,
+        bnci_base.make_standard_montage,
+        moabb_gigadb.make_standard_montage,
+    ) == orig_targets
+
+    with pytest.raises(RuntimeError, match="boom"):
+        with parity.standard_montage_compat():
+            raise RuntimeError("boom")
+
+    assert (
+        mne.channels.make_standard_montage,
+        mne.channels.montage.make_standard_montage,
+        bnci_base.make_standard_montage,
+        moabb_gigadb.make_standard_montage,
+    ) == orig_targets
+
+
+def test_scoped_upstream_moabb_env_sets_and_restores(monkeypatch, tmp_path: Path):
+    """Scoped env context sets MOABB/MNE vars and restores/pops on normal & error exit."""
+    monkeypatch.setenv("MNE_DATA", "/orig/mne_data")
+    monkeypatch.delenv("MNE_DATASETS_BNCI_PATH", raising=False)
+    monkeypatch.delenv("MNE_DATASETS_GIGADB_PATH", raising=False)
+    monkeypatch.setenv("MOABB_DOWNLOAD_PROVIDER", "auto")
+
+    target = tmp_path / "isolated_upstream"
+    with parity.scoped_upstream_moabb_env(target):
+        assert os.environ["MNE_DATA"] == str(target)
+        assert os.environ["MNE_DATASETS_BNCI_PATH"] == str(target)
+        assert os.environ["MNE_DATASETS_GIGADB_PATH"] == str(target)
+        assert os.environ["MOABB_DOWNLOAD_PROVIDER"] == "upstream"
+
+    assert os.environ["MNE_DATA"] == "/orig/mne_data"
+    assert "MNE_DATASETS_BNCI_PATH" not in os.environ
+    assert "MNE_DATASETS_GIGADB_PATH" not in os.environ
+    assert os.environ["MOABB_DOWNLOAD_PROVIDER"] == "auto"
+
+    with pytest.raises(RuntimeError, match="env-err"):
+        with parity.scoped_upstream_moabb_env(target):
+            raise RuntimeError("env-err")
+
+    assert os.environ["MNE_DATA"] == "/orig/mne_data"
+    assert "MNE_DATASETS_BNCI_PATH" not in os.environ
+    assert "MNE_DATASETS_GIGADB_PATH" not in os.environ
+    assert os.environ["MOABB_DOWNLOAD_PROVIDER"] == "auto"
 
 
 def test_run_full_verification_requires_upstream_provider(monkeypatch, tmp_path: Path):
@@ -246,8 +315,6 @@ def test_run_full_verification_requires_upstream_provider(monkeypatch, tmp_path:
 
 def test_compare_readers_on_synthetic_bids_bdf(tmp_path: Path):
     """Reader comparison returns exact 0.0 V parity on a real BDF + BIDS round-trip."""
-    import mne_bids
-
     rng = np.random.default_rng(123)
     sfreq = 250.0
     data = rng.normal(0.0, 20e-6, size=(3, 500))

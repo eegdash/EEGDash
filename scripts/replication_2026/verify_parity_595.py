@@ -37,6 +37,7 @@ import moabb.datasets.bnci.base as bnci_base
 import moabb.datasets.gigadb as moabb_gigadb
 import numpy as np
 import pandas as pd
+import scipy
 from moabb.datasets import BNCI2014_001, Cho2017
 from moabb.datasets.base import BaseDataset
 from moabb.paradigms import LeftRightImagery
@@ -47,6 +48,7 @@ import braindecode
 import eegdash
 from braindecode.datasets import MOABBDataset
 from eegdash import EEGDashDataset
+from eegdash.paths import get_default_cache_dir
 
 # Upstream MOABB trigger-code -> canonical trial_type mappings.
 BNCI2014_001_CODE_TO_LABEL: dict[int, str] = {
@@ -194,6 +196,33 @@ def standard_montage_compat() -> Iterator[None]:
         yield
 
 
+@contextlib.contextmanager
+def scoped_upstream_moabb_env(upstream_cache: Path) -> Iterator[None]:
+    """Scope MOABB/MNE cache env vars to ``upstream_cache`` and restore on exit.
+
+    Ensures ``BNCI2014_001.get_data()``, ``Cho2017.get_data()``, Braindecode
+    ``MOABBDataset()``, and ``LeftRightImagery.get_data()`` all read from the
+    isolated ``--upstream-cache-dir`` with ``MOABB_DOWNLOAD_PROVIDER=upstream``.
+    """
+    cache_str = str(upstream_cache)
+    overrides = {
+        "MNE_DATA": cache_str,
+        "MNE_DATASETS_BNCI_PATH": cache_str,
+        "MNE_DATASETS_GIGADB_PATH": cache_str,
+        "MOABB_DOWNLOAD_PROVIDER": "upstream",
+    }
+    previous = {key: os.environ.get(key) for key in overrides}
+    try:
+        os.environ.update(overrides)
+        yield
+    finally:
+        for key, old_val in previous.items():
+            if old_val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old_val
+
+
 def sha256_file(path: Path) -> str:
     """Compute hex SHA-256 digest of a file in streaming chunks."""
     digest = hashlib.sha256()
@@ -205,8 +234,6 @@ def sha256_file(path: Path) -> str:
 
 def collect_environment_info() -> dict[str, Any]:
     """Record software versions, import path, and active MOABB provider."""
-    import scipy
-
     return {
         "python": sys.version.split()[0],
         "eegdash_version": eegdash.__version__,
@@ -459,7 +486,7 @@ def join_trial_events(
         elif bids_labels is None:
             source_only.append({"key": asdict(key), "source_labels": src_labels})
         elif src_labels == bids_labels:
-            matched_exact += len(src_labels)
+            matched_exact += 1
         else:
             label_mismatches.append(
                 {
@@ -876,30 +903,29 @@ def run_bnci_parity(
     )
     n_lr_bids = sum(1 for _, lbl in bids_trials if lbl in {"left_hand", "right_hand"})
 
-    # Aggregate conversion metrics across all runs.
+    # Aggregate conversion metrics across all runs (fallback if pad_samples == 0).
     pre_max_v = max(
         r["decomp"]["stages"]["before_transforms"]["max_abs_error_v"]
         for r in conversion_rows
     )
-    post_max_v = max(
-        r["decomp"]["stages"]["after_padding_trim"]["max_abs_error_v"]
+    post_stages = [
+        r["decomp"]["stages"].get(
+            "after_padding_trim", r["decomp"]["stages"]["before_transforms"]
+        )
         for r in conversion_rows
-    )
-    post_min_corr = min(
-        r["decomp"]["stages"]["after_padding_trim"]["min_channel_corr"]
-        for r in conversion_rows
-    )
+    ]
+    post_max_v = max(s["max_abs_error_v"] for s in post_stages)
+    post_min_corr = min(s["min_channel_corr"] for s in post_stages)
     pad_counts = sorted(
         {r["decomp"]["padding_info"]["trimmed_samples"] for r in conversion_rows}
     )
-    all_edge_repeat = all(
+    padded_runs = [
         r["decomp"]["padding_info"]["tail_is_constant_edge_repeat"]
         for r in conversion_rows
-    )
-    max_half_lsb = max(
-        r["decomp"]["stages"]["after_padding_trim"]["estimated_bdf24_half_lsb_v"]
-        for r in conversion_rows
-    )
+        if r["decomp"]["padding_info"]["trimmed_samples"] > 0
+    ]
+    all_edge_repeat = all(padded_runs) if padded_runs else True
+    max_half_lsb = max(s["estimated_bdf24_half_lsb_v"] for s in post_stages)
 
     return {
         "study": "nm000139",
@@ -1388,18 +1414,19 @@ def run_full_verification(
             f"(got {provider!r}) so upstream MAT files are not served from NEMAR."
         )
 
-    bnci_report = run_bnci_parity(
-        eegdash_cache=eegdash_cache,
-        upstream_cache=upstream_cache,
-        subjects=bnci_subjects,
-        paradigm_subjects=paradigm_subjects_bnci,
-    )
-    cho_report = run_cho_parity(
-        eegdash_cache=eegdash_cache,
-        upstream_cache=upstream_cache,
-        subjects=cho_subjects,
-        paradigm_subjects=paradigm_subjects_cho,
-    )
+    with scoped_upstream_moabb_env(upstream_cache):
+        bnci_report = run_bnci_parity(
+            eegdash_cache=eegdash_cache,
+            upstream_cache=upstream_cache,
+            subjects=bnci_subjects,
+            paradigm_subjects=paradigm_subjects_bnci,
+        )
+        cho_report = run_cho_parity(
+            eegdash_cache=eegdash_cache,
+            upstream_cache=upstream_cache,
+            subjects=cho_subjects,
+            paradigm_subjects=paradigm_subjects_cho,
+        )
 
     value_2_guard = check_value_2_hand_inversion(
         bnci_report.pop("value_map_raw"),
@@ -1425,6 +1452,14 @@ def _parse_int_list(raw: str) -> list[int]:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse CLI arguments for the Issue #595 parity verifier."""
+    default_eegdash_cache = Path(
+        os.environ.get("EEGDASH_CACHE_DIR") or get_default_cache_dir()
+    )
+    default_upstream_cache = Path(
+        os.environ.get("MNE_DATA")
+        or mne.get_config("MNE_DATA")
+        or (Path.home() / "mne_data")
+    )
     parser = argparse.ArgumentParser(
         description=(
             "Verify reader, upstream conversion, trial identity, and paradigm "
@@ -1434,21 +1469,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--eegdash-cache-dir",
         type=Path,
-        default=Path(
-            os.environ.get(
-                "EEGDASH_CACHE_DIR", "/home/molin/eegdash_swarm_cache/eegdash"
-            )
-        ),
+        default=default_eegdash_cache,
         help="Local EEGDash BIDS cache directory containing nm000139 and nm000245.",
     )
     parser.add_argument(
         "--upstream-cache-dir",
         type=Path,
-        default=Path(
-            os.environ.get(
-                "MNE_DATA", "/home/molin/eegdash_swarm_cache/moabb/issue_595_upstream"
-            )
-        ),
+        default=default_upstream_cache,
         help="Isolated MOABB upstream cache directory for BNCI2014_001 and Cho2017 MAT files.",
     )
     parser.add_argument(

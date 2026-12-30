@@ -1,0 +1,3710 @@
+{
+  "schema_version": "1.0.0",
+  "issue": {
+    "number": 601,
+    "url": "https://github.com/eegdash/EEGDash/issues/601",
+    "title": "[Replication 2026] Coordinate community reruns and map existing ICLR, ICML and NeurIPS implementations"
+  },
+  "generated_at_utc": "2026-12-30T06:31:03Z",
+  "scope_notes": {
+    "separate_trackers": {
+      "iclr_2027_hall_of_fame": "https://github.com/eegdash/EEGDash/issues/571",
+      "ranking_issue": "https://github.com/eegdash/EEGDash/issues/134",
+      "braindecode_model_tracker": "https://github.com/braindecode/braindecode/issues/1201"
+    },
+    "reproduction_claim": "No model result is marked reproduced by this inventory.",
+    "verification_method": "git ls-remote + shallow filtered git clone (--depth 1 --filter=blob:limit=256k) + raw.githubusercontent.com fetches (0 GitHub REST API calls)."
+  },
+  "summary": {
+    "total_candidates": 60,
+    "linked_repositories": 27,
+    "reachable_repositories": 27,
+    "by_conference": {
+      "ICLR 2026": {
+        "total_candidates": 15,
+        "linked_repos": 11,
+        "reachable_repos": 11,
+        "bci_iv_2a_repos": 3,
+        "cho2017_repos": 1
+      },
+      "ICML 2026": {
+        "total_candidates": 15,
+        "linked_repos": 10,
+        "reachable_repos": 10,
+        "bci_iv_2a_repos": 4,
+        "cho2017_repos": 2
+      },
+      "NeurIPS 2026": {
+        "total_candidates": 30,
+        "linked_repos": 6,
+        "reachable_repos": 6,
+        "bci_iv_2a_repos": 3,
+        "cho2017_repos": 1
+      }
+    },
+    "braindecode_classification_counts": {
+      "execution_path_import": 3,
+      "package_declaration_only": 2,
+      "separate_braindecode_port": 7,
+      "none": 48
+    },
+    "license_spdx_counts": {
+      "Apache-2.0": 4,
+      "CC-BY-NC-4.0": 2,
+      "MIT": 12,
+      "custom": 4,
+      "missing": 5
+    },
+    "library_usage": {
+      "imported_repo_counts": {
+        "eegdash": 0,
+        "moabb": 3,
+        "mne": 18
+      },
+      "declared_repo_counts": {
+        "eegdash": 0,
+        "moabb": 4,
+        "mne": 15
+      }
+    },
+    "dataset_coverage": {
+      "bci_iv_2a_repo_count": 10,
+      "bci_iv_2a_repos": [
+        "Emotiv/EEG-X",
+        "LiuyinYang1101/STEEGFormer",
+        "NeoAxiomN/EmBrace",
+        "kkontras/NeuroAtlas",
+        "luo-huan-123/BTTA-DG",
+        "neural-processing-lab/MEG-XL",
+        "wythedee/ECHO",
+        "xw1216/EEG-FM-Bench",
+        "yanweifu-sii/BSR-VideoMAE",
+        "yi-ding-cs/BrainPro"
+      ],
+      "cho2017_repo_count": 4,
+      "cho2017_repos": [
+        "kkontras/NeuroAtlas",
+        "wythedee/ECHO",
+        "xw1216/EEG-FM-Bench",
+        "yanweifu-sii/BSR-VideoMAE"
+      ],
+      "openneuro_repo_count": 5,
+      "openneuro_repos": [
+        "GlassBrainLab/ROAMM",
+        "Jathurshan0330/TFM-Tokenizer",
+        "LiuyinYang1101/STEEGFormer",
+        "kkontras/NeuroAtlas",
+        "neural-processing-lab/MEG-XL"
+      ],
+      "nemar_repo_count": 1,
+      "nemar_repos": [
+        "kkontras/NeuroAtlas"
+      ]
+    }
+  },
+  "headline_targets": [
+    {
+      "issue": 596,
+      "conference": "ICLR 2026",
+      "target_name": "STEEGFormer",
+      "paper_title": "Are EEG Foundation Models Worth It? Comparative Evaluation with Traditional Decoders in Diverse BCI Tasks",
+      "target_figure_or_table": "Figure G.2a (within-subject EEGPT on BCI IV-2a)",
+      "repo_slug": "LiuyinYang1101/STEEGFormer",
+      "repo_url": "https://github.com/LiuyinYang1101/STEEGFormer",
+      "pinned_commit": "542ee17918c3c2c36ba1d4ea02bedff5eb149370",
+      "verified_head_sha": "542ee17918c3c2c36ba1d4ea02bedff5eb149370",
+      "head_matches_pinned": true,
+      "license_spdx": "MIT",
+      "license_note": "MIT applies to repository source code; paper, diagrams, and 'ST-EEGFormer' name are reserved by KU Leuven.",
+      "braindecode_classification": "separate_braindecode_port",
+      "checkpoint_availability": {
+        "paper_target_model": "EEGPT (eegpt_mcae_58chs_4s_large4E.ckpt)",
+        "target_checkpoint_status": "External upstream checkpoint from BINE022/EEGPT (original Figshare share https://figshare.com/s/e37df4f8a907a866df4b; bit-identical HF mirror eeg-telecom-paris/eegpt-large-official used by NeuroAtlas).",
+        "author_own_checkpoints": "ST-EEGFormer small/base/large/largeV2 available via GitHub Releases (LiuyinYang1101/STEEGFormer/releases)."
+      },
+      "dataset_version": {
+        "upstream_input": "Raw BCI IV-2a .mat (A0{sub}T.mat / A0{sub}E.mat), 22 ch, 0.1-75 Hz + 50/100 Hz notch, 256 Hz, [2, 6] s (1,024 samples), 288 T train / 288 E test per subject.",
+        "eegdash_target": "nm000139",
+        "nemar_pinned_commit": "57bf31b6f5046bee2a5f6a618d7686322b11b39b",
+        "nemar_verified_head_sha": "0d1650dcba1606dec56b9e6dc5074bc9ea6f7413"
+      }
+    },
+    {
+      "issue": 597,
+      "conference": "ICML 2026",
+      "target_name": "EEG-FM-Bench",
+      "paper_title": "EEG-FM-Bench: A Comprehensive Benchmark for the Systematic Evaluation and Diagnostic Analyses of EEG Foundation Models",
+      "target_figure_or_table": "Tables 1-2 (EEGPT single-task bcic_2a full fine-tuning, 44.07 +/- 3.27%)",
+      "repo_slug": "xw1216/EEG-FM-Bench",
+      "repo_url": "https://github.com/xw1216/EEG-FM-Bench",
+      "pinned_commit": "325398d7d057ecc1216fb3510d70c16eb60337cc",
+      "verified_head_sha": "325398d7d057ecc1216fb3510d70c16eb60337cc",
+      "head_matches_pinned": true,
+      "license_spdx": "Apache-2.0",
+      "license_note": "Apache-2.0 root LICENSE file.",
+      "braindecode_classification": "execution_path_import",
+      "checkpoint_availability": {
+        "paper_target_model": "EEGPT (eegpt_unified.yaml, avg_pool)",
+        "target_checkpoint_status": "pretrained_path defaults to null; user must supply local EEGPT checkpoint (eegpt_mcae_58chs_4s_large4E.ckpt).",
+        "author_own_checkpoints": "None hosted in repository."
+      },
+      "dataset_version": {
+        "upstream_input": "Pre-converted EEGLAB .set files (BCIC2ABuilder v1.0.0), 22 ch, 0.5-45 Hz, 4 s windows; subjects 1-5 train / 6-7 val / 8-9 test (2,784 reported vs 2,880 expected train trials; 96-trial gap unresolved).",
+        "eegdash_target": "nm000139",
+        "nemar_pinned_commit": "57bf31b6f5046bee2a5f6a618d7686322b11b39b",
+        "nemar_verified_head_sha": "0d1650dcba1606dec56b9e6dc5074bc9ea6f7413"
+      }
+    },
+    {
+      "issue": 598,
+      "conference": "NeurIPS 2026",
+      "target_name": "NeuroAtlas",
+      "paper_title": "NeuroAtlas: Benchmarking Foundation Models for Clinical EEG and Brain-Computer Interfaces",
+      "target_figure_or_table": "Figure 5b & Equation 4 (EEGPT frozen token_flattening probe on BCI IV-2a)",
+      "repo_slug": "kkontras/NeuroAtlas",
+      "repo_url": "https://github.com/kkontras/NeuroAtlas",
+      "pinned_commit": "0eacf81839e3d9edf9e744a8028f443cbd4f62a9",
+      "verified_head_sha": "ec51ea0f8b4738499e6d0a6e87676c8082f252c5",
+      "head_matches_pinned": false,
+      "license_spdx": "MIT",
+      "license_note": "MIT root LICENSE; third-party backbones and vendored MOABB adapters retain upstream license files.",
+      "braindecode_classification": "execution_path_import",
+      "checkpoint_availability": {
+        "paper_target_model": "EEGPT (eegpt_mcae_58chs_4s_large4E.ckpt, target_encoder_mean_patches / per_patch)",
+        "target_checkpoint_status": "Automated CLI download via `neuroatlas models download eegpt` from bit-identical HF mirror `eeg-telecom-paris/eegpt-large-official`.",
+        "author_own_checkpoints": "Benchmark registry manages 49 checkpoints across foundation and supervised models."
+      },
+      "dataset_version": {
+        "upstream_input": "MOABB BNCI2014_001 (moabb 1.2.0: MNE-bnci-data/001-2014; moabb 1.7+: NEMAR/nm000139, 779,873,919 bytes), 9-fold LOSO (seed 42 val draw), confound_control=true (4-40 Hz, [1, 4) s post-cue), C tuned on validation kappa.",
+        "eegdash_target": "nm000139",
+        "nemar_pinned_commit": "57bf31b6f5046bee2a5f6a618d7686322b11b39b",
+        "nemar_verified_head_sha": "0d1650dcba1606dec56b9e6dc5074bc9ea6f7413"
+      }
+    }
+  ],
+  "verification_checks": {
+    "eegx_split_manifest": {
+      "repo": "Emotiv/EEG-X",
+      "commit": "435d5c89b62d54ecff48e341fabcea0dcd5114c5",
+      "path": "data/manifest.json",
+      "blob_url": "https://github.com/Emotiv/EEG-X/blob/435d5c89b62d54ecff48e341fabcea0dcd5114c5/data/manifest.json",
+      "protocol_name": "eegx-fixed-v1",
+      "expected_runs": 49,
+      "training_seeds": [
+        241,
+        242,
+        243
+      ],
+      "selection_evidence_sha256": "1e502d5f1d474330ca249da17510fb942f85ea49691cf481fe2c2c3334f525ec",
+      "dataset_count": 8,
+      "datasets": {
+        "bciciv_2a": {
+          "file": "bciciv-2a.h5",
+          "bytes": 109733054,
+          "sha256": "c612d5761d84b8702d10890dab3f61ad1324d3abcfd0fc75e36f486a50fe5a7b",
+          "release_id": "368c0be7ff8a7cb38c6eee401e348465112439d00238e7714d8edfaca8817d7b",
+          "signal_catalog_sha256": "146248de20f9cb150b6c0ef7bdbf822f5ed01251c0122f31fae7bea84ddd7dc8",
+          "primary_bank": "subject_holdout/241",
+          "bank_fingerprint": "4148e7615eba7c1227b4df5670bf4c291839a793a62baa0555af60c20c1448b2",
+          "split_counts": {
+            "test": 1152,
+            "train": 3456,
+            "validation": 576
+          },
+          "total_trials": 5184,
+          "n_subjects": 9,
+          "selection_rule": "fixed_fallback_no_reference_scores",
+          "split_seed": 241
+        },
+        "crowdsourced": {
+          "file": "crowdsourced.h5",
+          "bytes": 163721718,
+          "sha256": "3793fe4ade5194c2d62bc0a4a8d7d4ba405ab75dd4ffa6229c6612a23fe4ac78",
+          "release_id": "dbab04d8343dcd4bfb7353b07b8b1e78ebe8760a37f4a8119dbb74cca0bc1f1c",
+          "signal_catalog_sha256": "bdae4565451a3b7b281103b02a2f39194b476c2a28e2bb8e638da35042a98a22",
+          "primary_bank": "subject_holdout/241",
+          "bank_fingerprint": "d9f2be21741a5c0518f05f08641f9ea36459765e1ff8006822fcf6263bd45812",
+          "split_counts": {
+            "test": 2840,
+            "train": 8521,
+            "validation": 944
+          },
+          "total_trials": 12305,
+          "n_subjects": 13,
+          "selection_rule": "fixed_fallback_no_reference_scores",
+          "split_seed": 241
+        },
+        "dreamer_arousal": {
+          "file": "dreamer-arousal.h5",
+          "bytes": 2268372763,
+          "sha256": "c7550232ae01887f33b1463f9c03413ad20c0f31ee669b6fc3940687f2fa3e8e",
+          "release_id": "9070d9bab3e318b937494aab6c9eea1565ceb6c93f6dc1acc5fc37667f5fe0b3",
+          "signal_catalog_sha256": "aad4a0eb610bbf574aaf8d6a37a1fa9b48d811d62a7328b408baac264d73d5ee",
+          "primary_bank": "subject_holdout/242",
+          "bank_fingerprint": "8e7170fe0dbb91ba44a327cd9c0472060ae008878370e7cec44e09c40a863702",
+          "split_counts": {
+            "test": 37010,
+            "train": 118432,
+            "validation": 14804
+          },
+          "total_trials": 170246,
+          "n_subjects": 23,
+          "selection_rule": "best_reference_test_bal_acc",
+          "split_seed": 242
+        },
+        "kalunga": {
+          "file": "kalunga.h5",
+          "bytes": 8173109,
+          "sha256": "0d85b843e7e950b8a89fc5770af063e3e190bf023f76bd7b2754dff8a02c0562",
+          "release_id": "110222d08c54b5b1f5a0fb463461bfc9473ed0ab94ff6e06168e56f691b626d8",
+          "signal_catalog_sha256": "08a97443f3281e98415f58d90584e1478e0c8bac461f3ca61d045a99d028205d",
+          "primary_bank": "subject_holdout/241",
+          "bank_fingerprint": "794d0d77c3856e65e3fcb8ad286d58d46942243755009611695a226b2d2676ec",
+          "split_counts": {
+            "test": 128,
+            "train": 704,
+            "validation": 128
+          },
+          "total_trials": 960,
+          "n_subjects": 12,
+          "selection_rule": "fixed_fallback_no_reference_scores",
+          "split_seed": 241
+        },
+        "physionet_mi": {
+          "file": "physionet-mi.h5",
+          "bytes": 1138934685,
+          "sha256": "6c9a9060497258fae69580d9ec2a6967a5543db2a138da5e049fec776560c3f6",
+          "release_id": "3cee65ced3c4dfa4daeb8981aed8829feb2f2ba8642ae7f2389d29c866a184f3",
+          "signal_catalog_sha256": "90ded3d8ba4bfd68e4a861409e15059ad4a92eabb77260b6a181a38ae01a6b5c",
+          "primary_bank": "subject_holdout/241",
+          "bank_fingerprint": "b0370840d950fea554e46eeb6c41595222596b318585e3b4b99cb0059f7c5030",
+          "split_counts": {
+            "test": 3872,
+            "train": 13236,
+            "validation": 1914
+          },
+          "total_trials": 19022,
+          "n_subjects": 109,
+          "selection_rule": "fixed_fallback_no_reference_scores",
+          "split_seed": 241
+        },
+        "stew": {
+          "file": "stew.h5",
+          "bytes": 737113545,
+          "sha256": "10e8b31ab532a1870a3b60e63632ee59fb6d4f9d11839971977fec4f983fb91a",
+          "release_id": "6416df2fc9e1ec1d261eddf89e40e125596fc3100dfe0174b6e59ed1490f8854",
+          "signal_catalog_sha256": "5aa21fe29afa6bb72b20680c72958e3373f27ebc30c3cdea133099c2de3b190b",
+          "primary_bank": "subject_holdout/241",
+          "bank_fingerprint": "5411f56c55c85b871e7ac1ff327c04aa15ec1e7030d2580c489673642965bb55",
+          "split_counts": {
+            "test": 11860,
+            "train": 39138,
+            "validation": 5930
+          },
+          "total_trials": 56928,
+          "n_subjects": 48,
+          "selection_rule": "best_reference_test_bal_acc",
+          "split_seed": 241
+        },
+        "tuab": {
+          "file": "tuab.h5",
+          "bytes": 35999983980,
+          "sha256": "c391d65d7fbc8dea33ef04d0f91d8ccb83becfa699946aba4086c47fa46bbf7f",
+          "release_id": "74bbad013f00d7f0b171c6533f67698ef66c465a50d1059367851e27393d720d",
+          "signal_catalog_sha256": "138fa3d23de114fc34417c52c83b1295e944d4b010c97e7a313ccedcc8b7cdf6",
+          "primary_bank": "subject_holdout/241",
+          "bank_fingerprint": "fc77eaf6eb43ba0cd08878454a039872f943fcb346e71abaacc6b8656db9ea6e",
+          "split_counts": {
+            "test": 36945,
+            "train": 301712,
+            "validation": 70798
+          },
+          "total_trials": 409455,
+          "n_subjects": 2329,
+          "selection_rule": "official",
+          "split_seed": 241
+        },
+        "tuev_binary": {
+          "file": "tuev-binary.h5",
+          "bytes": 1747589055,
+          "sha256": "95a11022787c4f93831fa68a98d5a2d32ce7a4a65b62dee84fbb4422af61beee",
+          "release_id": "49673ee5c110faa1737b2e6bd4f7efd1f23f72a419e99ca5d7e43b51e80bf97e",
+          "signal_catalog_sha256": "381e9bda555678d344018173f8d6f4ea3d40628c5e41294dd53a3f834d98eee6",
+          "primary_bank": "subject_holdout/241",
+          "bank_fingerprint": "5e94f9d4991451799ffe3788df503ce06dbaeaad9d1f382c4b1e4248f49f24bb",
+          "split_counts": {
+            "test": 26888,
+            "train": 57170,
+            "validation": 14626
+          },
+          "total_trials": 98684,
+          "n_subjects": 346,
+          "selection_rule": "official",
+          "split_seed": 241
+        }
+      },
+      "bciciv_2a_check": {
+        "bank": "subject_holdout/241",
+        "bank_fingerprint": "4148e7615eba7c1227b4df5670bf4c291839a793a62baa0555af60c20c1448b2",
+        "file": "bciciv-2a.h5",
+        "bytes": 109733054,
+        "sha256": "c612d5761d84b8702d10890dab3f61ad1324d3abcfd0fc75e36f486a50fe5a7b",
+        "signal_catalog_sha256": "146248de20f9cb150b6c0ef7bdbf822f5ed01251c0122f31fae7bea84ddd7dc8",
+        "split_counts": {
+          "test": 1152,
+          "train": 3456,
+          "validation": 576
+        },
+        "split_subjects": {
+          "train": [
+            "01",
+            "03",
+            "05",
+            "06",
+            "07",
+            "09"
+          ],
+          "test": [
+            "02",
+            "08"
+          ],
+          "validation": [
+            "04"
+          ]
+        },
+        "total_trials": 5184,
+        "expected_nm000139_pre_qc_total": 5184,
+        "matches_nm000139_total": true,
+        "all_splits_match_576_per_subject": true,
+        "subject_04_split": "validation",
+        "subject_04_expected_trials": 576,
+        "subject_04_retains_full_576": true,
+        "limitation": "Manifest records split totals, subject assignments, and archive SHA-256 digests, not per-trial IDs; matching totals (5,184) confirms no 96-trial A04T drop but cannot establish trial identity alone."
+      }
+    },
+    "brainpro_block_selection": {
+      "repo": "yi-ding-cs/BrainPro",
+      "commit": "776d73efa7718c2bd6675581dbcbb7f04870596d",
+      "path": "script/preprocessing_downstream/preprocessing_bciciv2a.py",
+      "blob_url": "https://github.com/yi-ding-cs/BrainPro/blob/776d73efa7718c2bd6675581dbcbb7f04870596d/script/preprocessing_downstream/preprocessing_bciciv2a.py#L67",
+      "block_loop_line": 67,
+      "block_loop_code": "for j in range(3, num):",
+      "hardcoded_start_index": 3,
+      "split_files": {
+        "train": [
+          "A01E.mat",
+          "A01T.mat",
+          "A02E.mat",
+          "A02T.mat",
+          "A03E.mat",
+          "A03T.mat",
+          "A04E.mat",
+          "A04T.mat",
+          "A05E.mat",
+          "A05T.mat"
+        ],
+        "val": [
+          "A06E.mat",
+          "A06T.mat"
+        ],
+        "test": [
+          "A07E.mat",
+          "A07T.mat",
+          "A08E.mat",
+          "A08T.mat",
+          "A09E.mat",
+          "A09T.mat"
+        ]
+      },
+      "preprocessing_summary": {
+        "channels": "first 22 ([:, :22])",
+        "reference": "common average reference per sample",
+        "filter": "5th-order Butterworth 0.1-70 Hz causal lfilter at 250 Hz",
+        "epoch_window_sec": [
+          2.0,
+          6.0
+        ],
+        "resampled_samples": 800,
+        "resampled_hz": 200,
+        "output_shape": [
+          22,
+          4,
+          200
+        ]
+      },
+      "a04t_impact": {
+        "normal_session_blocks": 9,
+        "normal_eog_calibration_blocks": 3,
+        "a04t_total_blocks": 7,
+        "a04t_eog_calibration_blocks": 1,
+        "a04t_labeled_mi_blocks": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "brainpro_selected_blocks": [
+          3,
+          4,
+          5,
+          6
+        ],
+        "dropped_mi_blocks": [
+          1,
+          2
+        ],
+        "trials_per_run": 48,
+        "dropped_trials": 96,
+        "a04t_retained_trials": 192,
+        "a04t_expected_trials": 288,
+        "train_split_expected_trials": 2880,
+        "train_split_actual_trials": 2784
+      },
+      "comparison": {
+        "eeg_fm_bench_issue_597": {
+          "repo": "xw1216/EEG-FM-Bench",
+          "commit": "325398d7d057ecc1216fb3510d70c16eb60337cc",
+          "reads_preconverted_set_files": true,
+          "train_subjects": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "expected_train_trials": 2880,
+          "paper_reported_train_trials": 2784,
+          "unexplained_deficit_trials": 96,
+          "assessment": "EEG-FM-Bench uses the same 5 training subjects (1-5, T+E) and reports 2,784 training trials instead of 2,880 — an exact 96-trial deficit matching BrainPro's hardcoded range(3, num) skip on A04T. Because EEG-FM-Bench ingests pre-converted .set files without bundling the .mat/.gdf conversion script, this demonstrates a concrete conversion-bug mechanism rather than proving identical dropped trial IDs."
+        },
+        "moabb_control": {
+          "repo": "NeuroTechX/moabb",
+          "commit": "5b9fa1eb9a2eea0015ab7a39136c39ecbebaed40",
+          "blob_url": "https://github.com/NeuroTechX/moabb/blob/5b9fa1eb9a2eea0015ab7a39136c39ecbebaed40/moabb/datasets/bnci/base.py#L460-L485",
+          "dynamic_labeled_run_guard": true,
+          "a04t_retained_trials": 288,
+          "dataset_total_trials": 5184,
+          "assessment": "MOABB iterates over all runs in each .mat file and filters dynamically with `if len(run.trial) > 0: ... else: return None, None`, dropping calibration blocks regardless of count (1 in A04T vs 3 in other sessions) and preserving all 6 MI runs (288 trials) in A04T."
+        }
+      }
+    }
+  },
+  "candidates": [
+    {
+      "id": "iclr2026-01",
+      "conference": "ICLR 2026",
+      "title": "Are EEG Foundation Models Worth It? Comparative Evaluation with Traditional Decoders in Diverse BCI Tasks",
+      "paper_url": "https://proceedings.iclr.cc/paper_files/paper/2026/hash/f0f39b7686634fc81ca0112566b2c05f-Abstract-Conference.html",
+      "code_url": "https://github.com/LiuyinYang1101/STEEGFormer",
+      "issue_601_braindecode_label": "Port",
+      "issue_601_braindecode_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/steegformer.py",
+      "headline_issue": 596,
+      "repo_slug": "LiuyinYang1101/STEEGFormer",
+      "repository": {
+        "url": "https://github.com/LiuyinYang1101/STEEGFormer",
+        "slug": "LiuyinYang1101/STEEGFormer",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "542ee17918c3c2c36ba1d4ea02bedff5eb149370",
+        "file_counts": {
+          "total": 161,
+          "python": 91,
+          "notebook": 4
+        },
+        "license": {
+          "spdx": "MIT",
+          "detail": "MIT License",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": [
+              "eeg_foundation_2025/README.md"
+            ]
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": true,
+            "declared": false,
+            "import_files": [
+              "benchmark/classic/models/EEG_decoding_pipelines.py",
+              "benchmark/classic/models/ssvep_decoding_pipelines.py",
+              "data_preprocessing/alzheimer/preprocess.py",
+              "data_preprocessing/common/preprocess_utils.py",
+              "data_preprocessing/inner_speech/preprocess.py",
+              "data_preprocessing/inner_speech/utils.py",
+              "easy_start/bci_iv2a_dataset_tutorial.ipynb",
+              "pretrain/senloc_file/channel_position_information.ipynb"
+            ],
+            "import_file_count": 8,
+            "declarations": []
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": true,
+          "bci_iv_2a_files": [
+            "README.md",
+            "benchmark/classic/dataset_specs.yaml",
+            "benchmark/classic/downstream_eeg_dataset.py",
+            "benchmark/classic/downstream_task_specs.yaml",
+            "benchmark/classic/utils.py",
+            "benchmark/neural_networks/util/dataset_specs.yaml",
+            "benchmark/neural_networks/util/dataset_specs_regression_debug.yaml",
+            "benchmark/neural_networks/util/downstream_task_specs.yaml",
+            "benchmark/neural_networks/util/eeg_dataset.py",
+            "benchmark/neural_networks/util/eeg_downstream_dataset.py",
+            "benchmark/neural_networks/util/regression_utils.py",
+            "benchmark/neural_networks/util/utils.py"
+          ],
+          "bci_iv_2a_file_count": 18,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [
+            "ds003626",
+            "ds004504"
+          ],
+          "nemar_ids": [],
+          "eegdash_mentions": [
+            "eeg_foundation_2025/README.md"
+          ],
+          "hbn_mentions": [
+            "README.md"
+          ]
+        },
+        "checkpoint_links": [
+          "https://github.com/LiuyinYang1101/STEEGFormer/releases",
+          "https://github.com/LiuyinYang1101/STEEGFormer/releases/tag/ST-EEGFormer-base",
+          "https://github.com/LiuyinYang1101/STEEGFormer/releases/tag/ST-EEGFormer-large",
+          "https://github.com/LiuyinYang1101/STEEGFormer/releases/tag/ST-EEGFormer-largeV2",
+          "https://github.com/LiuyinYang1101/STEEGFormer/releases/tag/ST-EEGFormer-small"
+        ]
+      },
+      "braindecode_evidence": {
+        "classification": "separate_braindecode_port",
+        "issue_601_initial_label": "Port",
+        "issue_601_reference_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/steegformer.py",
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/steegformer.py",
+        "separate_port_verified": true,
+        "notes": "Separate Braindecode model port exists; does NOT prove the paper's authors used Braindecode (0 imports and 0 dependency declarations in upstream repository)."
+      }
+    },
+    {
+      "id": "iclr2026-02",
+      "conference": "ICLR 2026",
+      "title": "Assembling the Mind's Mosaic: Towards EEG Semantic Intent Decoding",
+      "paper_url": "https://proceedings.iclr.cc/paper_files/paper/2026/hash/b3bac97f3227c52c0179a6d967480867-Abstract-Conference.html",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "iclr2026-03",
+      "conference": "ICLR 2026",
+      "title": "Autoregressive Visual Decoding from EEG Signals",
+      "paper_url": "https://proceedings.iclr.cc/paper_files/paper/2026/hash/a4dfcbcfa1f0425cd18aafa35a68019a-Abstract-Conference.html",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "iclr2026-04",
+      "conference": "ICLR 2026",
+      "title": "Bayesian Test-Time Adaptation via Dirichlet feature projection and GMM-Driven Inference for Motor Imagery EEG Decoding",
+      "paper_url": "https://proceedings.iclr.cc/paper_files/paper/2026/hash/36eeec256f89eba9ed60cbca73ea92ed-Abstract-Conference.html",
+      "code_url": "https://github.com/luo-huan-123/BTTA-DG",
+      "issue_601_braindecode_label": "Dependency",
+      "issue_601_braindecode_url": "https://github.com/luo-huan-123/BTTA-DG/blob/master/requirements.txt",
+      "headline_issue": null,
+      "repo_slug": "luo-huan-123/BTTA-DG",
+      "repository": {
+        "url": "https://github.com/luo-huan-123/BTTA-DG",
+        "slug": "luo-huan-123/BTTA-DG",
+        "reachable": true,
+        "default_branch": "master",
+        "head_sha": "5932d026bbd8a7de106d31a6d264f4f4924537e4",
+        "file_counts": {
+          "total": 13,
+          "python": 8,
+          "notebook": 0
+        },
+        "license": {
+          "spdx": "MIT",
+          "detail": "MIT License",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": true,
+            "declared": true,
+            "import_files": [
+              "download_data.py"
+            ],
+            "import_file_count": 1,
+            "declarations": [
+              "requirements.txt:104: moabb==1.1.1"
+            ]
+          },
+          "mne": {
+            "imported": true,
+            "declared": true,
+            "import_files": [
+              "utils/EEG_augmentation.py"
+            ],
+            "import_file_count": 1,
+            "declarations": [
+              "requirements.txt:101: mne==1.7.1"
+            ]
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": true,
+          "bci_iv_2a_files": [
+            "BTTA_DG.py",
+            "README.md",
+            "download_data.py",
+            "pretrain_SincAdaptNet.py",
+            "utils/dataloader.py"
+          ],
+          "bci_iv_2a_file_count": 5,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": []
+      },
+      "braindecode_evidence": {
+        "classification": "package_declaration_only",
+        "issue_601_initial_label": "Dependency",
+        "issue_601_reference_url": "https://github.com/luo-huan-123/BTTA-DG/blob/master/requirements.txt",
+        "execution_imports": [],
+        "package_declarations": [
+          "requirements.txt:15: Braindecode==0.6"
+        ],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "Declared in dependency/setup manifest(s) with 0 active Python/notebook imports."
+      }
+    },
+    {
+      "id": "iclr2026-05",
+      "conference": "ICLR 2026",
+      "title": "CerebraGloss: Instruction-Tuning a Large Vision-Language Model for Fine-Grained Clinical EEG Interpretation",
+      "paper_url": "https://openreview.net/pdf?id=Xi1jkajWi9",
+      "code_url": "https://github.com/iewug/CerebraGloss",
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": "iewug/CerebraGloss",
+      "repository": {
+        "url": "https://github.com/iewug/CerebraGloss",
+        "slug": "iewug/CerebraGloss",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "0d47617d5502a5260533d6aceb36eb29acf66377",
+        "file_counts": {
+          "total": 216,
+          "python": 14,
+          "notebook": 0
+        },
+        "license": {
+          "spdx": "MIT",
+          "detail": "MIT License",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": false,
+          "bci_iv_2a_files": [],
+          "bci_iv_2a_file_count": 0,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": []
+      },
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "iclr2026-06",
+      "conference": "ICLR 2026",
+      "title": "CodeBrain: Bridging Decoupled Tokenizer and Multi-Scale Architecture for EEG Foundation Model",
+      "paper_url": "https://proceedings.iclr.cc/paper_files/paper/2026/hash/86d1ab582afb247ccaa84bec4a7e24f7-Abstract-Conference.html",
+      "code_url": "https://github.com/jingyingma01/CodeBrain",
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": "jingyingma01/CodeBrain",
+      "repository": {
+        "url": "https://github.com/jingyingma01/CodeBrain",
+        "slug": "jingyingma01/CodeBrain",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "22d350caf68246d2fda4f630ef837420db3fb130",
+        "file_counts": {
+          "total": 43,
+          "python": 33,
+          "notebook": 0
+        },
+        "license": {
+          "spdx": "Apache-2.0",
+          "detail": "Apache License 2.0",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": true,
+            "declared": false,
+            "import_files": [
+              "Preprocessing/ISRUC_S3.py"
+            ],
+            "import_file_count": 1,
+            "declarations": []
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": false,
+          "bci_iv_2a_files": [],
+          "bci_iv_2a_file_count": 0,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": []
+      },
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "iclr2026-07",
+      "conference": "ICLR 2026",
+      "title": "ECHO: Toward Contextual Seq2Seq Paradigms in Large EEG Models",
+      "paper_url": "https://proceedings.iclr.cc/paper_files/paper/2026/hash/f9addcbd58a65dc8ce2a3fc7195e9ecc-Abstract-Conference.html",
+      "code_url": "https://github.com/wythedee/ECHO",
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": "wythedee/ECHO",
+      "repository": {
+        "url": "https://github.com/wythedee/ECHO",
+        "slug": "wythedee/ECHO",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "8d03a63fea98fa402bf498df1053f670a428a2af",
+        "file_counts": {
+          "total": 83,
+          "python": 64,
+          "notebook": 1
+        },
+        "license": {
+          "spdx": "missing",
+          "detail": "No LICENSE file or license section detected at HEAD",
+          "source": "none"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": true,
+            "declared": true,
+            "import_files": [
+              "FAST/EEG_Dataset/ATTEN_01_GoNogo.py",
+              "FAST/EEG_Dataset/CS_04_BCIC_Track3.py",
+              "FAST/EEG_Dataset/EMO_01_DEAP.py",
+              "FAST/EEG_Dataset/EMO_02_SEED_IV.py",
+              "FAST/EEG_Dataset/EMO_03_SEED_V.py",
+              "FAST/EEG_Dataset/EMO_04_SEED.py",
+              "FAST/EEG_Dataset/EMO_05_THU_EP.py",
+              "FAST/EEG_Dataset/EP_01_CHBMIT.py",
+              "FAST/EEG_Dataset/MDD_01_Mumtaz.py",
+              "FAST/EEG_Dataset/MI_01_SSVEP_KoreaU.py"
+            ],
+            "import_file_count": 26,
+            "declarations": [
+              "requirements_encoder.txt:1: mne",
+              "requirements_preprocessing.txt:3: mne>=1.7,<2"
+            ]
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": true,
+          "bci_iv_2a_files": [
+            "EEG2Text/EEG_dataset_config.py",
+            "EEG2Text/dataset_split_config.py",
+            "EEG2Text/multisource_icl.sh",
+            "FAST/EEG_Dataset/MI_04_BCI_IV_2a.py",
+            "FAST/dataset_metadata.py",
+            "FAST/dataset_split_config.py",
+            "FAST/test_preprocessing.py",
+            "FAST/train_multisource_split.sh",
+            "PREPROCESSING.md",
+            "README.md"
+          ],
+          "bci_iv_2a_file_count": 10,
+          "cho2017": true,
+          "cho2017_files": [
+            "EEG2Text/EEG_dataset_config.py",
+            "EEG2Text/multisource_icl.sh",
+            "FAST/EEG_Dataset/MI_07_Cho2017.py",
+            "FAST/dataset_metadata.py",
+            "PREPROCESSING.md"
+          ],
+          "cho2017_file_count": 5,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": [
+          "https://huggingface.co/wythedee/ECHO"
+        ]
+      },
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "iclr2026-08",
+      "conference": "ICLR 2026",
+      "title": "HEEGNet: Hyperbolic Embeddings for EEG",
+      "paper_url": "https://proceedings.iclr.cc/paper_files/paper/2026/hash/79081c95482707d2db390542614e29cd-Abstract-Conference.html",
+      "code_url": "https://github.com/fightlesliefigt/HEEGNet",
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": "fightlesliefigt/HEEGNet",
+      "repository": {
+        "url": "https://github.com/fightlesliefigt/HEEGNet",
+        "slug": "fightlesliefigt/HEEGNet",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "5ad0df23f802db8402b734ff2cd4f2a4ab4c93b9",
+        "file_counts": {
+          "total": 213,
+          "python": 95,
+          "notebook": 4
+        },
+        "license": {
+          "spdx": "CC-BY-NC-4.0",
+          "detail": "Creative Commons Attribution-NonCommercial 4.0 International",
+          "source": "README.md#license"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": true,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [
+              "environment.yaml:25: - moabb"
+            ]
+          },
+          "mne": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": false,
+          "bci_iv_2a_files": [],
+          "bci_iv_2a_file_count": 0,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": []
+      },
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "iclr2026-09",
+      "conference": "ICLR 2026",
+      "title": "Lightweight Transformer for EEG Classification via Balanced Signed Graph Algorithm Unrolling",
+      "paper_url": "https://proceedings.iclr.cc/paper_files/paper/2026/hash/f1e7c90552850afcc2558d78950c519d-Abstract-Conference.html",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "iclr2026-10",
+      "conference": "ICLR 2026",
+      "title": "MindPilot: Closed-loop Visual Stimulation Optimization for Brain Modulation with EEG-guided Diffusion",
+      "paper_url": "https://proceedings.iclr.cc/paper_files/paper/2026/hash/b4dde7f1bc45bf9c0fda8db8f272b758-Abstract-Conference.html",
+      "code_url": "https://github.com/ncclab-sustech/MindPilot",
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": "ncclab-sustech/MindPilot",
+      "repository": {
+        "url": "https://github.com/ncclab-sustech/MindPilot",
+        "slug": "ncclab-sustech/MindPilot",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "d0280af15c980596f45a2bc4dad39d3305724822",
+        "file_counts": {
+          "total": 93,
+          "python": 53,
+          "notebook": 20
+        },
+        "license": {
+          "spdx": "custom",
+          "detail": "LicenseRef-MITNC-1.0 (MIT + NO CLAUDE License)",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": true,
+            "declared": true,
+            "import_files": [
+              "Heuristic_generation/fig-psd_clip_scatter.ipynb",
+              "experiments/exp-benchmark_heuristic_generation.py",
+              "experiments/exp-heuristic_generation_psd_feature.ipynb",
+              "experiments/exp-heuristic_generation_with_guidance_anyfeature.ipynb",
+              "experiments/exp-heuristic_generation_with_guidance_anyfeature.py",
+              "model/modulation_utils.py",
+              "server/server_utils.py"
+            ],
+            "import_file_count": 7,
+            "declarations": [
+              "environment.yml:100: - mne==1.5.1",
+              "setup.sh:30: pip install mne"
+            ]
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": false,
+          "bci_iv_2a_files": [],
+          "bci_iv_2a_file_count": 0,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": [
+          "https://huggingface.co/ByteDance/SDXL-Lightning",
+          "https://huggingface.co/datasets/LidongYang/Mindpilot"
+        ]
+      },
+      "braindecode_evidence": {
+        "classification": "package_declaration_only",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [
+          "environment.yml:48: - braindecode==0.8.1",
+          "setup.sh:21: pip install braindecode==0.8.1"
+        ],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "Declared in dependency/setup manifest(s) with 0 active Python/notebook imports. Only commented or non-import text mentions found in: model/ATMS_retrieval.py. Newly discovered package declaration not listed in Issue #601 starter table."
+      }
+    },
+    {
+      "id": "iclr2026-11",
+      "conference": "ICLR 2026",
+      "title": "ODEBrain: Continuous-Time EEG Graph for Modeling Dynamic Brain Networks",
+      "paper_url": "https://proceedings.iclr.cc/paper_files/paper/2026/hash/aebec8058f23a445353c83ede0e1ec48-Abstract-Conference.html",
+      "code_url": "https://github.com/HHJIAnmo/ODEBRAIN",
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": "HHJIAnmo/ODEBRAIN",
+      "repository": {
+        "url": "https://github.com/HHJIAnmo/ODEBRAIN",
+        "slug": "HHJIAnmo/ODEBRAIN",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "31e251ede69ed82fb47c627d2590286b6376c50a",
+        "file_counts": {
+          "total": 52,
+          "python": 16,
+          "notebook": 0
+        },
+        "license": {
+          "spdx": "MIT",
+          "detail": "MIT License",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": false,
+          "bci_iv_2a_files": [],
+          "bci_iv_2a_file_count": 0,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": []
+      },
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "iclr2026-12",
+      "conference": "ICLR 2026",
+      "title": "Omni-iEEG: A Large-Scale, Comprehensive iEEG Dataset and Benchmark for Epilepsy Research",
+      "paper_url": "https://proceedings.iclr.cc/paper_files/paper/2026/hash/eb9120be0dcaac0aec66d2e75deb69dd-Abstract-Conference.html",
+      "code_url": "https://github.com/Omni-iEEG/Omni-iEEG",
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": "Omni-iEEG/Omni-iEEG",
+      "repository": {
+        "url": "https://github.com/Omni-iEEG/Omni-iEEG",
+        "slug": "Omni-iEEG/Omni-iEEG",
+        "reachable": true,
+        "default_branch": "master",
+        "head_sha": "57c22a75a59b5c3a98006806ad42000f6a3fa5b6",
+        "file_counts": {
+          "total": 88,
+          "python": 83,
+          "notebook": 0
+        },
+        "license": {
+          "spdx": "missing",
+          "detail": "No LICENSE file or license section detected at HEAD",
+          "source": "none"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": true,
+            "declared": true,
+            "import_files": [
+              "omni_ieeg/channel_model/benchmark/evaluation_channel.py",
+              "omni_ieeg/channel_model/benchmark/evaluation_event.py",
+              "omni_ieeg/channel_model/channel_model_train/features.py",
+              "omni_ieeg/channel_model/channel_model_train/features_inference.py",
+              "omni_ieeg/exploratory_model/anatomical/evaluation.py",
+              "omni_ieeg/exploratory_model/anatomical/feature.py",
+              "omni_ieeg/exploratory_model/anatomical/feature_inference.py",
+              "omni_ieeg/exploratory_model/ictal_sleep/evaluation.py",
+              "omni_ieeg/exploratory_model/ictal_sleep/features.py",
+              "omni_ieeg/exploratory_model/ictal_sleep/features_inference.py"
+            ],
+            "import_file_count": 12,
+            "declarations": [
+              "setup.py:25: \"mne\","
+            ]
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": false,
+          "bci_iv_2a_files": [],
+          "bci_iv_2a_file_count": 0,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": []
+      },
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "iclr2026-13",
+      "conference": "ICLR 2026",
+      "title": "Step-Aware Residual-Guided Diffusion for EEG Spatial Super-Resolution",
+      "paper_url": "https://proceedings.iclr.cc/paper_files/paper/2026/hash/0d21f257b5288385cb6cb8e0ff2ce82e-Abstract-Conference.html",
+      "code_url": "https://github.com/DhrLhj/ICLR2026SRGDiff",
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": "DhrLhj/ICLR2026SRGDiff",
+      "repository": {
+        "url": "https://github.com/DhrLhj/ICLR2026SRGDiff",
+        "slug": "DhrLhj/ICLR2026SRGDiff",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "57cb6971af82e69051e272e466a7f22a4c976eef",
+        "file_counts": {
+          "total": 19,
+          "python": 13,
+          "notebook": 1
+        },
+        "license": {
+          "spdx": "missing",
+          "detail": "No LICENSE file or license section detected at HEAD",
+          "source": "none"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": false,
+          "bci_iv_2a_files": [],
+          "bci_iv_2a_file_count": 0,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": []
+      },
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "iclr2026-14",
+      "conference": "ICLR 2026",
+      "title": "Tokenizing Single-Channel EEG with Time-Frequency Motif Learning",
+      "paper_url": "https://proceedings.iclr.cc/paper_files/paper/2026/hash/3dc85735f6e2fcf093e67b134fa00d21-Abstract-Conference.html",
+      "code_url": "https://github.com/Jathurshan0330/TFM-Tokenizer",
+      "issue_601_braindecode_label": "Port",
+      "issue_601_braindecode_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/tfm_tokenizer.py",
+      "headline_issue": null,
+      "repo_slug": "Jathurshan0330/TFM-Tokenizer",
+      "repository": {
+        "url": "https://github.com/Jathurshan0330/TFM-Tokenizer",
+        "slug": "Jathurshan0330/TFM-Tokenizer",
+        "reachable": true,
+        "default_branch": "master",
+        "head_sha": "2d6da482b16dabbb2ebec808fa9f505fc6f367c4",
+        "file_counts": {
+          "total": 54,
+          "python": 13,
+          "notebook": 1
+        },
+        "license": {
+          "spdx": "MIT",
+          "detail": "MIT License",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": true,
+            "declared": true,
+            "import_files": [
+              "datasets_processing/EarEEG/process.py",
+              "datasets_processing/TUAB/process.py",
+              "datasets_processing/TUEV/process.py"
+            ],
+            "import_file_count": 3,
+            "declarations": [
+              "requirements.txt:5: mne==1.6.1"
+            ]
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": false,
+          "bci_iv_2a_files": [],
+          "bci_iv_2a_file_count": 0,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [
+            "ds005178"
+          ],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": [
+          "https://drive.google.com/file/d/18k5CoJAGzRWAsqs8-qSltVTNkp5rMnBx/view?usp=sharing",
+          "https://drive.google.com/file/d/1za78WIW4wY9kD_TQtehQCzUTIW4CRYx-/view?usp=sharing",
+          "https://huggingface.co/Jathurshan/TFM-Tokenizer"
+        ]
+      },
+      "braindecode_evidence": {
+        "classification": "separate_braindecode_port",
+        "issue_601_initial_label": "Port",
+        "issue_601_reference_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/tfm_tokenizer.py",
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/tfm_tokenizer.py",
+        "separate_port_verified": true,
+        "notes": "Separate Braindecode model port exists; does NOT prove the paper's authors used Braindecode (0 imports and 0 dependency declarations in upstream repository)."
+      }
+    },
+    {
+      "id": "iclr2026-15",
+      "conference": "ICLR 2026",
+      "title": "Uni-NTFM: A Unified Foundation Model for EEG Signal Representation Learning",
+      "paper_url": "https://proceedings.iclr.cc/paper_files/paper/2026/hash/b16e55ac49f93d33a4b87747d5121b64-Abstract-Conference.html",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "icml2026-01",
+      "conference": "ICML 2026",
+      "title": "EEG-Based Multimodal Learning via Hyperbolic Mixture-of-Curvature Experts",
+      "paper_url": "https://proceedings.mlr.press/v306/zhou26w.html",
+      "code_url": "https://github.com/zhourunhe/EEG-MoCE",
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": "zhourunhe/EEG-MoCE",
+      "repository": {
+        "url": "https://github.com/zhourunhe/EEG-MoCE",
+        "slug": "zhourunhe/EEG-MoCE",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "abf2a7ebc82ca0b86cced7914706865262e0ac42",
+        "file_counts": {
+          "total": 81,
+          "python": 77,
+          "notebook": 0
+        },
+        "license": {
+          "spdx": "custom",
+          "detail": "CBCR License 1.0 (Non-Commercial)",
+          "source": "README.md#license"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": true,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [
+              "environment.yaml:24: - moabb"
+            ]
+          },
+          "mne": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": false,
+          "bci_iv_2a_files": [],
+          "bci_iv_2a_file_count": 0,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": []
+      },
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "icml2026-02",
+      "conference": "ICML 2026",
+      "title": "EEG-FM-Bench: A Comprehensive Benchmark for the Systematic Evaluation and Diagnostic Analyses of EEG Foundation Models",
+      "paper_url": "https://proceedings.mlr.press/v306/xiong26f.html",
+      "code_url": "https://github.com/xw1216/EEG-FM-Bench",
+      "issue_601_braindecode_label": "Baseline import",
+      "issue_601_braindecode_url": "https://github.com/xw1216/EEG-FM-Bench/blob/325398d7d057ecc1216fb3510d70c16eb60337cc/baseline/eegnet/eegnet_trainer.py",
+      "headline_issue": 597,
+      "repo_slug": "xw1216/EEG-FM-Bench",
+      "repository": {
+        "url": "https://github.com/xw1216/EEG-FM-Bench",
+        "slug": "xw1216/EEG-FM-Bench",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "325398d7d057ecc1216fb3510d70c16eb60337cc",
+        "file_counts": {
+          "total": 194,
+          "python": 165,
+          "notebook": 0
+        },
+        "license": {
+          "spdx": "Apache-2.0",
+          "detail": "Apache License 2.0",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": true,
+            "declared": false,
+            "import_files": [
+              "baseline/bendr/model/configuratron/config_printinfo.py",
+              "baseline/bendr/model/configuratron/extensions.py"
+            ],
+            "import_file_count": 2,
+            "declarations": []
+          },
+          "mne": {
+            "imported": true,
+            "declared": true,
+            "import_files": [
+              "baseline/bendr/model/configuratron/config.py",
+              "baseline/bendr/model/configuratron/config_printinfo.py",
+              "baseline/bendr/model/data/dataset.py",
+              "baseline/bendr/model/transforms/channels.py",
+              "baseline/bendr/model/utils.py",
+              "baseline/labram/dataset/maker/make_TUAB.py",
+              "baseline/labram/dataset/maker/make_TUEV.py",
+              "baseline/labram/utils/utils.py",
+              "data/dataset/adftd.py",
+              "data/dataset/bcic/bcic_1a.py"
+            ],
+            "import_file_count": 30,
+            "declarations": [
+              "requirements.txt:16: mne"
+            ]
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": true,
+          "bci_iv_2a_files": [
+            "README.md",
+            "baseline/bendr/model/configuratron/extensions.py",
+            "data/dataset/bcic/bcic_2a.py",
+            "data/processor/wrapper.py"
+          ],
+          "bci_iv_2a_file_count": 4,
+          "cho2017": true,
+          "cho2017_files": [
+            "baseline/bendr/model/configuratron/extensions.py"
+          ],
+          "cho2017_file_count": 1,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": []
+      },
+      "braindecode_evidence": {
+        "classification": "execution_path_import",
+        "issue_601_initial_label": "Baseline import",
+        "issue_601_reference_url": "https://github.com/xw1216/EEG-FM-Bench/blob/325398d7d057ecc1216fb3510d70c16eb60337cc/baseline/eegnet/eegnet_trainer.py",
+        "execution_imports": [
+          {
+            "path": "baseline/conformer/conformer_trainer.py",
+            "kind": "py",
+            "symbols": [
+              "braindecode.models"
+            ]
+          },
+          {
+            "path": "baseline/eegnet/eegnet_trainer.py",
+            "kind": "py",
+            "symbols": [
+              "braindecode.models"
+            ]
+          }
+        ],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "Active braindecode imports in 2 file(s); not actively declared in manifests (commented out or omitted)."
+      }
+    },
+    {
+      "id": "icml2026-03",
+      "conference": "ICML 2026",
+      "title": "EmBrace: A Collective Knowledge Fusion Framework Toward Unified EEG Foundation Models",
+      "paper_url": "https://proceedings.mlr.press/v306/jia26d.html",
+      "code_url": "https://github.com/NeoAxiomN/EmBrace",
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": "NeoAxiomN/EmBrace",
+      "repository": {
+        "url": "https://github.com/NeoAxiomN/EmBrace",
+        "slug": "NeoAxiomN/EmBrace",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "c6bda471017c1a25e833e05bb609ed546887ba4a",
+        "file_counts": {
+          "total": 300,
+          "python": 119,
+          "notebook": 0
+        },
+        "license": {
+          "spdx": "MIT",
+          "detail": "MIT License",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": true,
+          "bci_iv_2a_files": [
+            "README.md",
+            "config/embrace/fusion/bciciv2a/t-cbramod_s-labram-cbramod-codebrain.yaml",
+            "config/embrace/fusion/bciciv2a/t-codebrain_s-labram-cbramod-codebrain.yaml",
+            "config/embrace/fusion/bciciv2a/t-labram_s-labram-cbramod-codebrain.yaml",
+            "config/embrace/fusion/run.sh",
+            "config/embrace/select/bciciv2a.yaml",
+            "config/embrace/select/run.sh",
+            "config/finetune/cbramod/bciciv2a.yaml",
+            "config/finetune/codebrain/bciciv2a.yaml",
+            "config/finetune/csbrain/bciciv2a.yaml",
+            "config/finetune/labram/bciciv2a.yaml",
+            "config/finetune/run.sh"
+          ],
+          "bci_iv_2a_file_count": 24,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": []
+      },
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "icml2026-04",
+      "conference": "ICML 2026",
+      "title": "EpiTwin: Spatiotemporal Graph Transformers for Epileptic sEEG Signal Reconstruction",
+      "paper_url": "https://proceedings.mlr.press/v306/yang26dr.html",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "icml2026-05",
+      "conference": "ICML 2026",
+      "title": "Harnessing Spectrum Video for Subject-Level Few-Shot and Cross-Montage EEG Generalization",
+      "paper_url": "https://proceedings.mlr.press/v306/wang26bt.html",
+      "code_url": "https://github.com/yanweifu-sii/BSR-VideoMAE",
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": "yanweifu-sii/BSR-VideoMAE",
+      "repository": {
+        "url": "https://github.com/yanweifu-sii/BSR-VideoMAE",
+        "slug": "yanweifu-sii/BSR-VideoMAE",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "64f4b51573260dfdc9144820ba1376891e7ef78f",
+        "file_counts": {
+          "total": 43,
+          "python": 30,
+          "notebook": 0
+        },
+        "license": {
+          "spdx": "missing",
+          "detail": "No LICENSE file or license section detected at HEAD",
+          "source": "none"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": true,
+            "declared": true,
+            "import_files": [
+              "preprocess/process_bcic2a.py",
+              "preprocess/process_tueg.py"
+            ],
+            "import_file_count": 2,
+            "declarations": [
+              "bsr-videomae-2stage/requirements-2stage.txt:7: mne",
+              "requirements.txt:8: mne==1.12.1"
+            ]
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": true,
+          "bci_iv_2a_files": [
+            "README.md",
+            "bsr-videomae-2stage/fewshot_bcic2a.py",
+            "bsr-videomae-2stage/rendering/render_bcic2a_fewshot.py",
+            "bsr-videomae-as/README.md",
+            "bsr-videomae-as/finetune.py",
+            "bsr-videomae-as/manifests/lock_template.json",
+            "bsr-videomae-as/manifests/protocol_pv2_preset.json",
+            "bsr-videomae-as/scripts/finetune_bcic2a.sh",
+            "bsr-videomae-as/scripts/make_splits.py",
+            "preprocess/process_bcic2a.py"
+          ],
+          "bci_iv_2a_file_count": 10,
+          "cho2017": true,
+          "cho2017_files": [
+            "bsr-videomae-as/README.md"
+          ],
+          "cho2017_file_count": 1,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": [
+            "bsr-videomae-as/README.md"
+          ]
+        },
+        "checkpoint_links": [
+          "https://huggingface.co/SII-WANGWei/BSR-VideoMAE-AS"
+        ]
+      },
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "icml2026-06",
+      "conference": "ICML 2026",
+      "title": "Let EEG Models Learn EEG",
+      "paper_url": "https://proceedings.mlr.press/v306/wang26fp.html",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "icml2026-07",
+      "conference": "ICML 2026",
+      "title": "Mind the State: Towards Unified, Context-Aware EEG-to-fMRI Synthesis",
+      "paper_url": "https://proceedings.mlr.press/v306/li26gp.html",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "icml2026-08",
+      "conference": "ICML 2026",
+      "title": "PATCHCODE: Discrete Latent Predictive Learning for EEG Foundation Model",
+      "paper_url": "https://proceedings.mlr.press/v306/yu26aa.html",
+      "code_url": "https://github.com/kierenyyu/Patchcode",
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": "kierenyyu/Patchcode",
+      "repository": {
+        "url": "https://github.com/kierenyyu/Patchcode",
+        "slug": "kierenyyu/Patchcode",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "805635ebd09533038f731a080c498edf7e749e4d",
+        "file_counts": {
+          "total": 24,
+          "python": 19,
+          "notebook": 0
+        },
+        "license": {
+          "spdx": "Apache-2.0",
+          "detail": "Apache License 2.0",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": false,
+          "bci_iv_2a_files": [],
+          "bci_iv_2a_file_count": 0,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": []
+      },
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "icml2026-09",
+      "conference": "ICML 2026",
+      "title": "PCRNet: Phase-aware Complex Refinement Network for EEG-based Auditory Attention Decoding",
+      "paper_url": "https://proceedings.mlr.press/v306/chen26fr.html",
+      "code_url": "https://github.com/SunshineGreeny/PCRNet",
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": "SunshineGreeny/PCRNet",
+      "repository": {
+        "url": "https://github.com/SunshineGreeny/PCRNet",
+        "slug": "SunshineGreeny/PCRNet",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "0c4ab30629fa06214b2c1ad5aa670bc01bd31681",
+        "file_counts": {
+          "total": 45,
+          "python": 5,
+          "notebook": 0
+        },
+        "license": {
+          "spdx": "missing",
+          "detail": "No LICENSE file or license section detected at HEAD",
+          "source": "none"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": true,
+            "declared": true,
+            "import_files": [
+              "main.py"
+            ],
+            "import_file_count": 1,
+            "declarations": [
+              "requirements.txt:4: mne==1.9.0"
+            ]
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": false,
+          "bci_iv_2a_files": [],
+          "bci_iv_2a_file_count": 0,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": [
+          "https://zenodo.org/record/1199011#.Yx6eHKRBxPa",
+          "https://zenodo.org/records/4004271"
+        ]
+      },
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "icml2026-10",
+      "conference": "ICML 2026",
+      "title": "Physiology as Language: Translating Respiration to EEG during Sleep",
+      "paper_url": "https://proceedings.mlr.press/v306/zha26a.html",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "icml2026-11",
+      "conference": "ICML 2026",
+      "title": "ROAMM: A Benchmark Dataset for Multimodal Human Attention Decoding and EEG-to-Text Modeling During Naturalistic Reading",
+      "paper_url": "https://proceedings.mlr.press/v306/sun26ag.html",
+      "code_url": "https://github.com/GlassBrainLab/ROAMM",
+      "issue_601_braindecode_label": "Dependency",
+      "issue_601_braindecode_url": "https://github.com/GlassBrainLab/ROAMM/blob/main/requirements.txt",
+      "headline_issue": null,
+      "repo_slug": "GlassBrainLab/ROAMM",
+      "repository": {
+        "url": "https://github.com/GlassBrainLab/ROAMM",
+        "slug": "GlassBrainLab/ROAMM",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "77702115a8ff31f659363619b1baf2d9dae1a533",
+        "file_counts": {
+          "total": 55,
+          "python": 18,
+          "notebook": 7
+        },
+        "license": {
+          "spdx": "MIT",
+          "detail": "MIT License",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": true,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [
+              "requirements.txt:83: moabb==1.2.0",
+              "roamm_environment.yml:167: - moabb==1.2.0"
+            ]
+          },
+          "mne": {
+            "imported": true,
+            "declared": true,
+            "import_files": [
+              "notebooks/create_roamm.ipynb",
+              "notebooks/mw_classifier.ipynb",
+              "notebooks/mw_fixed_analysis.ipynb",
+              "scripts/compute_plv.py",
+              "scripts/train_mw_psd_imbalanced.py"
+            ],
+            "import_file_count": 5,
+            "declarations": [
+              "requirements.txt:81: mne==1.10.1",
+              "roamm_environment.yml:165: - mne==1.10.1"
+            ]
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": false,
+          "bci_iv_2a_files": [],
+          "bci_iv_2a_file_count": 0,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [
+            "ds007629"
+          ],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": []
+      },
+      "braindecode_evidence": {
+        "classification": "execution_path_import",
+        "issue_601_initial_label": "Dependency",
+        "issue_601_reference_url": "https://github.com/GlassBrainLab/ROAMM/blob/main/requirements.txt",
+        "execution_imports": [
+          {
+            "path": "notebooks/mw_classifier.ipynb",
+            "kind": "ipynb",
+            "symbols": [
+              "braindecode.datasets:BaseConcatDataset,BaseDataset",
+              "braindecode.datasets:MOABBDataset",
+              "braindecode.datasets:create_from_X_y",
+              "braindecode.models:EEGNet",
+              "braindecode.models:EEGNet,ATCNet",
+              "braindecode.preprocessing:Preprocessor,exponential_moving_standardize,preprocess",
+              "braindecode.preprocessing:create_fixed_length_windows",
+              "braindecode.preprocessing:create_windows_from_events",
+              "braindecode.util:set_random_seeds",
+              "braindecode:EEGClassifier"
+            ]
+          }
+        ],
+        "package_declarations": [
+          "requirements.txt:11: braindecode==1.2.0",
+          "roamm_environment.yml:124: - braindecode==1.2.0"
+        ],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "Active braindecode imports in 1 file(s) with matching manifest declaration. Upgraded from Issue #601 initial 'Dependency' label after AST verification."
+      }
+    },
+    {
+      "id": "icml2026-12",
+      "conference": "ICML 2026",
+      "title": "See the Emotion: A Facial Emoji Proxy Modeling for EEG Emotion Recognition",
+      "paper_url": "https://proceedings.mlr.press/v306/hu26s.html",
+      "code_url": "https://github.com/xian-sh/SeeEmotion",
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": "xian-sh/SeeEmotion",
+      "repository": {
+        "url": "https://github.com/xian-sh/SeeEmotion",
+        "slug": "xian-sh/SeeEmotion",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "e1c8e0f71813b2a67501df20862aec0b350f7f84",
+        "file_counts": {
+          "total": 74,
+          "python": 61,
+          "notebook": 0
+        },
+        "license": {
+          "spdx": "MIT",
+          "detail": "MIT License",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": true,
+            "declared": true,
+            "import_files": [
+              "eeg2emo/backbones/atcnet.py",
+              "eeg2emo/backbones/base_util.py",
+              "eeg2emo/backbones/deep4net.py",
+              "eeg2emo/backbones/tsception.py"
+            ],
+            "import_file_count": 4,
+            "declarations": [
+              "eeg2emo/requirements.txt:5: mne"
+            ]
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": false,
+          "bci_iv_2a_files": [],
+          "bci_iv_2a_file_count": 0,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": []
+      },
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import or package declaration; vendored/adapted backbone docstrings reference Braindecode in 6 file(s)."
+      }
+    },
+    {
+      "id": "icml2026-13",
+      "conference": "ICML 2026",
+      "title": "ViEEG: Hierarchical Visual Neural Representation for EEG Brain Decoding",
+      "paper_url": "https://proceedings.mlr.press/v306/liu26ap.html",
+      "code_url": "https://github.com/LauMason/ViEEG",
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": "LauMason/ViEEG",
+      "repository": {
+        "url": "https://github.com/LauMason/ViEEG",
+        "slug": "LauMason/ViEEG",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "2365e1b20b8a31ce549a49e24937141ce0c579bf",
+        "file_counts": {
+          "total": 24,
+          "python": 20,
+          "notebook": 0
+        },
+        "license": {
+          "spdx": "Apache-2.0",
+          "detail": "Apache License 2.0",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": true,
+            "declared": false,
+            "import_files": [
+              "datasets/THINGS-EEG/preprocessing_utils.py"
+            ],
+            "import_file_count": 1,
+            "declarations": []
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": false,
+          "bci_iv_2a_files": [],
+          "bci_iv_2a_file_count": 0,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": []
+      },
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "icml2026-14",
+      "conference": "ICML 2026",
+      "title": "MEG-XL: Data-Efficient Brain-to-Text via Long-Context Pre-Training",
+      "paper_url": "https://proceedings.mlr.press/v306/jayalath26b.html",
+      "code_url": "https://github.com/neural-processing-lab/MEG-XL",
+      "issue_601_braindecode_label": "Port",
+      "issue_601_braindecode_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/megxl.py",
+      "headline_issue": null,
+      "repo_slug": "neural-processing-lab/MEG-XL",
+      "repository": {
+        "url": "https://github.com/neural-processing-lab/MEG-XL",
+        "slug": "neural-processing-lab/MEG-XL",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "97da04171d22e8fe4822cfeb3047a57ecf86b318",
+        "file_counts": {
+          "total": 80,
+          "python": 61,
+          "notebook": 0
+        },
+        "license": {
+          "spdx": "MIT",
+          "detail": "MIT License",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": true,
+            "declared": true,
+            "import_files": [
+              "brainstorm/data/camcan_dataset.py",
+              "brainstorm/data/gwilliams_dataset.py",
+              "brainstorm/data/gwilliams_word_aligned_dataset.py",
+              "brainstorm/data/preprocessing.py",
+              "brainstorm/data/smn4lang_dataset.py",
+              "brainstorm/neuro_tokenizers/biocodec/datasets/bciiv2a.py",
+              "brainstorm/neuro_tokenizers/biocodec/datasets/eeg_mmi.py",
+              "brainstorm/neuro_tokenizers/biocodec/datasets/kaggle_ern.py",
+              "brainstorm/neuro_tokenizers/biocodec/datasets/mcs.py",
+              "brainstorm/neuro_tokenizers/biocodec/datasets/n400.py"
+            ],
+            "import_file_count": 12,
+            "declarations": [
+              "requirements.txt:12: mne>=1.4.0"
+            ]
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": true,
+          "bci_iv_2a_files": [
+            "brainstorm/neuro_tokenizers/biocodec/datasets/__init__.py",
+            "brainstorm/neuro_tokenizers/biocodec/datasets/bciiv2a.py",
+            "brainstorm/neuro_tokenizers/biocodec/ft_trainer.py"
+          ],
+          "bci_iv_2a_file_count": 3,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [
+            "ds004078"
+          ],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": [
+          "https://huggingface.co/datasets/pnpl/LibriBrain",
+          "https://huggingface.co/pnpl/MEG-XL",
+          "https://osf.io/ag3kj/"
+        ]
+      },
+      "braindecode_evidence": {
+        "classification": "separate_braindecode_port",
+        "issue_601_initial_label": "Port",
+        "issue_601_reference_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/megxl.py",
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/megxl.py",
+        "separate_port_verified": true,
+        "notes": "Separate Braindecode model port exists; does NOT prove the paper's authors used Braindecode (0 imports and 0 dependency declarations in upstream repository)."
+      }
+    },
+    {
+      "id": "icml2026-15",
+      "conference": "ICML 2026",
+      "title": "NeuroCLUS: A Foundation Model with Functional Clustering for Intracranial Neural Decoding",
+      "paper_url": "https://proceedings.mlr.press/v306/zheng26u.html",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-01",
+      "conference": "NeurIPS 2026",
+      "title": "A Confound-Controlled EEG Handwriting Dataset for Foundation Models",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/139358",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-02",
+      "conference": "NeurIPS 2026",
+      "title": "Brain-OF: An Omnifunctional Foundation Model for fMRI, EEG and MEG",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/155505",
+      "code_url": null,
+      "issue_601_braindecode_label": "Port",
+      "issue_601_braindecode_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/brainof.py",
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "separate_braindecode_port",
+        "issue_601_initial_label": "Port",
+        "issue_601_reference_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/brainof.py",
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/brainof.py",
+        "separate_port_verified": true,
+        "notes": "Separate Braindecode model port exists; does NOT prove the paper's authors used Braindecode (0 imports and 0 dependency declarations in upstream repository)."
+      }
+    },
+    {
+      "id": "neurips2026-03",
+      "conference": "NeurIPS 2026",
+      "title": "BrainPro: Process-conditioned Pretraining with Topographic Retrieval for Large EEG Models",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/148573",
+      "code_url": "https://github.com/yi-ding-cs/BrainPro",
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": "yi-ding-cs/BrainPro",
+      "repository": {
+        "url": "https://github.com/yi-ding-cs/BrainPro",
+        "slug": "yi-ding-cs/BrainPro",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "776d73efa7718c2bd6675581dbcbb7f04870596d",
+        "file_counts": {
+          "total": 47,
+          "python": 37,
+          "notebook": 0
+        },
+        "license": {
+          "spdx": "custom",
+          "detail": "CBCR License 1.0 (Non-Commercial)",
+          "source": "LICENSE-CBCR"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": true,
+            "declared": true,
+            "import_files": [
+              "script/preprocessing_downstream/decode_attention.py",
+              "script/preprocessing_downstream/pre_process_seed_vii.py",
+              "script/preprocessing_downstream/preprocessing_mumtaz.py",
+              "script/preprocessing_downstream/preprocessing_seed5.py",
+              "script/preprocessing_downstream/preprocessing_seed7.py",
+              "script/preprocessing_downstream/preprocessing_stress.py"
+            ],
+            "import_file_count": 6,
+            "declarations": [
+              "requirements.txt:6: mne"
+            ]
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": true,
+          "bci_iv_2a_files": [
+            "BrainPro_v1.py",
+            "README.md",
+            "configs/downstream.json",
+            "preprocess_downstream.py",
+            "script/channels.py",
+            "script/engine_downstream.py",
+            "script/preprocessing_downstream/preprocessing_bciciv2a.py"
+          ],
+          "bci_iv_2a_file_count": 7,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": [
+          "https://huggingface.co/dycs/BrainPro-V1",
+          "https://huggingface.co/dycs/BrainPro-V1/resolve/main/brainpro-base.pth"
+        ]
+      },
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-04",
+      "conference": "NeurIPS 2026",
+      "title": "CLEF: EEG Foundation Models for Learning Clinical Semantics",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/148625",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-05",
+      "conference": "NeurIPS 2026",
+      "title": "DEFT: Disentanglement-Enhanced Fine-Tuning for EEG Foundation Models",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/149268",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-06",
+      "conference": "NeurIPS 2026",
+      "title": "EEG Benchmarking Needs a Task Specification Layer: NeuroDoc for Rulebook-Guided, Executable Benchmark Construction",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/139164",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-07",
+      "conference": "NeurIPS 2026",
+      "title": "EEGFaceSem: An EEG Benchmark with Paired Generative Latents for Semantic Visual Modeling",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/138993",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-08",
+      "conference": "NeurIPS 2026",
+      "title": "EEG-X: Toward Device-Agnostic and Noise-Robust Foundation Models for EEG",
+      "paper_url": "https://neurips.cc/virtual/2026/loc/sydney/poster/152276",
+      "code_url": "https://github.com/Emotiv/EEG-X",
+      "issue_601_braindecode_label": "Port",
+      "issue_601_braindecode_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/eegx.py",
+      "headline_issue": null,
+      "repo_slug": "Emotiv/EEG-X",
+      "repository": {
+        "url": "https://github.com/Emotiv/EEG-X",
+        "slug": "Emotiv/EEG-X",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "435d5c89b62d54ecff48e341fabcea0dcd5114c5",
+        "file_counts": {
+          "total": 174,
+          "python": 112,
+          "notebook": 3
+        },
+        "license": {
+          "spdx": "custom",
+          "detail": "Custom research/non-commercial terms (no root LICENSE file)",
+          "source": "README.md#license"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": true,
+            "declared": true,
+            "import_files": [
+              "eegx/data/adapters/kalunga.py",
+              "eegx/data/adapters/physionet.py",
+              "eegx/data/adapters/tuab.py",
+              "eegx/data/adapters/tuev.py",
+              "eegx/data/preprocessing.py",
+              "notebooks/sensor_visualization.ipynb",
+              "tests/test/pipeline/adapters.py",
+              "tests/test/pipeline/native_hdf5.py",
+              "tests/test/pipeline/preprocessing.py"
+            ],
+            "import_file_count": 9,
+            "declarations": [
+              "pyproject.toml:11: \"mne>=1.10,<2\","
+            ]
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": true,
+          "bci_iv_2a_files": [
+            "README.md",
+            "configs/bciciv-2a-finetune.yaml",
+            "configs/bciciv-2a-in-domain-finetune.yaml",
+            "configs/bciciv-2a-in-domain.yaml",
+            "configs/bciciv-2a-linear-probe.yaml",
+            "data/manifest.json",
+            "data/protocol.json",
+            "data/split-selection-evidence.json",
+            "data/study.json",
+            "eegx/data/adapters/bciciv.py",
+            "eegx/data/dataset/catalog.py",
+            "eegx/data/dataset/schema.py"
+          ],
+          "bci_iv_2a_file_count": 16,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": []
+      },
+      "braindecode_evidence": {
+        "classification": "separate_braindecode_port",
+        "issue_601_initial_label": "Port",
+        "issue_601_reference_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/eegx.py",
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/eegx.py",
+        "separate_port_verified": true,
+        "notes": "Separate Braindecode model port exists; does NOT prove the paper's authors used Braindecode (0 imports and 0 dependency declarations in upstream repository)."
+      }
+    },
+    {
+      "id": "neurips2026-09",
+      "conference": "NeurIPS 2026",
+      "title": "LAtte: Hyperbolic Lorentz Attention for Joint-Subject EEG Classification",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/148511",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-10",
+      "conference": "NeurIPS 2026",
+      "title": "LEAF: Language-EEG Aligned Foundation Model for Brain-Computer Interfaces",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/154809",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-11",
+      "conference": "NeurIPS 2026",
+      "title": "L-FAME: Longitudinal Focused Attention Meditation EEG Dataset and Benchmark",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/139264",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-12",
+      "conference": "NeurIPS 2026",
+      "title": "MAGE: Towards Generalizable Multi-timescale EEG Representations",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/151203",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-13",
+      "conference": "NeurIPS 2026",
+      "title": "Mechanistic Interpretability of EEG Foundation Models via Sparse Autoencoders",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/150909",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-14",
+      "conference": "NeurIPS 2026",
+      "title": "MENDR: Manifold-Embedded Neural Data Representations for Channel-Agnostic EEG Foundation Modeling",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/149502",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-15",
+      "conference": "NeurIPS 2026",
+      "title": "MindAlign: Bridging EEG, Vision, and Language for Zero-Shot Visual Decoding",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/149255",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-16",
+      "conference": "NeurIPS 2026",
+      "title": "NeuroAtlas: Benchmarking Foundation Models for Clinical EEG and Brain-Computer Interfaces",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/139374",
+      "code_url": "https://github.com/kkontras/NeuroAtlas",
+      "issue_601_braindecode_label": "Dependency",
+      "issue_601_braindecode_url": "https://github.com/kkontras/NeuroAtlas/blob/0eacf81839e3d9edf9e744a8028f443cbd4f62a9/pyproject.toml#L63",
+      "headline_issue": 598,
+      "repo_slug": "kkontras/NeuroAtlas",
+      "repository": {
+        "url": "https://github.com/kkontras/NeuroAtlas",
+        "slug": "kkontras/NeuroAtlas",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "ec51ea0f8b4738499e6d0a6e87676c8082f252c5",
+        "file_counts": {
+          "total": 540,
+          "python": 334,
+          "notebook": 1
+        },
+        "license": {
+          "spdx": "MIT",
+          "detail": "MIT License",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": true,
+            "declared": false,
+            "import_files": [
+              "src/neuroatlas/extensions/datasets/dataio/moabb_hinss2021.py",
+              "src/neuroatlas/extensions/datasets/dataio/moabb_loader.py",
+              "src/neuroatlas/extensions/datasets/dataio/moabb_vendored/__init__.py",
+              "src/neuroatlas/extensions/datasets/dataio/moabb_vendored/dreyer2023.py",
+              "src/neuroatlas/extensions/datasets/dataio/moabb_vendored/kim2025.py"
+            ],
+            "import_file_count": 5,
+            "declarations": []
+          },
+          "mne": {
+            "imported": true,
+            "declared": true,
+            "import_files": [
+              "src/neuroatlas/extensions/datasets/dataio/aub_med.py",
+              "src/neuroatlas/extensions/datasets/dataio/bci.py",
+              "src/neuroatlas/extensions/datasets/dataio/bci_windowing.py",
+              "src/neuroatlas/extensions/datasets/dataio/mass.py",
+              "src/neuroatlas/extensions/datasets/dataio/moabb_hinss2021.py",
+              "src/neuroatlas/extensions/datasets/dataio/moabb_vendored/dreyer2023.py",
+              "src/neuroatlas/extensions/datasets/dataio/moabb_vendored/kim2025.py",
+              "src/neuroatlas/extensions/datasets/dataio/parkinson.py",
+              "src/neuroatlas/extensions/datasets/dataio/sleepedf_physioex.py",
+              "src/neuroatlas/extensions/datasets/physioex/datasets/hpap.py"
+            ],
+            "import_file_count": 13,
+            "declarations": [
+              "pyproject.toml:64: \"mne>=1.11,<1.14\",",
+              "requirements-fm.txt:52: mne==1.11.0"
+            ]
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": true,
+          "bci_iv_2a_files": [
+            "docs/getting-started/walkthrough.md",
+            "docs/guide/advanced.md",
+            "docs/guide/benchmarks.md",
+            "pyproject.toml",
+            "requirements-fm.txt",
+            "run/default_runs.sh",
+            "src/neuroatlas/configs/benchmarks/bci_motor_imagery.yaml",
+            "src/neuroatlas/configs/cohorts/README.md",
+            "src/neuroatlas/configs/cohorts/bnci2014_001/cohort.yaml",
+            "src/neuroatlas/extensions/datasets/dataio/bci.py",
+            "src/neuroatlas/extensions/datasets/dataio/bci_paths.py",
+            "src/neuroatlas/extensions/datasets/dataio/moabb_loader.py"
+          ],
+          "bci_iv_2a_file_count": 15,
+          "cho2017": true,
+          "cho2017_files": [
+            "src/neuroatlas/configs/cohorts/README.md",
+            "src/neuroatlas/configs/cohorts/cho2017/cohort.yaml",
+            "src/neuroatlas/extensions/datasets/adapters/cho2017.py",
+            "src/neuroatlas/extensions/datasets/adapters/cognitive.py",
+            "src/neuroatlas/extensions/datasets/dataio/bci.py",
+            "src/neuroatlas/extensions/datasets/dataio/bci_paths.py",
+            "src/neuroatlas/extensions/datasets/preprocessors/preprocess_moabb_mi.py",
+            "src/neuroatlas/extensions/models/eegnetv4.py"
+          ],
+          "cho2017_file_count": 8,
+          "openneuro_ids": [
+            "ds005873"
+          ],
+          "nemar_ids": [
+            "nm000118",
+            "nm000127",
+            "nm000132",
+            "nm000135",
+            "nm000139",
+            "nm000140",
+            "nm000146",
+            "nm000158",
+            "nm000169",
+            "nm000231",
+            "nm000244",
+            "nm000250",
+            "nm000264",
+            "nm000267"
+          ],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": []
+      },
+      "braindecode_evidence": {
+        "classification": "execution_path_import",
+        "issue_601_initial_label": "Dependency",
+        "issue_601_reference_url": "https://github.com/kkontras/NeuroAtlas/blob/0eacf81839e3d9edf9e744a8028f443cbd4f62a9/pyproject.toml#L63",
+        "execution_imports": [
+          {
+            "path": "src/neuroatlas/extensions/datasets/dataio/bci.py",
+            "kind": "py",
+            "symbols": [
+              "braindecode.datasets.moabb:MOABBDataset",
+              "braindecode.datasets:BaseConcatDataset,WindowsDataset",
+              "braindecode.preprocessing:Preprocessor,preprocess"
+            ]
+          },
+          {
+            "path": "src/neuroatlas/extensions/datasets/dataio/bci_windowing.py",
+            "kind": "py",
+            "symbols": [
+              "braindecode.datasets.base:BaseConcatDataset,WindowsDataset"
+            ]
+          },
+          {
+            "path": "src/neuroatlas/extensions/datasets/dataio/moabb_loader.py",
+            "kind": "py",
+            "symbols": [
+              "braindecode.datasets.moabb:MOABBDataset",
+              "braindecode.datasets:BaseConcatDataset",
+              "braindecode.preprocessing.windowers:create_windows_from_events",
+              "braindecode.preprocessing:Preprocessor,preprocess"
+            ]
+          },
+          {
+            "path": "src/neuroatlas/extensions/datasets/dataio/sleepedf_physioex.py",
+            "kind": "py",
+            "symbols": [
+              "braindecode.datasets.base:BaseConcatDataset,BaseDataset",
+              "braindecode.preprocessing:Preprocessor",
+              "braindecode.preprocessing:create_windows_from_events,preprocess"
+            ]
+          },
+          {
+            "path": "src/neuroatlas/extensions/models/backbones/biot.py",
+            "kind": "py",
+            "symbols": [
+              "braindecode.models:BIOT"
+            ]
+          },
+          {
+            "path": "src/neuroatlas/extensions/models/backbones/cbramod.py",
+            "kind": "py",
+            "symbols": [
+              "braindecode.models:CBraMod"
+            ]
+          },
+          {
+            "path": "src/neuroatlas/extensions/models/backbones/eegnetv4.py",
+            "kind": "py",
+            "symbols": [
+              "braindecode.models:EEGNetv4"
+            ]
+          },
+          {
+            "path": "src/neuroatlas/extensions/models/backbones/labram.py",
+            "kind": "py",
+            "symbols": [
+              "braindecode.models.labram:LABRAM_CHANNEL_ORDER",
+              "braindecode.models:Labram"
+            ]
+          }
+        ],
+        "package_declarations": [
+          "pyproject.toml:63: \"braindecode>=1.4,<1.5\",",
+          "requirements-fm.txt:57: braindecode==1.4.0"
+        ],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "Active braindecode imports in 8 file(s) with matching manifest declaration. Upgraded from Issue #601 initial 'Dependency' label after AST verification."
+      }
+    },
+    {
+      "id": "neurips2026-17",
+      "conference": "NeurIPS 2026",
+      "title": "Neuro-KE: Knowledge-Guided Interfaces for Semantically Grounded EEG Foundation Models",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/153319",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-18",
+      "conference": "NeurIPS 2026",
+      "title": "On Length Bias in EEG-to-Text Decoding",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/149964",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-19",
+      "conference": "NeurIPS 2026",
+      "title": "Predicting Only from Selected Evidence: A Tempered Product-of-Experts Bottleneck for Auditable EEG Diagnosis",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/150685",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-20",
+      "conference": "NeurIPS 2026",
+      "title": "Rest-Tuning: Data-Efficient Adaptation of EEG Foundation Models to Individuals via Resting-State Signals",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/153812",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-21",
+      "conference": "NeurIPS 2026",
+      "title": "Semantic-Level Invariant Representation Learning for Cross-Hospital Clinical EEG Modeling",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/149980",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-22",
+      "conference": "NeurIPS 2026",
+      "title": "SPERA: Spherical Prior EEG Foundation Model with Geometry- and Frequency-Aware Latent Prediction",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/155259",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-23",
+      "conference": "NeurIPS 2026",
+      "title": "Standing on the Shoulders of Giants: Rethinking EEG Foundation Model Pretraining via Multi-Teacher Distillation",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/150310",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-24",
+      "conference": "NeurIPS 2026",
+      "title": "Vibe-Spike: An Energy-Preserving EEG Foundation Model Through the Landscape of Neural Coherence",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/154655",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-25",
+      "conference": "NeurIPS 2026",
+      "title": "What do EEG Foundation Models Capture from Human Brain Signals?",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/150770",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-26",
+      "conference": "NeurIPS 2026",
+      "title": "What Do EEG Representations Reveal? Multiview Neural Representations to Demystify the EEG-Visual Alignment",
+      "paper_url": "https://neurips.cc/virtual/2026/poster/151889",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-27",
+      "conference": "NeurIPS 2026",
+      "title": "CORTEG: Foundation Models Enable Cross-Modality Representation Transfer from Scalp to Intracranial Brain Recordings",
+      "paper_url": "https://arxiv.org/abs/2605.10337",
+      "code_url": "https://github.com/LiuyinYang1101/CORTEG",
+      "issue_601_braindecode_label": "Port",
+      "issue_601_braindecode_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/corteg.py",
+      "headline_issue": null,
+      "repo_slug": "LiuyinYang1101/CORTEG",
+      "repository": {
+        "url": "https://github.com/LiuyinYang1101/CORTEG",
+        "slug": "LiuyinYang1101/CORTEG",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "caafb78fbebdd9448814f96d7e61083a3eb62663",
+        "file_counts": {
+          "total": 337,
+          "python": 42,
+          "notebook": 1
+        },
+        "license": {
+          "spdx": "MIT",
+          "detail": "MIT License",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": true,
+            "declared": true,
+            "import_files": [
+              "data/stanford_preprocessing/prepare_taskFormatedData_Stanford.py"
+            ],
+            "import_file_count": 1,
+            "declarations": [
+              "pyproject.toml:27: mne = [\"mne>=1.6\"]"
+            ]
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": false,
+          "bci_iv_2a_files": [],
+          "bci_iv_2a_file_count": 0,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": [
+          "https://github.com/LiuyinYang1101/STEEGFormer/releases/download/ST-EEGFormer-small/checkpoint-300.pth"
+        ]
+      },
+      "braindecode_evidence": {
+        "classification": "separate_braindecode_port",
+        "issue_601_initial_label": "Port",
+        "issue_601_reference_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/corteg.py",
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": "https://github.com/braindecode/braindecode/blob/bd93d350f68f7c25cef93fd0116a31b65b9852e3/braindecode/models/corteg.py",
+        "separate_port_verified": true,
+        "notes": "Separate Braindecode model port exists; does NOT prove the paper's authors used Braindecode (0 imports and 0 dependency declarations in upstream repository)."
+      }
+    },
+    {
+      "id": "neurips2026-28",
+      "conference": "NeurIPS 2026",
+      "title": "BrainCoT: A Multi-Task Zero-Shot Brain Signal Foundation Model with Neurometric-Anchored Chain-of-Thought Reasoning",
+      "paper_url": "https://github.com/5GYYYYY/BrainCoT",
+      "code_url": "https://github.com/5GYYYYY/BrainCoT",
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": "5GYYYYY/BrainCoT",
+      "repository": {
+        "url": "https://github.com/5GYYYYY/BrainCoT",
+        "slug": "5GYYYYY/BrainCoT",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "4d0afbb842a25ffdd8e7c84138b5103a51e1d1cf",
+        "file_counts": {
+          "total": 11,
+          "python": 6,
+          "notebook": 0
+        },
+        "license": {
+          "spdx": "MIT",
+          "detail": "MIT License",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": false,
+          "bci_iv_2a_files": [],
+          "bci_iv_2a_file_count": 0,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": [
+          "https://huggingface.co/Qwen/Qwen3-0.6B"
+        ]
+      },
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    },
+    {
+      "id": "neurips2026-29",
+      "conference": "NeurIPS 2026",
+      "title": "NeuroRVQ: Multi-Scale Biosignal Tokenization for Generative Foundation Models",
+      "paper_url": "https://neurorvq.github.io/",
+      "code_url": "https://github.com/KonstantinosBarmpas/NeuroRVQ",
+      "issue_601_braindecode_label": "Port",
+      "issue_601_braindecode_url": "https://braindecode.org/stable/generated/braindecode.models.NeuroRVQ.html",
+      "headline_issue": null,
+      "repo_slug": "KonstantinosBarmpas/NeuroRVQ",
+      "repository": {
+        "url": "https://github.com/KonstantinosBarmpas/NeuroRVQ",
+        "slug": "KonstantinosBarmpas/NeuroRVQ",
+        "reachable": true,
+        "default_branch": "main",
+        "head_sha": "964732990078782321b9b57dc5ce1861669f1f63",
+        "file_counts": {
+          "total": 59,
+          "python": 39,
+          "notebook": 0
+        },
+        "license": {
+          "spdx": "CC-BY-NC-4.0",
+          "detail": "Creative Commons Attribution-NonCommercial 4.0 International",
+          "source": "LICENSE"
+        },
+        "libraries": {
+          "eegdash": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": [],
+            "readme_or_doc_mentions": []
+          },
+          "moabb": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          },
+          "mne": {
+            "imported": false,
+            "declared": false,
+            "import_files": [],
+            "import_file_count": 0,
+            "declarations": []
+          }
+        },
+        "datasets": {
+          "bci_iv_2a": false,
+          "bci_iv_2a_files": [],
+          "bci_iv_2a_file_count": 0,
+          "cho2017": false,
+          "cho2017_files": [],
+          "cho2017_file_count": 0,
+          "openneuro_ids": [],
+          "nemar_ids": [],
+          "eegdash_mentions": [],
+          "hbn_mentions": []
+        },
+        "checkpoint_links": [
+          "https://huggingface.co/ntinosbarmpas/NeuroRVQ"
+        ]
+      },
+      "braindecode_evidence": {
+        "classification": "separate_braindecode_port",
+        "issue_601_initial_label": "Port",
+        "issue_601_reference_url": "https://braindecode.org/stable/generated/braindecode.models.NeuroRVQ.html",
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": "https://braindecode.org/stable/generated/braindecode.models.NeuroRVQ.html",
+        "separate_port_verified": true,
+        "notes": "Separate Braindecode model port exists; does NOT prove the paper's authors used Braindecode (0 imports and 0 dependency declarations in upstream repository)."
+      }
+    },
+    {
+      "id": "neurips2026-30",
+      "conference": "NeurIPS 2026",
+      "title": "NeuroNTP - A Generalizable Multimodal Foundation Model for Epilepsy",
+      "paper_url": "https://se.jku.at/neurontp-a-generalizable-multimodal-foundation-model-for-epilepsy/",
+      "code_url": null,
+      "issue_601_braindecode_label": null,
+      "issue_601_braindecode_url": null,
+      "headline_issue": null,
+      "repo_slug": null,
+      "repository": null,
+      "braindecode_evidence": {
+        "classification": "none",
+        "issue_601_initial_label": null,
+        "issue_601_reference_url": null,
+        "execution_imports": [],
+        "package_declarations": [],
+        "separate_port_url": null,
+        "separate_port_verified": null,
+        "notes": "No braindecode import, dependency declaration, or known port."
+      }
+    }
+  ]
+}

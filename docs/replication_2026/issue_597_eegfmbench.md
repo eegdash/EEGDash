@@ -39,7 +39,7 @@ Key verified findings:
 | Upstream dataset | `moabb.datasets.BNCI2014_001` (18 MAT files from `https://lampx.tugraz.at/~bci/database/001-2014/`) |
 | Pretrained EEGPT Hub repo | `braindecode/eegpt-pretrained` (non-gated, license: `bsd-3-clause`) |
 | EEGPT Hub commit SHA | `219dd7b2d1e294007ea88b0a4dfec73b90bd2b6e` |
-| EEGPT weights (`model.safetensors`) | `101,160,080` bytes; SHA-256 `fb34c2060998324679b9534f9d17a2289a232d0276dd2b8b7d5b088f876f621` |
+| EEGPT weights (`model.safetensors`) | `101,160,080` bytes; SHA-256 `fb34c20609983324679b9534f9d17a2289a232d0276dd2b8b7d5b088f876f621` |
 | Python / OS | Python `3.12.3` on `Linux-7.0.0-44-generic-x86_64-with-glibc2.39` |
 | GPU | `NVIDIA GeForce RTX 4070` (12 GiB VRAM) |
 | PyTorch | `2.16.0+cu132` |
@@ -172,8 +172,8 @@ Run from the repository root with the project environment and shared caches:
 
 ```bash
 export PYTHONPATH="$PWD"
-export EEGDASH_CACHE_DIR=/home/molin/eegdash_swarm_cache/eegdash
-export MNE_DATA=/home/molin/eegdash_swarm_cache/mne_data
+export EEGDASH_CACHE_DIR="${EEGDASH_CACHE_DIR:-$HOME/.cache/eegdash}"
+export MNE_DATA="${MNE_DATA:-$HOME/mne_data}"
 
 # 1. End-to-end 18-file / 108-run block, event, and signal parity audit (+ cache 256 Hz epochs)
 python scripts/replication_2026/repro_icml_597_eegfmbench.py \

@@ -44,6 +44,7 @@ import math
 import os
 import platform
 import random
+import tempfile
 import time
 import warnings
 from dataclasses import asdict, dataclass
@@ -67,6 +68,7 @@ import braindecode
 import eegdash
 from braindecode.models import EEGPT, EEGNet
 from eegdash import EEGDashDataset
+from eegdash.paths import get_default_cache_dir
 
 BCIC2A_EEG_CHANNELS: tuple[str, ...] = (
     "Fz",
@@ -388,7 +390,7 @@ def evaluate_equivalence(
     dict
         Summary statistics (mean, sample std with ``ddof=1``, paired difference
         mean/std/max, 95% t-interval, paired t-test p-value, and boolean
-        ``equivalent`` flag).
+        ``within_mean_tolerance`` flag).
 
     """
     a = np.asarray(scores_a, dtype=np.float64)
@@ -576,7 +578,7 @@ def build_raw_from_uv(raw_uv: np.ndarray, sfreq: float = SFREQ_RAW) -> mne.io.Ra
 
 
 def load_upstream_bnci(
-    mne_data_dir: Path,
+    mne_data_dir: Path | None,
 ) -> tuple[
     list[dict[str, Any]],
     dict[tuple[int, str, int], RunRecord],
@@ -600,8 +602,9 @@ def load_upstream_bnci(
     runs_list: list[np.ndarray] = []
     splits_list: list[np.ndarray] = []
 
+    path_arg = str(mne_data_dir) if mne_data_dir is not None else None
     for subject in range(1, 10):
-        paths = bnci.data_path(subject, path=str(mne_data_dir))
+        paths = bnci.data_path(subject, path=path_arg)
         by_code = {Path(p).stem[-1]: Path(p) for p in paths}
         for session_code in ("T", "E"):
             mat_path = by_code[session_code]
@@ -819,6 +822,44 @@ def compute_waveform_parity(
     }
 
 
+def audit_bad_acq_skip_crop_parity(
+    upstream_rec: RunRecord, eegdash_rec: RunRecord
+) -> dict[str, Any]:
+    """Compare 256 Hz epoch parity before and after stripping BDF tail padding."""
+    raw_u = build_raw_from_uv(upstream_rec.raw_uv, sfreq=SFREQ_RAW)
+    raw_e_uncropped = build_raw_from_uv(eegdash_rec.raw_uv, sfreq=SFREQ_RAW)
+    n_keep = min(upstream_rec.n_samples_raw, eegdash_rec.n_samples_raw)
+    raw_e_cropped = build_raw_from_uv(eegdash_rec.raw_uv[:, :n_keep], sfreq=SFREQ_RAW)
+
+    raw_u_256 = preprocess_raw_eegfmbench(raw_u, target_sfreq=SFREQ_TARGET)
+    raw_e_unc_256 = preprocess_raw_eegfmbench(
+        raw_e_uncropped, target_sfreq=SFREQ_TARGET
+    )
+    raw_e_crp_256 = preprocess_raw_eegfmbench(raw_e_cropped, target_sfreq=SFREQ_TARGET)
+
+    cue_onsets = (
+        upstream_rec.trial_starts_0based.astype(np.float64) / SFREQ_RAW + CUE_OFFSET_SEC
+    )
+    ep_u = extract_windows_uv(raw_u_256, cue_onsets)
+    ep_unc = extract_windows_uv(raw_e_unc_256, cue_onsets)
+    ep_crp = extract_windows_uv(raw_e_crp_256, cue_onsets)
+
+    unc_parity = compute_waveform_parity(ep_u, ep_unc)
+    crp_parity = compute_waveform_parity(ep_u, ep_crp)
+    return {
+        "run_key": (
+            f"sub-{upstream_rec.subject}_ses-{upstream_rec.session}_run-{upstream_rec.run}"
+        ),
+        "upstream_n_times_250": upstream_rec.n_samples_raw,
+        "eegdash_uncropped_n_times_250": eegdash_rec.n_samples_raw,
+        "upstream_n_times_256": int(raw_u_256.n_times),
+        "eegdash_uncropped_n_times_256": int(raw_e_unc_256.n_times),
+        "eegdash_cropped_n_times_256": int(raw_e_crp_256.n_times),
+        "uncropped_256hz_parity": unc_parity,
+        "cropped_256hz_parity": crp_parity,
+    }
+
+
 def run_parity_audit(
     file_audits: list[dict[str, Any]],
     upstream_runs: dict[tuple[int, str, int], RunRecord],
@@ -915,6 +956,28 @@ def run_parity_audit(
     )
     timing_offset = compare_indexing_offset(all_1based_trials)
 
+    # Diagnostic check: identify worst uncropped 256 Hz trial's run and verify
+    # parity after stripping the 15-sample BDF BAD_ACQ_SKIP tail padding.
+    per_trial_rms = np.sqrt(
+        np.mean(
+            (
+                eegdash_0.epochs_uv.astype(np.float64)
+                - upstream_0.epochs_uv.astype(np.float64)
+            )
+            ** 2,
+            axis=(1, 2),
+        )
+    )
+    worst_idx = int(np.argmax(per_trial_rms))
+    worst_key = (
+        int(upstream_0.subjects[worst_idx]),
+        str(upstream_0.sessions[worst_idx]),
+        int(upstream_0.runs[worst_idx]),
+    )
+    crop_diag = audit_bad_acq_skip_crop_parity(
+        upstream_runs[worst_key], eegdash_runs[worst_key]
+    )
+
     return {
         "n_mat_files": len(file_audits),
         "n_runs": len(keys),
@@ -952,6 +1015,7 @@ def run_parity_audit(
             "max_abs_diff_uv": parity_1based["max_abs_diff_uv"],
             "rms_diff_uv": parity_1based["rms_diff_uv"],
         },
+        "bad_acq_skip_crop_diagnostic": crop_diag,
         "file_audits": file_audits,
     }
 
@@ -1533,6 +1597,47 @@ def load_epoch_bundles_npz(
     return upstream_0, upstream_1, eegdash_0
 
 
+def write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+    """Write JSON via a sibling temporary file and atomic ``os.replace``.
+
+    Ensures an interrupted ``--resume`` run never leaves a truncated JSON file
+    on disk.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    serialized = json.dumps(payload, indent=2, default=asdict)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp"
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(serialized)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def resolve_cache_dirs(
+    eegdash_cache_dir: Path | None, mne_data_dir: Path | None
+) -> tuple[Path, Path | None]:
+    """Resolve portable EEGDash and MNE/MOABB cache directories."""
+    resolved_eegdash = (
+        eegdash_cache_dir.expanduser()
+        if eegdash_cache_dir is not None
+        else Path(get_default_cache_dir())
+    )
+    if mne_data_dir is not None:
+        resolved_mne: Path | None = mne_data_dir.expanduser()
+    else:
+        env_mne = os.environ.get("MNE_DATA") or mne.get_config("MNE_DATA")
+        resolved_mne = Path(env_mne).expanduser() if env_mne else None
+    return resolved_eegdash, resolved_mne
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """Parse CLI arguments."""
     parser = argparse.ArgumentParser(
@@ -1550,24 +1655,20 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--eegdash-cache-dir",
         type=Path,
-        default=Path(
-            os.environ.get(
-                "EEGDASH_CACHE_DIR",
-                "/home/molin/eegdash_swarm_cache/eegdash",
-            )
+        default=None,
+        help=(
+            "Cache directory for EEGDash nm000139 "
+            "(defaults to eegdash.paths.get_default_cache_dir())."
         ),
-        help="Cache directory for EEGDash nm000139.",
     )
     parser.add_argument(
         "--mne-data-dir",
         type=Path,
-        default=Path(
-            os.environ.get(
-                "MNE_DATA",
-                "/home/molin/eegdash_swarm_cache/mne_data",
-            )
+        default=None,
+        help=(
+            "Cache directory for MOABB/MNE BNCI 2014-001 MAT files "
+            "(defaults to MNE_DATA / MNE config)."
         ),
-        help="Cache directory for MOABB/MNE BNCI 2014-001 MAT files.",
     )
     parser.add_argument(
         "--models",
@@ -1644,13 +1745,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Loading cached 256 Hz epochs from {args.epochs_cache}...")
         upstream_0, upstream_1, eegdash_0 = load_epoch_bundles_npz(args.epochs_cache)
     else:
+        eegdash_cache_dir, mne_data_dir = resolve_cache_dirs(
+            args.eegdash_cache_dir, args.mne_data_dir
+        )
         print("Loading upstream BNCI2014_001 (18 MAT files)...")
         file_audits, upstream_runs, upstream_0, upstream_1 = load_upstream_bnci(
-            args.mne_data_dir
+            mne_data_dir
         )
         print("Loading EEGDash nm000139 (108 BIDS recordings)...")
         eegdash_runs, eegdash_0 = load_eegdash_nm000139(
-            args.eegdash_cache_dir, download=args.download
+            eegdash_cache_dir, download=args.download
         )
 
         print("Running block, event, and signal parity audit...")
@@ -1806,11 +1910,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     model_dict["conditions"][cond_key] = summarize_condition(seed_runs)
                     results["benchmarks"] = benchmark_results
                     if args.output_json is not None:
-                        args.output_json.parent.mkdir(parents=True, exist_ok=True)
-                        args.output_json.write_text(
-                            json.dumps(results, indent=2, default=asdict),
-                            encoding="utf-8",
-                        )
+                        write_json_atomic(args.output_json, results)
                 summary = summarize_condition(seed_runs)
                 model_dict["conditions"][cond_key] = summary
                 print(
@@ -1863,10 +1963,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         results["benchmarks"] = benchmark_results
 
     if args.output_json is not None:
-        args.output_json.parent.mkdir(parents=True, exist_ok=True)
-        args.output_json.write_text(
-            json.dumps(results, indent=2, default=asdict), encoding="utf-8"
-        )
+        write_json_atomic(args.output_json, results)
         print(f"Wrote results JSON to {args.output_json}")
 
     return 0

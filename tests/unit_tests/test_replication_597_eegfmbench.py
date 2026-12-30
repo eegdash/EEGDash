@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 import torch
@@ -14,7 +17,10 @@ from scripts.replication_2026.repro_icml_597_eegfmbench import (
     compute_cue_timing,
     compute_waveform_parity,
     evaluate_equivalence,
+    parse_args,
+    resolve_cache_dirs,
     select_cohort_mask,
+    write_json_atomic,
 )
 
 
@@ -200,3 +206,42 @@ def test_compute_waveform_parity_matches_exact_and_shifted_signals() -> None:
     diff = compute_waveform_parity(sig_a, shifted, chunk_size=3)
     assert diff["corr"] < 0.2
     assert diff["rms_diff_uv"] > 1.0
+
+
+def test_parse_args_uses_portable_none_cache_defaults(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Verify CLI cache defaults are portable None and respect env overrides."""
+    args = parse_args([])
+    assert args.eegdash_cache_dir is None
+    assert args.mne_data_dir is None
+
+    eegdash_dir = tmp_path / "eegdash_cache"
+    mne_dir = tmp_path / "mne_cache"
+    monkeypatch.setenv("EEGDASH_CACHE_DIR", str(eegdash_dir))
+    monkeypatch.setenv("MNE_DATA", str(mne_dir))
+    resolved_eegdash, resolved_mne = resolve_cache_dirs(
+        args.eegdash_cache_dir, args.mne_data_dir
+    )
+    assert resolved_eegdash == eegdash_dir.resolve()
+    assert resolved_mne == mne_dir
+
+
+def test_write_json_atomic_writes_and_preserves_prior_on_error(tmp_path: Path) -> None:
+    """Verify atomic JSON writes leave no temp files and protect prior state."""
+    target = tmp_path / "nested" / "results.json"
+    write_json_atomic(target, {"ok": True, "count": 5088})
+    assert json.loads(target.read_text(encoding="utf-8")) == {
+        "ok": True,
+        "count": 5088,
+    }
+    assert list(target.parent.glob("*.tmp")) == []
+
+    # Serialization failure must not corrupt or overwrite the prior readable file.
+    with pytest.raises(TypeError):
+        write_json_atomic(target, {"bad": object()})
+    assert json.loads(target.read_text(encoding="utf-8")) == {
+        "ok": True,
+        "count": 5088,
+    }
+    assert list(target.parent.glob("*.tmp")) == []

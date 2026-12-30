@@ -71,6 +71,24 @@ from .io import (
     _repair_snirf_bids_metadata,
     _warn_no_coordsystem,
 )
+from .repair_trace import (
+    RecordingRepairTrace,
+    RepairOutcome,
+    record_active_repair,
+    run_traced_repair,
+    trace_context,
+)
+
+
+def _raw_trace_summary(raw: BaseRaw) -> dict[str, Any]:
+    """Return concise metadata summary for a loaded MNE Raw object."""
+    return {
+        "n_channels": len(raw.ch_names),
+        "n_times": int(raw.n_times),
+        "sfreq": float(raw.info["sfreq"]),
+        "n_annotations": len(raw.annotations),
+    }
+
 
 # Error messages indicating unrecoverable data corruption — the source
 # file itself is broken and no amount of BIDS-metadata repair will help.
@@ -922,6 +940,7 @@ class EEGDashRaw(RawDataset):
         )
 
         self._raw = None
+        self._repair_trace: RecordingRepairTrace | None = None
 
     def _has_non_numeric_run(self) -> bool:
         """Return True when the original BIDS run entity exists but is non-numeric.
@@ -1630,6 +1649,27 @@ class EEGDashRaw(RawDataset):
         keys = (self.record.get("storage") or {}).get("annex_keys") or {}
         return {self.bids_root / key for key in keys}
 
+    def _regenerate_vhdr_preflight(self, reason: str) -> None:
+        """Attempt VHDR header regeneration from metadata or sibling and trace it."""
+        source = None
+        if _generate_vhdr_from_metadata(self.filecache, self.record):
+            source = "metadata"
+        elif _generate_vhdr_from_sibling(self.filecache):
+            source = "sibling"
+        record_active_repair(
+            "vhdr_header_regenerate",
+            trigger=f"preflight_vhdr_{reason}",
+            attempted=True,
+            applied=source is not None,
+            outcome=(
+                RepairOutcome.FULL_RECOVERY
+                if source is not None
+                else RepairOutcome.FAILED
+            ),
+            before_summary={"vhdr": self.filecache.name, "reason": reason},
+            after_summary={"source": source},
+        )
+
     def _ensure_raw(self) -> None:
         """Ensure the raw data file and its dependencies are cached locally.
 
@@ -1641,114 +1681,207 @@ class EEGDashRaw(RawDataset):
 
         self._download_required_files()
 
-        # Helper: Fix participants.tsv ID padding to match sub-* folder names
-        if self.bids_root and self.bids_root.exists():
-            _repair_participants_tsv_ids(
-                self.bids_root, protected=self._protected_cache_paths()
-            )
+        recording_id = (
+            f"{self.record.get('dataset', '')}:{self.record.get('bids_relpath', '')}"
+            if self.record.get("bids_relpath")
+            else str(self.filecache)
+        )
+        trace = RecordingRepairTrace.for_path(self.filecache, recording_id=recording_id)
+        self._repair_trace = trace
 
-        if self.filecache and self.filecache.parent.exists():
-            _warn_no_coordsystem(self.bidspath, self.record.get("dataset"))
-            self._repair_current_channels_tsv()
+        with trace_context(trace):
+            try:
+                # Helper: Fix participants.tsv ID padding to match sub-* folder names
+                if self.bids_root and self.bids_root.exists():
+                    if _repair_participants_tsv_ids(
+                        self.bids_root, protected=self._protected_cache_paths()
+                    ):
+                        record_active_repair(
+                            "participants_tsv_id_repair",
+                            trigger="preflight_participants_tsv",
+                            attempted=True,
+                            applied=True,
+                            outcome=RepairOutcome.FULL_RECOVERY,
+                            before_summary={"bids_root": str(self.bids_root)},
+                            after_summary={"repaired": True},
+                        )
 
-        # Helper: Handle VHDR files - generate if missing, repair if broken
-        if (
-            self.filecache
-            and self.filecache.suffix == ".vhdr"
-            and not self._annex_key_for(self.filecache)
-        ):
-            # Early exit: when the data file (.eeg) is a git-annex
-            # placeholder (content never fetched), no header repair can
-            # help — the binary data is simply not available.
-            eeg_path = self.filecache.with_suffix(".eeg")
-            if _is_annex_placeholder(eeg_path):  # an empty file counts
-                raise DataIntegrityError(
-                    message=(
-                        f"BrainVision data file is a git-annex placeholder "
-                        f"(content unavailable): {eeg_path.name}"
-                    ),
-                    record=self.record,
-                    issues=[
-                        f"Data file {eeg_path.name} contains placeholder "
-                        f"content instead of actual EEG data",
-                        "The git-annex content was likely never fetched or "
-                        "has been dropped from this clone",
-                    ],
-                )
+                if self.filecache and self.filecache.parent.exists():
+                    _warn_no_coordsystem(self.bidspath, self.record.get("dataset"))
+                    if self._repair_current_channels_tsv():
+                        record_active_repair(
+                            "channels_tsv_repair",
+                            trigger="preflight_channels_tsv",
+                            attempted=True,
+                            applied=True,
+                            outcome=RepairOutcome.FULL_RECOVERY,
+                            before_summary={"parent": str(self.filecache.parent)},
+                            after_summary={"repaired": True},
+                        )
 
-            # Stale DataFile=/MarkerFile= pointers are not rewritten: they are
-            # passed to MNE as overrides at read time (eegdash.io.brainvision).
-            if not self.filecache.exists():
-                # Generate VHDR from database metadata if file is missing
-                if not _generate_vhdr_from_metadata(self.filecache, self.record):
-                    _generate_vhdr_from_sibling(self.filecache)
-            else:
-                # Check if the VHDR contains required sections; if completely
-                # corrupted, regenerate before trying pointer repairs.
-                try:
-                    vhdr_text = self.filecache.read_text(encoding="utf-8")
-                except Exception:
-                    vhdr_text = ""
+                # Helper: Handle VHDR files - generate if missing, repair if broken
                 if (
-                    "[Common Infos]" not in vhdr_text
-                    and "[Common infos]" not in vhdr_text
+                    self.filecache
+                    and self.filecache.suffix == ".vhdr"
+                    and not self._annex_key_for(self.filecache)
                 ):
-                    logger.warning(
-                        "VHDR file %s is corrupted, regenerating from metadata.",
-                        self.filecache.name,
-                    )
-                    if not _generate_vhdr_from_metadata(self.filecache, self.record):
-                        _generate_vhdr_from_sibling(self.filecache)
+                    # Early exit: when the data file (.eeg) is a git-annex
+                    # placeholder (content never fetched), no header repair can
+                    # help — the binary data is simply not available.
+                    eeg_path = self.filecache.with_suffix(".eeg")
+                    if _is_annex_placeholder(eeg_path):  # an empty file counts
+                        record_active_repair(
+                            "vhdr_header_regenerate",
+                            trigger="preflight_vhdr_annex_placeholder",
+                            attempted=True,
+                            applied=False,
+                            outcome=RepairOutcome.FAILED,
+                            before_summary={"eeg_path": eeg_path.name},
+                            after_summary={"refusal_reason": "git-annex placeholder"},
+                        )
+                        raise DataIntegrityError(
+                            message=(
+                                f"BrainVision data file is a git-annex placeholder "
+                                f"(content unavailable): {eeg_path.name}"
+                            ),
+                            record=self.record,
+                            issues=[
+                                f"Data file {eeg_path.name} contains placeholder "
+                                f"content instead of actual EEG data",
+                                "The git-annex content was likely never fetched or "
+                                "has been dropped from this clone",
+                            ],
+                        )
 
-        # A .set naming another recording's .fdt, or a truncated .fdt, is handled
-        # at read time by eegdash.io.eeglab; the cached .set is not rewritten.
+                    # Stale DataFile=/MarkerFile= pointers are not rewritten: they are
+                    # passed to MNE as overrides at read time (eegdash.io.brainvision).
+                    if not self.filecache.exists():
+                        # Generate VHDR from database metadata if file is missing
+                        self._regenerate_vhdr_preflight("missing")
+                    else:
+                        # Check if the VHDR contains required sections; if completely
+                        # corrupted, regenerate before trying pointer repairs.
+                        try:
+                            vhdr_text = self.filecache.read_text(encoding="utf-8")
+                        except Exception:
+                            vhdr_text = ""
+                        if (
+                            "[Common Infos]" not in vhdr_text
+                            and "[Common infos]" not in vhdr_text
+                        ):
+                            logger.warning(
+                                "VHDR file %s is corrupted, regenerating from metadata.",
+                                self.filecache.name,
+                            )
+                            self._regenerate_vhdr_preflight("corrupted")
 
-        if self._raw is None:
-            try:
-                self._raw = self._load_raw()
-            except DataIntegrityError as e:
-                e.log_warning()
+                # A .set naming another recording's .fdt, or a truncated .fdt, is handled
+                # at read time by eegdash.io.eeglab; the cached .set is not rewritten.
+
+                if self._raw is None:
+                    try:
+                        self._raw = self._load_raw()
+                    except DataIntegrityError as e:
+                        e.log_warning()
+                        raise
+                    except Exception as e:
+                        logger.error(
+                            f"Error reading {self.bidspath}: {e}. Try `rm -rf {self.bids_root}`"
+                        )
+                        raise
+
+                    # negative durations crash later crops (EEGLAB .set)
+                    durations = self._raw.annotations.duration
+                    neg_mask = durations < 0
+                    if neg_mask.any():
+                        n_neg = int(neg_mask.sum())
+                        min_dur = float(durations.min())
+                        _clamp_negative_durations(self._raw.annotations)
+                        record_active_repair(
+                            "clamp_negative_annotation_durations",
+                            trigger="postload_negative_duration",
+                            attempted=True,
+                            applied=True,
+                            outcome=RepairOutcome.PARTIAL_RECOVERY,
+                            before_summary={
+                                "n_negative_durations": n_neg,
+                                "min_duration": min_dur,
+                            },
+                            after_summary={
+                                "clamped_to": 0.0,
+                                "n_annotations": len(self._raw.annotations),
+                            },
+                        )
+                    self._fill_derived_positions()
+
+                    # Validate that data is actually readable (catches corrupt/truncated
+                    # data files that MNE only discovers during lazy segment reads).
+                    # Read from start and end to catch truncated files.
+                    n = self._raw.n_times
+                    try:
+                        if n > 0:
+                            self._raw.get_data(start=0, stop=min(1, n))
+                            if n > 1:
+                                self._raw.get_data(start=n - 1, stop=n)
+                    except Exception as e:
+                        # A FIF file cut inside its last data buffer, or an EEGLAB
+                        # .fdt shorter than its .set: keep the samples that are there.
+                        cropped = crop_unreadable_tail(self._raw)
+                        if cropped is None:
+                            record_active_repair(
+                                "tail_crop_unreadable_samples",
+                                trigger=f"tail_read_error:{type(e).__name__}",
+                                attempted=True,
+                                applied=False,
+                                outcome=RepairOutcome.FAILED,
+                                before_summary={
+                                    "declared_samples": int(n),
+                                    "error": str(e),
+                                },
+                                after_summary={"kept_samples": 0},
+                            )
+                            self._raw = None
+                            raise DataIntegrityError(
+                                message=f"Data file unreadable: {e}",
+                                record=self.record,
+                                issues=[str(e)],
+                            ) from e
+                        issue = (
+                            f"Truncated data file: {cropped.n_times} of {n} samples are in "
+                            f"the file; the last {(n - cropped.n_times) / cropped.info['sfreq']:.3f} s are missing."
+                        )
+                        DataIntegrityError(
+                            issue, record=self.record, issues=[issue]
+                        ).log_warning()
+                        old = cropped.info["description"]
+                        cropped.info["description"] = (
+                            f"{old}; {issue}" if old else issue
+                        )
+                        record_active_repair(
+                            "tail_crop_unreadable_samples",
+                            trigger=f"tail_read_error:{type(e).__name__}",
+                            attempted=True,
+                            applied=True,
+                            outcome=RepairOutcome.TRUNCATED,
+                            before_summary={
+                                "declared_samples": int(n),
+                                "error": str(e),
+                            },
+                            after_summary={
+                                "kept_samples": int(cropped.n_times),
+                                "dropped_samples": int(n - cropped.n_times),
+                                "lost_seconds": round(
+                                    (n - cropped.n_times) / cropped.info["sfreq"], 6
+                                ),
+                            },
+                            warnings=[issue],
+                        )
+                        self._raw = cropped
+            except Exception as exc:
+                trace.error = f"{type(exc).__name__}: {exc}"
                 raise
-            except Exception as e:
-                logger.error(
-                    f"Error reading {self.bidspath}: {e}. Try `rm -rf {self.bids_root}`"
-                )
-                raise
-
-            # negative durations crash later crops (EEGLAB .set)
-            _clamp_negative_durations(self._raw.annotations)
-            self._fill_derived_positions()
-
-            # Validate that data is actually readable (catches corrupt/truncated
-            # data files that MNE only discovers during lazy segment reads).
-            # Read from start and end to catch truncated files.
-            n = self._raw.n_times
-            try:
-                if n > 0:
-                    self._raw.get_data(start=0, stop=min(1, n))
-                    if n > 1:
-                        self._raw.get_data(start=n - 1, stop=n)
-            except Exception as e:
-                # A FIF file cut inside its last data buffer, or an EEGLAB
-                # .fdt shorter than its .set: keep the samples that are there.
-                cropped = crop_unreadable_tail(self._raw)
-                if cropped is None:
-                    self._raw = None
-                    raise DataIntegrityError(
-                        message=f"Data file unreadable: {e}",
-                        record=self.record,
-                        issues=[str(e)],
-                    ) from e
-                issue = (
-                    f"Truncated data file: {cropped.n_times} of {n} samples are in "
-                    f"the file; the last {(n - cropped.n_times) / cropped.info['sfreq']:.3f} s are missing."
-                )
-                DataIntegrityError(
-                    issue, record=self.record, issues=[issue]
-                ).log_warning()
-                old = cropped.info["description"]
-                cropped.info["description"] = f"{old}; {issue}" if old else issue
-                self._raw = cropped
+            finally:
+                trace.verify_original_integrity(self.filecache)
 
     def _fill_derived_positions(self) -> None:
         """Place iEEG channels MNE-BIDS left unpositioned, from their contacts.
@@ -1796,18 +1929,50 @@ class EEGDashRaw(RawDataset):
         downloads the continuation instead of returning part of the recording.
         """
         suffix = self.filecache.suffix.lower() if self.filecache is not None else ""
-        if suffix == ".vhdr":
-            if found := brainvision.overrides(self.filecache):
-                extra_params = {**(extra_params or {}), "overrides": found}
+        bv_overrides = (
+            brainvision.overrides(self.filecache) if suffix == ".vhdr" else {}
+        )
+        if bv_overrides:
+            extra_params = {**(extra_params or {}), "overrides": bv_overrides}
         if suffix == ".fif":
             extra_params = {"on_split_missing": "raise", **(extra_params or {})}
         with tolerant():
-            return mne_bids.read_raw_bids(
-                bids_path=self.bidspath,
-                extra_params=extra_params,
-                verbose="ERROR",
-                on_ch_mismatch="rename",
+            try:
+                raw = mne_bids.read_raw_bids(
+                    bids_path=self.bidspath,
+                    extra_params=extra_params,
+                    verbose="ERROR",
+                    on_ch_mismatch="rename",
+                )
+            except Exception as exc:
+                if bv_overrides:
+                    record_active_repair(
+                        "brainvision_pointer_override",
+                        trigger="preflight_vhdr_stale_pointer",
+                        attempted=True,
+                        applied=False,
+                        outcome=RepairOutcome.FAILED,
+                        before_summary={
+                            "vhdr": self.filecache.name,
+                            "overrides": dict(bv_overrides),
+                        },
+                        after_summary={"error": f"{type(exc).__name__}: {exc}"},
+                    )
+                raise
+        if bv_overrides:
+            record_active_repair(
+                "brainvision_pointer_override",
+                trigger="preflight_vhdr_stale_pointer",
+                attempted=True,
+                applied=True,
+                outcome=RepairOutcome.FULL_RECOVERY,
+                before_summary={"vhdr": self.filecache.name},
+                after_summary={
+                    "overrides": dict(bv_overrides),
+                    **_raw_trace_summary(raw),
+                },
             )
+        return raw
 
     def _download_split_fif_continuation(
         self,
@@ -1934,7 +2099,14 @@ class EEGDashRaw(RawDataset):
                 self._unsupported_bids_entities,
                 self.filecache,
             )
-            return _load_raw_direct(self.filecache)
+            return run_traced_repair(
+                "direct_reader_fallback",
+                partial(_load_raw_direct, self.filecache),
+                trigger="unsupported_bids_entities",
+                success_outcome=RepairOutcome.PARTIAL_RECOVERY,
+                before_summary={"entities": dict(self._unsupported_bids_entities)},
+                after_summary_fn=_raw_trace_summary,
+            )
 
         # mne_bids.read_raw_bids raises for .nwb ("allowed, but not yet
         # implemented"), so NWB goes straight to the direct reader.
@@ -1959,7 +2131,14 @@ class EEGDashRaw(RawDataset):
                         "EEGLAB file contains ALLEEG array; loading first dataset (bypassing MNE-BIDS)."
                     )
                     try:
-                        return _load_raw_eeglab_alleeg(self.filecache)
+                        return run_traced_repair(
+                            "eeglab_alleeg_first_dataset",
+                            partial(_load_raw_eeglab_alleeg, self.filecache),
+                            trigger="exception:NotImplementedError",
+                            success_outcome=RepairOutcome.PARTIAL_SELECTION,
+                            before_summary={"error": msg},
+                            after_summary_fn=_raw_trace_summary,
+                        )
                     except Exception as fallback_error:
                         raise fallback_error from first_error
                 raise
@@ -2167,8 +2346,16 @@ class EEGDashRaw(RawDataset):
                         "uint16_codec='latin-1'..."
                     )
                     try:
-                        return self._read_raw_bids(
-                            extra_params={"uint16_codec": "latin-1"}
+                        return run_traced_repair(
+                            "eeglab_latin1_codec",
+                            partial(
+                                self._read_raw_bids,
+                                extra_params={"uint16_codec": "latin-1"},
+                            ),
+                            trigger="exception:TypeError",
+                            success_outcome=RepairOutcome.FULL_RECOVERY,
+                            before_summary={"error": msg},
+                            after_summary_fn=_raw_trace_summary,
                         )
                     except Exception as retry_error:
                         raise retry_error from first_error
@@ -2304,7 +2491,17 @@ class EEGDashRaw(RawDataset):
                         "EDF annotation encoding error, retrying with encoding='latin1'..."
                     )
                     try:
-                        return self._read_raw_bids(extra_params={"encoding": "latin1"})
+                        return run_traced_repair(
+                            "edf_latin1_encoding",
+                            partial(
+                                self._read_raw_bids,
+                                extra_params={"encoding": "latin1"},
+                            ),
+                            trigger=f"exception:{type(first_error).__name__}",
+                            success_outcome=RepairOutcome.FULL_RECOVERY,
+                            before_summary={"error": str(first_error)},
+                            after_summary_fn=_raw_trace_summary,
+                        )
                     except Exception as retry_error:
                         raise retry_error from first_error
 
@@ -2441,7 +2638,17 @@ class EEGDashRaw(RawDataset):
         )
         try:
             with without_events():
-                return self._read_raw_bids()
+                return run_traced_repair(
+                    "retry_without_events_tsv",
+                    self._read_raw_bids,
+                    trigger=f"exception:{type(first_error).__name__}",
+                    success_outcome=RepairOutcome.PARTIAL_RECOVERY,
+                    before_summary={"error": str(first_error)},
+                    after_summary_fn=_raw_trace_summary,
+                    warnings=[
+                        f"Reading {self.filecache.name} without its events.tsv (annotations dropped)"
+                    ],
+                )
         except Exception as retry_error:
             raise retry_error from first_error
 
@@ -2519,6 +2726,11 @@ class EEGDashRaw(RawDataset):
                 )
                 return 0
         return len(self._raw)
+
+    @property
+    def repair_trace(self) -> RecordingRepairTrace | None:
+        """Structured trace of reader repairs attempted or applied during loading."""
+        return self._repair_trace
 
     @property
     def raw(self) -> BaseRaw | None:

@@ -28,8 +28,10 @@ when the named one is missing.)
 
 import inspect
 import logging
+from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import mne
@@ -41,6 +43,39 @@ from mne.utils import warn
 from .eeglab_salvage import read_raw_truncated_eeglab
 
 logger = logging.getLogger("eegdash")
+
+_repair_recorder: Callable[..., Any] | None = None
+
+
+def set_repair_recorder(recorder: Callable[..., Any] | None) -> None:
+    """Register a callback invoked when EEGLAB reader repairs run."""
+    global _repair_recorder
+    _repair_recorder = recorder
+
+
+def _record_repair(
+    rule_id: str,
+    *,
+    trigger: str,
+    attempted: bool,
+    applied: bool,
+    outcome: str,
+    before_summary: dict[str, Any] | None = None,
+    after_summary: dict[str, Any] | None = None,
+    warnings: list[str] | None = None,
+) -> None:
+    if _repair_recorder is not None:
+        _repair_recorder(
+            rule_id,
+            trigger=trigger,
+            attempted=attempted,
+            applied=applied,
+            outcome=outcome,
+            before_summary=before_summary,
+            after_summary=after_summary,
+            warnings=warnings,
+        )
+
 
 _orig = {
     name: getattr(_eeglab, name)
@@ -87,17 +122,42 @@ def _dol_to_lod(dol):
     # of a v7.3 struct by set() iteration (string hash), so the first can be the
     # empty one: then MNE drops every channel name instead of raising.
     n = max(map(_len, dol.values()), default=0)
+    empty_fields = [k for k, v in dol.items() if _is_empty(v)] if n > 0 else []
+    if not empty_fields:
+        return _orig["_dol_to_lod"](dol)
     empty = [np.array([])] * n
-    return _orig["_dol_to_lod"](
+    result = _orig["_dol_to_lod"](
         {k: empty if _is_empty(v) else v for k, v in dol.items()}
     )
+    _record_repair(
+        "eeglab_empty_chanlocs_fields",
+        trigger="eeglab_chanlocs_dol_to_lod",
+        attempted=True,
+        applied=True,
+        outcome="full_recovery",
+        before_summary={"n_channels": n, "empty_fields": sorted(empty_fields)},
+        after_summary={"n_channels": n, "expanded_fields": sorted(empty_fields)},
+    )
+    return result
 
 
 def _bunchify(items):
     items = _orig["_bunchify"](items)
+    filled = 0
     for item in items:
-        if isinstance(item, dict) and "latency" in item:  # an event, not an epoch
-            item.setdefault("type", "n/a")
+        if isinstance(item, dict) and "latency" in item and "type" not in item:
+            item["type"] = "n/a"
+            filled += 1
+    if filled:
+        _record_repair(
+            "eeglab_event_missing_type",
+            trigger="eeglab_event_bunchify",
+            attempted=True,
+            applied=True,
+            outcome="partial_recovery",
+            before_summary={"n_events_missing_type": filled},
+            after_summary={"default_type": "n/a", "n_events_filled": filled},
+        )
     return items
 
 
@@ -112,16 +172,28 @@ def _read_annotations_eeglab(eeg, uint16_codec=None):
     if isinstance(latency, list):
         keep = [i for i, x in enumerate(latency) if not _no_sample(x)]
         if len(keep) < len(latency):
-            warn(
-                f"{len(latency) - len(keep)} EEGLAB event(s) have an empty or "
+            dropped = len(latency) - len(keep)
+            warning_msg = (
+                f"{dropped} EEGLAB event(s) have an empty or "
                 "negative latency (no sample in the recording) and are dropped."
             )
+            warn(warning_msg)
             eeg.event = {
                 k: [v[i] for i in keep]
                 if isinstance(v, list) and len(v) == len(latency)
                 else v
                 for k, v in event.items()
             }
+            _record_repair(
+                "eeglab_drop_invalid_events",
+                trigger="eeglab_event_invalid_latency",
+                attempted=True,
+                applied=True,
+                outcome="partial_recovery",
+                before_summary={"n_events": len(latency)},
+                after_summary={"n_events": len(keep), "dropped_events": dropped},
+                warnings=[warning_msg],
+            )
     return _orig["_read_annotations_eeglab"](eeg, uint16_codec=uint16_codec)
 
 
@@ -130,18 +202,38 @@ def _check_load_mat(fname, uint16_codec, *, preload=False):
     if not isinstance(eeg.get("data"), str) or not eeg.data:
         return eeg
     fname = Path(fname)
-    data_file = own_data_file(fname, eeg.data)
-    named = fname.parent / eeg.data
+    orig_data = eeg.data
+    data_file = own_data_file(fname, orig_data)
+    named = fname.parent / orig_data
     if data_file != named:
+        warnings_list: list[str] = []
         if named.is_file():  # MNE would read it; it logs nothing at verbose=ERROR
+            warning_msg = (
+                f"{fname.name}: EEG.data names {orig_data!r}, the data file of "
+                f"another recording; reading {data_file.name} instead."
+            )
             logger.warning(
                 "%s: EEG.data names %r, the data file of another recording; "
                 "reading %s instead.",
                 fname.name,
-                eeg.data,
+                orig_data,
                 data_file.name,
             )
+            warnings_list.append(warning_msg)
         eeg.data = data_file.name  # MNE resolves it next to the .set
+        _record_repair(
+            "eeglab_own_fdt_override",
+            trigger="eeglab_mismatched_fdt_pointer",
+            attempted=True,
+            applied=True,
+            outcome="full_recovery",
+            before_summary={
+                "declared_data_file": orig_data,
+                "declared_exists": named.is_file(),
+            },
+            after_summary={"resolved_data_file": data_file.name},
+            warnings=warnings_list,
+        )
     return eeg
 
 
@@ -163,14 +255,55 @@ def _read_or_salvage(input_fname, **kwargs):
         return _mne_read_raw_eeglab(input_fname, **kwargs)
     except (OSError, ValueError, TypeError, AttributeError, KeyError) as original:
         if kwargs.get("eog", ()) not in ((), None):
+            _record_repair(
+                "eeglab_truncated_salvage",
+                trigger=f"exception:{type(original).__name__}",
+                attempted=True,
+                applied=False,
+                outcome="failed",
+                before_summary={
+                    "file": Path(input_fname).name,
+                    "error": str(original),
+                },
+                after_summary={"refusal_reason": "custom eog argument unsupported"},
+            )
             raise original from None  # salvage uses only deposited channel types
         try:
-            return read_raw_truncated_eeglab(
+            salvaged = read_raw_truncated_eeglab(
                 input_fname, preload=kwargs.get("preload", False)
             )
         except (OSError, ValueError, KeyError, UnicodeError) as refusal:
             logger.debug("Truncated EEGLAB salvage refused: %s", refusal)
+            _record_repair(
+                "eeglab_truncated_salvage",
+                trigger=f"exception:{type(original).__name__}",
+                attempted=True,
+                applied=False,
+                outcome="failed",
+                before_summary={
+                    "file": Path(input_fname).name,
+                    "error": str(original),
+                },
+                after_summary={"refusal_reason": str(refusal)},
+                warnings=[f"Truncated EEGLAB salvage refused: {refusal}"],
+            )
             raise original from None
+        description = salvaged.info.get("description") or ""
+        _record_repair(
+            "eeglab_truncated_salvage",
+            trigger=f"exception:{type(original).__name__}",
+            attempted=True,
+            applied=True,
+            outcome="truncated",
+            before_summary={"file": Path(input_fname).name, "error": str(original)},
+            after_summary={
+                "kept_samples": int(salvaged.n_times),
+                "n_channels": len(salvaged.ch_names),
+                "sfreq": float(salvaged.info["sfreq"]),
+            },
+            warnings=[description] if description else [],
+        )
+        return salvaged
 
 
 def read_raw_eeglab(input_fname, **kwargs):

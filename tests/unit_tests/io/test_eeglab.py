@@ -5,13 +5,15 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import h5py
 import mne
 import numpy as np
 import pytest
 from scipy import io
 
-from eegdash.io import get_reader
+from eegdash.io import get_reader, tolerant
 from eegdash.io.eeglab import _dol_to_lod, read_raw_eeglab
 
 CH_NAMES = ["Fz", "Cz", "Pz"]
@@ -204,7 +206,14 @@ def test_io_set_names_another_recordings_fdt(tmp_path):
     before = _snapshot(tmp_path)
     theirs = mne.io.read_raw_eeglab(wake, preload=True, verbose="ERROR")
     np.testing.assert_allclose(theirs.get_data(), (DATA + 1000) * 1e-6)  # sleep!
-    raw = read_raw_eeglab(wake, preload=True, verbose="ERROR")
+    with ThreadPoolExecutor(1) as pool, tolerant():
+        raw = read_raw_eeglab(wake, preload=True, verbose="ERROR")
+        native = pool.submit(
+            mne.io.read_raw_eeglab, wake, preload=True, verbose="ERROR"
+        )
+        np.testing.assert_array_equal(
+            native.result(timeout=10).get_data(), theirs.get_data()
+        )
     np.testing.assert_allclose(raw.get_data(), DATA * 1e-6)
     assert str(raw.filenames[0]).endswith("sub-01_task-wake_eeg.fdt")
     assert _snapshot(tmp_path) == before  # the .set is not rewritten

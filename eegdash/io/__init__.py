@@ -59,13 +59,21 @@ def tolerant():
     The fixes patch module globals of MNE. Reads run on threads
     (``download_all``, ``n_jobs``), and interleaved ``mock.patch`` enter/exit
     pairs restore the wrong function, so the patches are applied once by the
-    first reader and removed by the last one.
+    first reader and removed by the last one. EEGLAB and NWB dispatch
+    by thread. For other formats use separate processes when comparing
+    EEGDash with native MNE or MNE-BIDS reads.
     """
+    with eeglab.fixes(), nwb.fixes(), _shared_fixes():
+        yield
+
+
+@contextmanager
+def _shared_fixes():
     global _active, _stack
     with _lock:
         if _active == 0:
             _stack = ExitStack()
-            for module in (bids, ctf, edf, eeglab, mef, nwb, snirf):
+            for module in (bids, ctf, edf, mef, snirf):
                 _stack.enter_context(module.fixes())
         _active += 1
     try:

@@ -496,6 +496,9 @@ sitemap_excludes = [
 # Emit <lastmod> per URL so crawlers can prioritise recently updated pages.
 sitemap_show_lastmod = True
 
-# Copy button configuration: strip common interactive prompts when copying
-copybutton_prompt_text = r">>> |\.\.\. |\$ "
+# Copy button configuration: strip interactive REPL/shell/IPython prompts when
+# copying, while preserving Python ``#`` comments (never add ``# `` here:
+# sphinx-copybutton treats any prompt match as a prompt-only block and strips
+# or drops normal Python code alongside comments).
+copybutton_prompt_text = r">>> |\.\.\. |\$ |In \[\d*\]: | {2,5}\.\.\.: "
 copybutton_prompt_is_regexp = True

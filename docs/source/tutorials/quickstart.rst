@@ -15,8 +15,8 @@ Browse the :doc:`dataset catalog </dataset_summary>` without installing
 anything. The examples below select one recording from Nakanishi2015
 (``nm000118``), a study of responses to flickering visual stimuli.
 
-Search metadata with SQL
-========================
+Search metadata without PyTorch
+===============================
 
 In `DuckDB <https://duckdb.org/docs/stable/clients/cli/overview>`__, read
 just this dataset’s Parquet index. The first remote query may install
@@ -24,19 +24,47 @@ DuckDB’s HTTP extension. No EEG samples or Python packages are required.
 
 .. code-block:: sql
 
-   SELECT dataset, subject, session, run, task
+   SELECT data_name, dataset, subject, session, run, task
    FROM read_parquet('https://data.eegdash.org/api/eegdash/datasets/nm000118/records.parquet')
    WHERE subject = '1' AND session = '0' AND run = '0' AND task = 'ssvep';
 
+To run the same lightweight metadata query from Python without installing
+PyTorch, MNE, or ``eegdash``, install only ``pyarrow``:
+
+.. code-block:: bash
+
+   python -m pip install pyarrow
+
+.. code-block:: python
+
+   import io
+   import urllib.request
+
+   import pyarrow.compute as pc
+   import pyarrow.parquet as pq
+
+   # Query the static Parquet index with pyarrow only.
+   url = "https://data.eegdash.org/api/eegdash/datasets/nm000118/records.parquet"
+   with urllib.request.urlopen(url, timeout=30) as response:
+       table = pq.read_table(io.BytesIO(response.read()))
+
+   mask = pc.and_(
+       pc.and_(pc.equal(table["subject"], "1"), pc.equal(table["session"], "0")),
+       pc.and_(pc.equal(table["run"], "0"), pc.equal(table["task"], "ssvep")),
+   )
+   print(table.filter(mask)["data_name"].to_pylist())
+
 The `catalog snapshot <https://data.eegdash.org/api/eegdash/catalog/lock.json>`__
-records the export ID and checksums. Save it with your analysis. Live API
-results can change between exports.
+records the export ID and SHA-256 checksums. Save it with your analysis.
+Live API results can change between exports.
 
 Find the same recording in Python
 =================================
 
-Use Python 3.11 or later. The package includes PyTorch. For the preprocessing
-lesson (tutorial 10), also install :ref:`EEGPrep <install_pip>` before starting.
+Use Python 3.11 or later. The base package installs MNE, Braindecode, and
+PyTorch, and covers tutorials 00–02. For the preprocessing lesson
+(tutorial 10), also install the pinned :ref:`EEGPrep <install_pip>` extra
+(``python -m pip install "eegprep[eeglabio]>=0.2.23,<0.3"``) before starting.
 
 .. code-block:: bash
 
@@ -49,9 +77,9 @@ lesson (tutorial 10), also install :ref:`EEGPrep <install_pip>` before starting.
    # BIDS identifiers are strings, including session and run.
    query = dict(dataset="nm000118", subject="1", session="0", run="0", task="ssvep")
    records = EEGDash().find(query)
-   print([{key: row[key] for key in query} for row in records])
+   print([{key: row[key] for key in ("data_name", *query)} for row in records])
 
-Expect one row with the same five values as the SQL result.
+Expect one row with the same ``data_name`` and five BIDS values as the Parquet query.
 Change ``subject`` to ``{"$in": ["1", "2", "3"]}`` to include three participants.
 A participant can have several recordings.
 

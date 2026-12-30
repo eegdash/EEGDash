@@ -65,34 +65,30 @@ upstream **MOABB** (`BNCI2014_001`) against **EEGDash** (`nm000139`) across all
 ### Exact Reproduction Commands
 
 ```bash
-export EEGDASH_CACHE_DIR=/home/molin/eegdash_swarm_cache/eegdash
-export MNE_DATA=/home/molin/eegdash_swarm_cache/mne_data
-export HF_HOME=/home/molin/eegdash_swarm_cache/huggingface
+export EEGDASH_CACHE_DIR="${EEGDASH_CACHE_DIR:-$HOME/.cache/eegdash}"
+export MNE_DATA="${MNE_DATA:-$HOME/mne_data}"
+export HF_HOME="${HF_HOME:-$HOME/.cache/huggingface}"
 export PYTHONPATH="$PWD"
 
-# 1. GPU-locked EEGPT embedding extraction (all 9 subjects, MOABB + EEGDash)
-flock -w 1800 /tmp/eegdash_gpu.lock \
-  /home/molin/.venv-eegdash-swarm/bin/python -u \
-  scripts/replication_2026/repro_neurips_598_neuroatlas.py \
-    --stage extract \
-    --cache-dir "$EEGDASH_CACHE_DIR" \
-    --mne-data "$MNE_DATA" \
-    --device cuda:0 \
-    --batch-size 64 \
-    --embeddings-cache /tmp/issue_598_embeddings.npz
+# 1. GPU EEGPT embedding extraction (all 9 subjects, MOABB + EEGDash)
+python -u scripts/replication_2026/repro_neurips_598_neuroatlas.py \
+  --stage extract \
+  --cache-dir "$EEGDASH_CACHE_DIR" \
+  --mne-data "$MNE_DATA" \
+  --device cuda:0 \
+  --batch-size 64 \
+  --embeddings-cache /tmp/issue_598_embeddings.npz
 
 # 2. CPU 9-fold LOSO linear probing (tuned C-grid + fixed C=1.0)
 OPENBLAS_NUM_THREADS=4 OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 \
-  /home/molin/.venv-eegdash-swarm/bin/python -u \
-  scripts/replication_2026/repro_neurips_598_neuroatlas.py \
+  python -u scripts/replication_2026/repro_neurips_598_neuroatlas.py \
     --stage probe \
     --embeddings-cache /tmp/issue_598_embeddings.npz \
     --output-json /tmp/issue_598_results.json
 
-# 3. Offline unit tests and style checks
+# 3. Offline unit tests
 OPENBLAS_NUM_THREADS=4 OMP_NUM_THREADS=4 \
-  /home/molin/.venv-eegdash-swarm/bin/pytest \
-  tests/unit_tests/test_replication_598_neuroatlas.py -v
+  pytest tests/unit_tests/test_replication_598_neuroatlas.py -v
 ```
 
 ---

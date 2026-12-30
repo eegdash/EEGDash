@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import mne
 import numpy as np
 import pytest
 import torch
@@ -14,15 +15,17 @@ from scripts.replication_2026.repro_neurips_598_neuroatlas import (
     FIXED_C_VALUE,
     LOSO_SEED,
     EEGPTTransformer,
+    _LegacyStandardMontageCompat,
     build_loso_folds,
     chance_normalized_balanced_accuracy,
     compare_paired_predictions,
     compute_tensor_parity,
     extract_eegpt_token_flattened_embeddings,
     extract_target_encoder_state,
-    fit_and_eval_linear_probe,
     fit_fold_tuned_and_fixed,
-    run_loso_suite,
+    main,
+    moabb_bnci_base,
+    parse_args,
     run_loso_tuned_and_fixed,
     summarize_loso_folds,
 )
@@ -135,11 +138,16 @@ def test_c_selection_via_val_kappa_vs_fixed_c_1() -> None:
     features, labels = _make_synthetic_subject_features()
     folds = build_loso_folds(BNCI2014_001_SUBJECTS)
 
-    tuned_metrics, tuned_preds, tuned_probas = run_loso_suite(
-        features, labels, folds, c_values=DEFAULT_C_GRID
-    )
-    fixed_metrics, fixed_preds, _ = run_loso_suite(
-        features, labels, folds, c_values=(FIXED_C_VALUE,)
+    (tuned_metrics, tuned_preds, tuned_probas), (fixed_metrics, fixed_preds, _) = (
+        run_loso_tuned_and_fixed(
+            "synth",
+            features,
+            labels,
+            folds,
+            c_values=DEFAULT_C_GRID,
+            fixed_c=FIXED_C_VALUE,
+            verbose=False,
+        )
     )
 
     assert len(tuned_metrics) == 9
@@ -164,27 +172,7 @@ def test_c_selection_via_val_kappa_vs_fixed_c_1() -> None:
         float(raw_baccs.std(ddof=0))
     )
 
-    (joint_tuned_m, joint_tuned_p, _), (joint_fixed_m, joint_fixed_p, _) = (
-        run_loso_tuned_and_fixed(
-            "synth",
-            features,
-            labels,
-            folds,
-            c_values=DEFAULT_C_GRID,
-            fixed_c=FIXED_C_VALUE,
-            verbose=False,
-        )
-    )
-    for m1, m2 in zip(tuned_metrics, joint_tuned_m):
-        assert m1.selected_c == pytest.approx(m2.selected_c)
-        assert m1.test_balanced_accuracy == pytest.approx(m2.test_balanced_accuracy)
-        assert np.array_equal(tuned_preds[m1.fold], joint_tuned_p[m2.fold])
-    for m1, m2 in zip(fixed_metrics, joint_fixed_m):
-        assert m1.selected_c == pytest.approx(m2.selected_c)
-        assert m1.test_balanced_accuracy == pytest.approx(m2.test_balanced_accuracy)
-        assert np.array_equal(fixed_preds[m1.fold], joint_fixed_p[m2.fold])
-
-    # Also verify fixed_c outside c_values still evaluates both cleanly.
+    # Also verify fixed_c outside c_values and empty c_values validation.
     fold0 = folds[0]
     tr_x = np.concatenate([features[s] for s in fold0.train_subjects], axis=0)
     tr_y = np.concatenate([labels[s] for s in fold0.train_subjects], axis=0)
@@ -197,6 +185,9 @@ def test_c_selection_via_val_kappa_vs_fixed_c_1() -> None:
     )
     assert tm_sub.selected_c in (0.01, 0.1)
     assert fm_sub.selected_c == pytest.approx(1.0)
+
+    with pytest.raises(ValueError, match="non-empty"):
+        fit_fold_tuned_and_fixed(tr_x, tr_y, va_x, va_y, te_x, te_y, fold0, c_values=())
 
 
 def test_fit_linear_probe_strict_tie_break_keeps_smallest_c() -> None:
@@ -213,7 +204,7 @@ def test_fit_linear_probe_strict_tie_break_keeps_smallest_c() -> None:
     val_x = eye[val_y] + rng.normal(0, 0.01, size=(len(val_y), 4)).astype(np.float32)
     test_x = eye[test_y] + rng.normal(0, 0.01, size=(len(test_y), 4)).astype(np.float32)
 
-    metrics, pred, _ = fit_and_eval_linear_probe(
+    (metrics, pred, _), (fixed_metrics, fixed_pred, _) = fit_fold_tuned_and_fixed(
         train_x,
         train_y,
         val_x,
@@ -222,10 +213,13 @@ def test_fit_linear_probe_strict_tie_break_keeps_smallest_c() -> None:
         test_y,
         folds[0],
         c_values=DEFAULT_C_GRID,
+        fixed_c=FIXED_C_VALUE,
     )
     assert metrics.val_cohen_kappa == pytest.approx(1.0)
     assert metrics.selected_c == pytest.approx(DEFAULT_C_GRID[0])
     assert np.array_equal(pred, test_y)
+    assert fixed_metrics.selected_c == pytest.approx(FIXED_C_VALUE)
+    assert np.array_equal(fixed_pred, test_y)
 
 
 def test_compare_paired_predictions_and_tensor_parity() -> None:
@@ -318,3 +312,33 @@ def test_eegpt_channel_vocab_and_token_flattening_shape() -> None:
     assert list(extracted.keys()) == ["w"]
     with pytest.raises(KeyError):
         extract_target_encoder_state({"other.w": torch.ones(1)})
+
+
+def test_parse_args_portable_defaults_and_extract_stage_validation() -> None:
+    """Verify CLI defaults have no hardcoded paths and --stage extract checks cache."""
+    args = parse_args([])
+    assert args.cache_dir is None
+    assert args.mne_data is None
+    assert args.stage == "all"
+    assert args.embeddings_cache is None
+
+    with pytest.raises(ValueError, match="--stage extract requires --embeddings-cache"):
+        main(["--stage", "extract"])
+
+
+def test_legacy_standard_montage_compat_restores_on_exception() -> None:
+    """Verify MNE 1.14 montage shim maps legacy aliases and restores on error."""
+    orig_mne = mne.channels.make_standard_montage
+    orig_bnci = (
+        moabb_bnci_base.make_standard_montage if moabb_bnci_base is not None else None
+    )
+
+    with pytest.raises(RuntimeError, match="boom"):
+        with _LegacyStandardMontageCompat():
+            montage = mne.channels.make_standard_montage("standard_1005")
+            assert montage is not None
+            raise RuntimeError("boom")
+
+    assert mne.channels.make_standard_montage is orig_mne
+    if moabb_bnci_base is not None:
+        assert moabb_bnci_base.make_standard_montage is orig_bnci

@@ -37,7 +37,10 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+import mne
 import numpy as np
+import scipy
+import sklearn
 import torch
 import torch.nn as nn
 from sklearn.exceptions import ConvergenceWarning
@@ -50,6 +53,32 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
+
+import eegdash
+from braindecode import __version__ as _BRAINDECODE_VERSION
+from braindecode.datasets import BaseConcatDataset
+from braindecode.datasets.moabb import MOABBDataset
+from braindecode.preprocessing import Preprocessor, preprocess
+from braindecode.preprocessing.windowers import create_windows_from_events
+from eegdash import EEGDashDataset
+from eegdash.paths import get_default_cache_dir
+
+try:
+    from huggingface_hub import hf_hub_download
+except ImportError:  # pragma: no cover - optional runtime dependency
+    hf_hub_download = None
+
+try:
+    import moabb
+    import moabb.datasets.bnci.base as moabb_bnci_base
+except ImportError:  # pragma: no cover - optional runtime dependency
+    moabb = None
+    moabb_bnci_base = None
+
+try:
+    from safetensors.torch import load as load_safetensors
+except ImportError:  # pragma: no cover - optional runtime dependency
+    load_safetensors = None
 
 NEUROATLAS_REPO = "kkontras/NeuroAtlas"
 NEUROATLAS_COMMIT = "0eacf81839e3d9edf9e744a8028f443cbd4f62a9"
@@ -329,119 +358,6 @@ def build_loso_folds(
     return folds
 
 
-def fit_and_eval_linear_probe(
-    train_x: np.ndarray,
-    train_y: np.ndarray,
-    val_x: np.ndarray,
-    val_y: np.ndarray,
-    test_x: np.ndarray,
-    test_y: np.ndarray,
-    fold_spec: LosoFold,
-    *,
-    c_values: Sequence[float] = DEFAULT_C_GRID,
-    seed: int = PROBE_SEED,
-    max_iter: int = PROBE_MAX_ITER,
-    n_classes: int = N_CLASSES,
-) -> tuple[FoldProbeMetrics, np.ndarray, np.ndarray]:
-    """Fit NeuroAtlas's ``StandardScaler + LogisticRegression`` linear probe.
-
-    Selects ``C`` from ``c_values`` by strictly maximizing validation Cohen's
-    kappa (``score > best_val_kappa``), matching ``probes/probe.py``.
-
-    Parameters
-    ----------
-    train_x, val_x, test_x : np.ndarray
-        Feature matrices of shape ``(N, D)``.
-    train_y, val_y, test_y : np.ndarray
-        Integer class labels of shape ``(N,)``.
-    fold_spec : LosoFold
-        Subject assignment metadata for this fold.
-    c_values : Sequence[float]
-        Candidate inverse L2 regularization strengths ``C``.
-    seed : int, default=0
-        Random state passed to ``LogisticRegression``.
-    max_iter : int, default=1000
-        Maximum L-BFGS iterations.
-    n_classes : int, default=4
-        Class count ``K`` for Equation 4 chance normalization.
-
-    Returns
-    -------
-    metrics : FoldProbeMetrics
-        Fold summary metrics and timing.
-    test_pred : np.ndarray
-        Predicted integer class labels on ``test_x``.
-    test_proba : np.ndarray
-        Predicted class probabilities of shape ``(N_test, K)``.
-
-    """
-    if not c_values:
-        raise ValueError("c_values must be non-empty")
-
-    t0 = time.perf_counter()
-    scaler = StandardScaler()
-    train_x_s = scaler.fit_transform(train_x)
-    val_x_s = scaler.transform(val_x)
-    test_x_s = scaler.transform(test_x)
-
-    best_clf: LogisticRegression | None = None
-    best_c = float(c_values[0])
-    best_val_kappa = -np.inf
-    best_val_bacc = float("nan")
-    best_converged = True
-
-    for c_val in c_values:
-        clf = LogisticRegression(
-            C=float(c_val),
-            max_iter=int(max_iter),
-            random_state=int(seed),
-            solver="lbfgs",
-            class_weight=None,
-        )
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always", ConvergenceWarning)
-            warnings.filterwarnings("ignore", category=FutureWarning)
-            clf.fit(train_x_s, train_y)
-        converged = not any(issubclass(w.category, ConvergenceWarning) for w in caught)
-        val_pred = clf.predict(val_x_s)
-        val_kappa = float(cohen_kappa_score(val_y, val_pred))
-        if val_kappa > best_val_kappa:
-            best_val_kappa = val_kappa
-            best_val_bacc = float(balanced_accuracy_score(val_y, val_pred))
-            best_clf = clf
-            best_c = float(c_val)
-            best_converged = converged
-
-    assert best_clf is not None
-    test_pred = np.asarray(best_clf.predict(test_x_s), dtype=np.int64)
-    test_proba = np.asarray(best_clf.predict_proba(test_x_s), dtype=np.float64)
-    test_bacc = float(balanced_accuracy_score(test_y, test_pred))
-    elapsed_s = time.perf_counter() - t0
-
-    metrics = FoldProbeMetrics(
-        fold=fold_spec.fold,
-        train_subjects=fold_spec.train_subjects,
-        val_subjects=fold_spec.val_subjects,
-        test_subjects=fold_spec.test_subjects,
-        n_train_trials=int(len(train_y)),
-        n_val_trials=int(len(val_y)),
-        n_test_trials=int(len(test_y)),
-        selected_c=best_c,
-        val_cohen_kappa=best_val_kappa,
-        val_balanced_accuracy=best_val_bacc,
-        test_balanced_accuracy=test_bacc,
-        test_chance_norm_bacc=chance_normalized_balanced_accuracy(
-            test_bacc, n_classes=n_classes
-        ),
-        test_cohen_kappa=float(cohen_kappa_score(test_y, test_pred)),
-        test_macro_f1=float(f1_score(test_y, test_pred, average="macro")),
-        test_accuracy=float(accuracy_score(test_y, test_pred)),
-        converged=best_converged,
-        elapsed_s=elapsed_s,
-    )
-    return metrics, test_pred, test_proba
-
-
 def compare_paired_predictions(
     fold: int,
     test_subject: int,
@@ -536,6 +452,49 @@ def summarize_loso_folds(
     }
 
 
+def _score_fitted_probe(
+    clf: LogisticRegression,
+    test_x_s: np.ndarray,
+    test_y: np.ndarray,
+    fold_spec: LosoFold,
+    *,
+    n_train_trials: int,
+    n_val_trials: int,
+    selected_c: float,
+    val_cohen_kappa: float,
+    val_balanced_accuracy: float,
+    converged: bool,
+    elapsed_s: float,
+    n_classes: int,
+) -> tuple[FoldProbeMetrics, np.ndarray, np.ndarray]:
+    """Evaluate a fitted logistic regression probe on scaled test features."""
+    test_pred = np.asarray(clf.predict(test_x_s), dtype=np.int64)
+    test_proba = np.asarray(clf.predict_proba(test_x_s), dtype=np.float64)
+    test_bacc = float(balanced_accuracy_score(test_y, test_pred))
+    metrics = FoldProbeMetrics(
+        fold=fold_spec.fold,
+        train_subjects=fold_spec.train_subjects,
+        val_subjects=fold_spec.val_subjects,
+        test_subjects=fold_spec.test_subjects,
+        n_train_trials=n_train_trials,
+        n_val_trials=n_val_trials,
+        n_test_trials=int(len(test_y)),
+        selected_c=float(selected_c),
+        val_cohen_kappa=float(val_cohen_kappa),
+        val_balanced_accuracy=float(val_balanced_accuracy),
+        test_balanced_accuracy=test_bacc,
+        test_chance_norm_bacc=chance_normalized_balanced_accuracy(
+            test_bacc, n_classes=n_classes
+        ),
+        test_cohen_kappa=float(cohen_kappa_score(test_y, test_pred)),
+        test_macro_f1=float(f1_score(test_y, test_pred, average="macro")),
+        test_accuracy=float(accuracy_score(test_y, test_pred)),
+        converged=converged,
+        elapsed_s=elapsed_s,
+    )
+    return metrics, test_pred, test_proba
+
+
 def fit_fold_tuned_and_fixed(
     train_x: np.ndarray,
     train_y: np.ndarray,
@@ -554,7 +513,43 @@ def fit_fold_tuned_and_fixed(
     tuple[FoldProbeMetrics, np.ndarray, np.ndarray],
     tuple[FoldProbeMetrics, np.ndarray, np.ndarray],
 ]:
-    """Fit the C-grid once per fold and return both val-kappa tuned and fixed-C outcomes."""
+    """Fit ``StandardScaler + LogisticRegression`` once per fold for tuned and fixed C.
+
+    Selects ``C`` from ``c_values`` by strictly maximizing validation Cohen's
+    kappa (``score > best_val_kappa``), matching NeuroAtlas ``probes/probe.py``,
+    and returns the ``fixed_c`` evaluation from the same scaled fold without
+    fitting duplicate models.
+
+    Parameters
+    ----------
+    train_x, val_x, test_x : np.ndarray
+        Feature matrices of shape ``(N, D)``.
+    train_y, val_y, test_y : np.ndarray
+        Integer class labels of shape ``(N,)``.
+    fold_spec : LosoFold
+        Subject assignment metadata for this fold.
+    c_values : Sequence[float]
+        Non-empty candidate inverse L2 regularization strengths ``C``.
+    fixed_c : float, default=1.0
+        Fixed inverse L2 regularization strength evaluated alongside the grid.
+    seed : int, default=0
+        Random state passed to ``LogisticRegression``.
+    max_iter : int, default=1000
+        Maximum L-BFGS iterations.
+    n_classes : int, default=4
+        Class count ``K`` for Equation 4 chance normalization.
+
+    Returns
+    -------
+    tuned : tuple of (FoldProbeMetrics, np.ndarray, np.ndarray)
+        Validation-kappa-selected metrics, test predictions, and probabilities.
+    fixed : tuple of (FoldProbeMetrics, np.ndarray, np.ndarray)
+        Fixed-``C`` metrics, test predictions, and probabilities.
+
+    """
+    if not c_values:
+        raise ValueError("c_values must be non-empty")
+
     t_scale_start = time.perf_counter()
     scaler = StandardScaler()
     train_x_s = scaler.fit_transform(train_x)
@@ -617,60 +612,35 @@ def fit_fold_tuned_and_fixed(
             fixed_fit_s = scale_s + c_elapsed
 
     assert best_clf is not None and fixed_clf is not None
-    tuned_pred = np.asarray(best_clf.predict(test_x_s), dtype=np.int64)
-    tuned_proba = np.asarray(best_clf.predict_proba(test_x_s), dtype=np.float64)
-    tuned_bacc = float(balanced_accuracy_score(test_y, tuned_pred))
-    tuned_metrics = FoldProbeMetrics(
-        fold=fold_spec.fold,
-        train_subjects=fold_spec.train_subjects,
-        val_subjects=fold_spec.val_subjects,
-        test_subjects=fold_spec.test_subjects,
+    tuned_out = _score_fitted_probe(
+        best_clf,
+        test_x_s,
+        test_y,
+        fold_spec,
         n_train_trials=int(len(train_y)),
         n_val_trials=int(len(val_y)),
-        n_test_trials=int(len(test_y)),
         selected_c=best_c,
         val_cohen_kappa=best_val_kappa,
         val_balanced_accuracy=best_val_bacc,
-        test_balanced_accuracy=tuned_bacc,
-        test_chance_norm_bacc=chance_normalized_balanced_accuracy(
-            tuned_bacc, n_classes=n_classes
-        ),
-        test_cohen_kappa=float(cohen_kappa_score(test_y, tuned_pred)),
-        test_macro_f1=float(f1_score(test_y, tuned_pred, average="macro")),
-        test_accuracy=float(accuracy_score(test_y, tuned_pred)),
         converged=best_converged,
         elapsed_s=tuned_fit_s,
+        n_classes=n_classes,
     )
-
-    fixed_pred = np.asarray(fixed_clf.predict(test_x_s), dtype=np.int64)
-    fixed_proba = np.asarray(fixed_clf.predict_proba(test_x_s), dtype=np.float64)
-    fixed_bacc = float(balanced_accuracy_score(test_y, fixed_pred))
-    fixed_metrics = FoldProbeMetrics(
-        fold=fold_spec.fold,
-        train_subjects=fold_spec.train_subjects,
-        val_subjects=fold_spec.val_subjects,
-        test_subjects=fold_spec.test_subjects,
+    fixed_out = _score_fitted_probe(
+        fixed_clf,
+        test_x_s,
+        test_y,
+        fold_spec,
         n_train_trials=int(len(train_y)),
         n_val_trials=int(len(val_y)),
-        n_test_trials=int(len(test_y)),
         selected_c=float(fixed_c),
         val_cohen_kappa=fixed_val_kappa,
         val_balanced_accuracy=fixed_val_bacc,
-        test_balanced_accuracy=fixed_bacc,
-        test_chance_norm_bacc=chance_normalized_balanced_accuracy(
-            fixed_bacc, n_classes=n_classes
-        ),
-        test_cohen_kappa=float(cohen_kappa_score(test_y, fixed_pred)),
-        test_macro_f1=float(f1_score(test_y, fixed_pred, average="macro")),
-        test_accuracy=float(accuracy_score(test_y, fixed_pred)),
         converged=fixed_converged,
         elapsed_s=fixed_fit_s,
+        n_classes=n_classes,
     )
-    return (tuned_metrics, tuned_pred, tuned_proba), (
-        fixed_metrics,
-        fixed_pred,
-        fixed_proba,
-    )
+    return tuned_out, fixed_out
 
 
 def run_loso_tuned_and_fixed(
@@ -742,7 +712,7 @@ def run_loso_tuned_and_fixed(
                 f"(test={fold_spec.test_subjects[0]}, val={fold_spec.val_subjects[0]}): "
                 f"tuned C={tm.selected_c:g} bacc={tm.test_balanced_accuracy:.4f} "
                 f"eq4={tm.test_chance_norm_bacc:.4f} | "
-                f"fixed C=1 bacc={fm.test_balanced_accuracy:.4f} "
+                f"fixed C={fixed_c:g} bacc={fm.test_balanced_accuracy:.4f} "
                 f"({tm.elapsed_s:.1f}s)",
                 flush=True,
             )
@@ -752,60 +722,6 @@ def run_loso_tuned_and_fixed(
         fixed_preds,
         fixed_probas,
     )
-
-
-def run_loso_suite(
-    features_by_subject: Mapping[int, np.ndarray],
-    labels_by_subject: Mapping[int, np.ndarray],
-    folds: Sequence[LosoFold],
-    *,
-    c_values: Sequence[float] = DEFAULT_C_GRID,
-    seed: int = PROBE_SEED,
-    max_iter: int = PROBE_MAX_ITER,
-    n_classes: int = N_CLASSES,
-) -> tuple[list[FoldProbeMetrics], dict[int, np.ndarray], dict[int, np.ndarray]]:
-    """Run all LOSO folds on pre-extracted per-subject feature matrices."""
-    metrics_list: list[FoldProbeMetrics] = []
-    preds_by_fold: dict[int, np.ndarray] = {}
-    probas_by_fold: dict[int, np.ndarray] = {}
-
-    for fold_spec in folds:
-        train_x = np.concatenate(
-            [features_by_subject[s] for s in fold_spec.train_subjects], axis=0
-        )
-        train_y = np.concatenate(
-            [labels_by_subject[s] for s in fold_spec.train_subjects], axis=0
-        )
-        val_x = np.concatenate(
-            [features_by_subject[s] for s in fold_spec.val_subjects], axis=0
-        )
-        val_y = np.concatenate(
-            [labels_by_subject[s] for s in fold_spec.val_subjects], axis=0
-        )
-        test_x = np.concatenate(
-            [features_by_subject[s] for s in fold_spec.test_subjects], axis=0
-        )
-        test_y = np.concatenate(
-            [labels_by_subject[s] for s in fold_spec.test_subjects], axis=0
-        )
-        metrics, pred, proba = fit_and_eval_linear_probe(
-            train_x,
-            train_y,
-            val_x,
-            val_y,
-            test_x,
-            test_y,
-            fold_spec,
-            c_values=c_values,
-            seed=seed,
-            max_iter=max_iter,
-            n_classes=n_classes,
-        )
-        metrics_list.append(metrics)
-        preds_by_fold[fold_spec.fold] = pred
-        probas_by_fold[fold_spec.fold] = proba
-
-    return metrics_list, preds_by_fold, probas_by_fold
 
 
 # ---------------------------------------------------------------------------
@@ -1051,7 +967,10 @@ def load_eegpt_encoder(
     expected_sha256: str = EEGPT_WEIGHTS_SHA256,
 ) -> tuple[EEGPTTransformer, str]:
     """Verify SHA-256 and load the frozen EEGPT target encoder."""
-    from safetensors.torch import load as load_safetensors
+    if load_safetensors is None:
+        raise ImportError(
+            "safetensors is required to load official EEGPT weights.safetensors"
+        )
 
     actual_sha = sha256_file(weights_path)
     if expected_sha256 and actual_sha != expected_sha256:
@@ -1081,7 +1000,10 @@ def resolve_eegpt_weights_path(
             raise FileNotFoundError(f"EEGPT weights not found at {resolved}")
         return resolved
 
-    from huggingface_hub import hf_hub_download
+    if hf_hub_download is None:
+        raise ImportError(
+            "huggingface_hub is required to resolve EEGPT weights from the Hub"
+        )
 
     return Path(
         hf_hub_download(
@@ -1199,27 +1121,21 @@ class _LegacyStandardMontageCompat:
             raise
 
     def __enter__(self) -> _LegacyStandardMontageCompat:
-        import mne
-        import moabb.datasets.bnci.base as bnci_base
-
         self._orig_mne = mne.channels.make_standard_montage
-        self._orig_bnci = bnci_base.make_standard_montage
         mne.channels.make_standard_montage = self._patched_make_standard_montage
-        bnci_base.make_standard_montage = self._patched_make_standard_montage
+        if moabb_bnci_base is not None:
+            self._orig_bnci = moabb_bnci_base.make_standard_montage
+            moabb_bnci_base.make_standard_montage = self._patched_make_standard_montage
         return self
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        import mne
-        import moabb.datasets.bnci.base as bnci_base
-
         mne.channels.make_standard_montage = self._orig_mne
-        bnci_base.make_standard_montage = self._orig_bnci
+        if moabb_bnci_base is not None and self._orig_bnci is not None:
+            moabb_bnci_base.make_standard_montage = self._orig_bnci
 
 
 def _build_neuroatlas_bci_preprocessors() -> list[Any]:
     """Build exact NeuroAtlas confound-controlled EEGPT BCI preprocessors."""
-    from braindecode.preprocessing import Preprocessor
-
     notch_freqs = np.arange(NOTCH_BASE_HZ, NATIVE_SFREQ / 2.0, NOTCH_BASE_HZ)
     return [
         Preprocessor("pick", picks="eeg"),
@@ -1264,12 +1180,8 @@ def load_moabb_bnci2014_001_trials(
     subjects: Sequence[int] = BNCI2014_001_SUBJECTS,
 ) -> tuple[dict[int, np.ndarray], dict[int, np.ndarray], list[str], float]:
     """Load and preprocess upstream MOABB ``BNCI2014_001`` via NeuroAtlas rules."""
-    import mne
-
-    from braindecode.datasets import BaseConcatDataset
-    from braindecode.datasets.moabb import MOABBDataset
-    from braindecode.preprocessing import preprocess
-    from braindecode.preprocessing.windowers import create_windows_from_events
+    if moabb is None:
+        raise ImportError("moabb is required to load upstream BNCI2014_001")
 
     mne.set_log_level("WARNING")
     t0 = time.perf_counter()
@@ -1313,13 +1225,6 @@ def load_eegdash_nm000139_trials(
     by ``BAD_ACQ_SKIP`` (0.06 s = 15 samples at 250 Hz) are cropped prior to
     resampling to isolate BDF record-length FFT-grid drift.
     """
-    import mne
-
-    from braindecode.datasets import BaseConcatDataset
-    from braindecode.preprocessing import preprocess
-    from braindecode.preprocessing.windowers import create_windows_from_events
-    from eegdash import EEGDashDataset
-
     mne.set_log_level("WARNING")
     t0 = time.perf_counter()
     subject_set = {int(s) for s in subjects}
@@ -1524,14 +1429,6 @@ def _unpack_subject_arrays(
 
 def _collect_versions() -> dict[str, Any]:
     """Record runtime and package versions for provenance."""
-    import mne
-    import moabb
-    import scipy
-    import sklearn
-
-    import braindecode
-    import eegdash
-
     return {
         "python": platform.python_version(),
         "platform": platform.platform(),
@@ -1543,8 +1440,8 @@ def _collect_versions() -> dict[str, Any]:
             torch.cuda.get_device_name(0) if torch.cuda.is_available() else None
         ),
         "mne": mne.__version__,
-        "moabb": moabb.__version__,
-        "braindecode": braindecode.__version__,
+        "moabb": getattr(moabb, "__version__", "unavailable"),
+        "braindecode": _BRAINDECODE_VERSION,
         "sklearn": sklearn.__version__,
         "eegdash": getattr(eegdash, "__version__", "unknown"),
     }
@@ -1561,20 +1458,20 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--cache-dir",
         type=Path,
-        default=Path(
-            os.environ.get(
-                "EEGDASH_CACHE_DIR", "/home/molin/eegdash_swarm_cache/eegdash"
-            )
+        default=None,
+        help=(
+            "Local cache directory for EEGDash nm000139 "
+            "(defaults to eegdash.paths.get_default_cache_dir())."
         ),
-        help="Local cache directory for EEGDash nm000139.",
     )
     parser.add_argument(
         "--mne-data",
         type=Path,
-        default=Path(
-            os.environ.get("MNE_DATA", "/home/molin/eegdash_swarm_cache/mne_data")
+        default=None,
+        help=(
+            "Optional MNE_DATA directory override for MOABB BNCI2014_001 "
+            "(defaults to MNE's configured MNE_DATA)."
         ),
-        help="MNE_DATA directory for MOABB BNCI2014_001.",
     )
     parser.add_argument(
         "--weights-path",
@@ -1628,7 +1525,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the end-to-end Issue #598 paired MOABB vs EEGDash replication."""
     args = parse_args(argv)
-    os.environ["MNE_DATA"] = str(args.mne_data)
+    if args.stage == "extract" and args.embeddings_cache is None:
+        raise ValueError("--stage extract requires --embeddings-cache")
+    if args.mne_data is not None:
+        os.environ["MNE_DATA"] = str(args.mne_data)
+    cache_dir = args.cache_dir or get_default_cache_dir()
 
     t_run_start = time.perf_counter()
     folds = build_loso_folds(
@@ -1689,7 +1590,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         print("Loading & preprocessing EEGDash nm000139 (untrimmed BDF)...", flush=True)
         ed_trials, ed_labels, ed_ch, ed_load_s = load_eegdash_nm000139_trials(
-            args.cache_dir, download=args.download, trim_bdf_skip=False
+            cache_dir, download=args.download, trim_bdf_skip=False
         )
         print(f"  EEGDash untrimmed ready ({ed_load_s:.1f}s)", flush=True)
 
@@ -1745,7 +1646,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             ed_trim_trials, ed_trim_labels, ed_trim_ch, ed_trim_load_s = (
                 load_eegdash_nm000139_trials(
-                    args.cache_dir, download=False, trim_bdf_skip=True
+                    cache_dir, download=False, trim_bdf_skip=True
                 )
             )
             trim_tensor_parity = compute_tensor_parity(

@@ -286,7 +286,11 @@ def _build_dep_keys(
         pass
 
     ext = bids_file_path.suffix.lower()
-    comp_files = [bids_file_path.with_suffix(e) for e in _COMPANION_FILES.get(ext, [])]
+    comp_files = [
+        p
+        for e in _COMPANION_FILES.get(ext, [])
+        if (p := bids_file_path.with_suffix(e)).exists() or p.is_symlink()
+    ]
     if ext == ".vhdr":  # the files the header names, if the deposit holds them
         found = (
             [p for n in names if (p := parent_dir / n).exists() or p.is_symlink()]

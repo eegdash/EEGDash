@@ -270,17 +270,24 @@ def test_dep_keys_find_the_position_sidecars_bids_inheritance_applies(
     ]
 
 
-def test_dep_keys_includes_fdt_companion_for_set_file(tmp_path: Path):
-    """.fdt companion for a .set file appears in dep_keys even when absent on disk."""
+@pytest.mark.parametrize("deposit", ["absent", "file", "annex"])
+def test_dep_keys_lists_fdt_only_when_the_deposit_holds_it(tmp_path: Path, deposit):
+    """A .set may embed its data: on002680 listed 350 .fdt files that answer 404."""
     digest = load_digest()
     eeg_dir = tmp_path / "sub-01" / "eeg"
     eeg_dir.mkdir(parents=True)
     record = eeg_dir / "sub-01_task-rest_eeg.set"
     record.touch()
+    fdt = record.with_suffix(".fdt")
+    if deposit == "file":
+        fdt.touch()
+    elif deposit == "annex":  # content not in the clone: a dangling symlink
+        fdt.symlink_to(tmp_path / ".git" / "annex" / "absent")
     dep_keys, _, _ = digest._build_dep_keys(
         record, tmp_path, fif_is_split=False, fif_continuations_ok=True
     )
-    assert any(k.endswith(".fdt") for k in dep_keys)
+    expected = [] if deposit == "absent" else ["sub-01/eeg/sub-01_task-rest_eeg.fdt"]
+    assert [k for k in dep_keys if k.endswith(".fdt")] == expected
 
 
 def _brainvision_companions(tmp_path: Path, header: str | None, present: list[str]):

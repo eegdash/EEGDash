@@ -38,8 +38,12 @@ def _read_nwb_time(series, n_times):
             raise  # chunked (zero median step) or decreasing clock
     median, mean = 1.0 / steps
     offsets = ts - np.arange(n_times) / median
-    start = float(np.median(offsets))
-    stray = np.abs(offsets - start).max() * median  # in sample periods
+    mid = np.partition(offsets, ((n_times - 1) // 2, n_times // 2))
+    lo, hi = float(mid[(n_times - 1) // 2]), float(mid[n_times // 2])
+    start = 0.5 * (lo + hi)
+    # Measure stray against both middle order statistics so an even-length
+    # 50/50 step discontinuity cannot halve its excursion around their average.
+    stray = max(float(offsets.max()) - lo, hi - float(offsets.min())) * median
     if not np.isclose(median, mean, rtol=1e-3) or stray > _MAX_STRAY:
         raise ValueError(
             f"Irregular timestamps: median rate {median} Hz, mean rate {mean} Hz, "

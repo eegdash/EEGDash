@@ -2,6 +2,18 @@
 
 from . import dataset as _dataset_mod  # triggers dynamic class registration
 from .bids_dataset import EEGBIDSDataset
+from .citations import (
+    CitationExportResult,
+    CitationNoticeReport,
+    CorpusNotice,
+    DatasetCitationNotice,
+    LicenseAssessment,
+    PaperReferences,
+    SoftwareNotice,
+    assess_license,
+    export_citations,
+    preview_notices,
+)
 from .dataset import EEGChallengeDataset, EEGDashDataset
 from .registry import register_openneuro_datasets
 
@@ -19,9 +31,19 @@ for _name in getattr(_dataset_mod, "__all__", []):
         datasets_dict[_name] = _obj
 
 __all__ = [
+    "CitationExportResult",
+    "CitationNoticeReport",
+    "CorpusNotice",
+    "DatasetCitationNotice",
     "EEGBIDSDataset",
     "EEGDashDataset",
     "EEGChallengeDataset",
+    "LicenseAssessment",
+    "PaperReferences",
+    "SoftwareNotice",
+    "assess_license",
+    "export_citations",
+    "preview_notices",
     "register_openneuro_datasets",
     "datasets_dict",
 ] + list(datasets_dict.keys())

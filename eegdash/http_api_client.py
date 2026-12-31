@@ -11,6 +11,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from .bids_metadata import normalize_regex_query
 from .dataset._source_inference import nemar_twin_of
 
 DEFAULT_API_URL = "https://data.eegdash.org"
@@ -126,7 +127,7 @@ class EEGDashAPIClient:
     def _get(self, path, query=None, *, timeout=30, **params):
         """GET ``api/{database}/{path}``, filtered by *query* when given."""
         if query:
-            params["filter"] = json.dumps(query)
+            params["filter"] = json.dumps(normalize_regex_query(query))
         url = f"api/{self.database}/{path}"
         return self._call("get", url, timeout=timeout, params=params)
 
@@ -238,7 +239,7 @@ class EEGDashAPIClient:
         data = self._call(
             "patch",
             f"admin/{self.database}/records",
-            json={"filter": query, "update": update},
+            json={"filter": normalize_regex_query(query), "update": update},
             timeout=60,
         )
         return data.get("matched_count", 0), data.get("modified_count", 0)
@@ -273,7 +274,7 @@ def get_client(
     if backend == "nemar":
         if api_url is not None or database != "eegdash" or auth_token is not None:
             raise ValueError("NEMAR does not support EEGDash URL/database/auth options")
-        from .nemar_backend import NemarMetadataClient
+        from .nemar_backend import NemarMetadataClient  # noqa: PLC0415
 
         return NemarMetadataClient()
     if backend != "eegdash":
@@ -281,4 +282,4 @@ def get_client(
     return EEGDashAPIClient(api_url=api_url, database=database, auth_token=auth_token)
 
 
-__all__ = ["EEGDashAPIClient", "get_client"]
+__all__ = ["EEGDashAPIClient", "get_client", "normalize_regex_query"]

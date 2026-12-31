@@ -9,11 +9,16 @@ interacting with the EEGDash ecosystem. It offers methods to query, insert, and 
 metadata records stored in the EEGDash database via REST API.
 """
 
-from typing import Any, Mapping
+import re
+from collections.abc import Mapping
+from typing import Any
 
 from .bids_metadata import (
+    _merge_clause,
     build_query_from_kwargs,
     merge_query,
+    normalize_regex_query,
+    pattern_to_mongo,
     records_to_dataframe,
     warn_unmatched_filter_values,
 )
@@ -24,6 +29,35 @@ from .const import (
     DATASET_SUMMARY_COLUMNS,
 )
 from .http_api_client import get_client
+
+# Dataset catalog fields searched by the website search palette (eegdash-search.js).
+_CATALOG_SEARCH_FIELDS: tuple[str, ...] = (
+    "dataset_id",
+    "name",
+    "computed_title",
+    "tasks",
+    "task",
+    "recording_modality",
+    "tags.pathology",
+    "tags.modality",
+    "tags.type",
+)
+
+
+def _build_catalog_search_clause(query: str | re.Pattern[str]) -> dict[str, Any]:
+    """Build a webpage-mirroring ``$or`` regex clause across catalog fields."""
+    if isinstance(query, re.Pattern):
+        regex_clause = pattern_to_mongo(query)
+    elif isinstance(query, str):
+        cleaned = query.strip()
+        if not cleaned:
+            raise ValueError("Received an empty string for search query.")
+        regex_clause = {"$regex": re.escape(cleaned), "$options": "i"}
+    else:
+        raise TypeError(
+            "search_datasets query must be a string, compiled re.Pattern, or None."
+        )
+    return {"$or": [{field: dict(regex_clause)} for field in _CATALOG_SEARCH_FIELDS]}
 
 
 class EEGDash:
@@ -80,8 +114,10 @@ class EEGDash:
 
         Parameters
         ----------
-        query : dict
-            Filter query.
+        query : dict, optional
+            Filter query. Compiled :class:`re.Pattern` values (with
+            ``re.IGNORECASE``, ``re.MULTILINE``, and/or ``re.DOTALL``) are
+            converted recursively to MongoDB ``$regex`` clauses.
         limit : int | None
             Max number of datasets to return. ``None`` (default) returns every
             matching dataset.
@@ -92,46 +128,55 @@ class EEGDash:
             List of dataset metadata documents.
 
         """
-        return self._client.find_datasets(query, limit=limit)
+        return self._client.find_datasets(normalize_regex_query(query), limit=limit)
 
     def search_datasets(
         self,
+        query: str | re.Pattern[str] | None = None,
         *,
-        modality: str | None = None,
-        task: str | None = None,
-        clinical_group: str | None = None,
-        source: str | None = None,
+        modality: str | re.Pattern[str] | None = None,
+        task: str | re.Pattern[str] | None = None,
+        clinical_group: str | re.Pattern[str] | None = None,
+        source: str | re.Pattern[str] | None = None,
         n_subjects_min: int | None = None,
-        license: str | None = None,
+        license: str | re.Pattern[str] | None = None,
         limit: int = 100,
     ):
-        """Search the dataset catalogue with friendly keyword filters.
+        """Search the dataset catalogue with friendly keyword or regex filters.
 
         Convenience wrapper around :meth:`find_datasets` that translates a
-        small set of human-friendly keyword arguments into a MongoDB-style
-        query and returns a tidy summary :class:`pandas.DataFrame`. This is
-        the metadata-only entry point used by tutorials such as
+        free-text/regex query and structured keyword filters into a
+        MongoDB-style query and returns a tidy summary :class:`pandas.DataFrame`.
+        This is the metadata-only entry point used by tutorials such as
         ``plot_00_first_search``.
 
         Parameters
         ----------
-        modality : str, optional
+        query : str or re.Pattern, optional
+            Free-text or compiled regex search matched across the same dataset
+            catalogue fields as the website search palette (``dataset_id``,
+            ``name``, ``computed_title``, ``tasks``, ``task``,
+            ``recording_modality``, and ``tags.*``). Plain strings perform a
+            case-insensitive literal substring match; pass
+            ``re.compile("eeg|meg", re.IGNORECASE)`` for full regex syntax.
+        modality : str or re.Pattern, optional
             Filter by recording modality (e.g., ``"eeg"``, ``"meeg"``).
-            Matched case-insensitively against the ``modality`` field.
-        task : str, optional
-            Filter by BIDS task name (e.g., ``"rest"``, ``"FacePerception"``).
-        clinical_group : str, optional
+            Strings are matched case-insensitively against ``modality``; a
+            compiled :class:`re.Pattern` becomes a ``$regex`` filter.
+        task : str or re.Pattern, optional
+            Filter by BIDS task name (e.g., ``"rest"``, ``re.compile("rest", re.I)``).
+        clinical_group : str or re.Pattern, optional
             Filter by clinical cohort label (e.g., ``"healthy"``, ``"adhd"``).
             Matched against ``clinical.group`` (nested) and falls back to the
             flat ``clinical_group`` field.
-        source : str, optional
+        source : str or re.Pattern, optional
             Filter by data source (e.g., ``"openneuro"``, ``"nemar"``,
             ``"hbn"``). Matched against ``source`` and ``provider`` fields.
         n_subjects_min : int, optional
             Minimum number of subjects in the dataset. Maps to
             ``{"n_subjects": {"$gte": n_subjects_min}}``.
-        license : str, optional
-            Filter by data license (e.g., ``"CC0"``, ``"CC-BY-4.0"``).
+        license : str or re.Pattern, optional
+            Filter by data license (e.g., ``"CC0"``, ``re.compile("^CC", re.I)``).
             Matched against the ``license`` field.
         limit : int, default 100
             Maximum number of datasets to return.
@@ -154,7 +199,8 @@ class EEGDash:
         --------
         >>> client = EEGDash()
         >>> df = client.search_datasets(modality="eeg", n_subjects_min=10)
-        >>> df = client.search_datasets(task="rest", source="openneuro")
+        >>> df = client.search_datasets(re.compile("rest", re.IGNORECASE))
+        >>> df = client.search_datasets("epilepsy", source="openneuro")
 
         """
         # Build a MongoDB-style query through the shared helper. Fields
@@ -169,18 +215,20 @@ class EEGDash:
             "n_subjects_min": n_subjects_min,
         }
         kw = {k: v for k, v in kw.items() if v is not None}
-        query = (
+        mongo_query: dict[str, Any] = (
             build_query_from_kwargs(
                 allowed_fields=DATASET_QUERY_ALLOWED,
                 field_spec=DATASET_QUERY_FIELD_SPEC,
                 **kw,
             )
             if kw
-            else None
+            else {}
         )
+        if query is not None:
+            _merge_clause(mongo_query, _build_catalog_search_clause(query))
 
         return records_to_dataframe(
-            self._client.find_datasets(query, limit=limit) or [],
+            self._client.find_datasets(mongo_query or None, limit=limit) or [],
             DATASET_SUMMARY_COLUMNS,
             DATASET_FIELD_ALIASES,
         )
@@ -204,12 +252,16 @@ class EEGDash:
         ----------
         query : dict, optional
             Complete MongoDB query dictionary. This is a positional-only
-            argument.
+            argument. Compiled :class:`re.Pattern` values anywhere in *query*
+            (including inside ``$and``/``$or``/``$nor``/``$not``/``$elemMatch``
+            and ``$in``) are normalized to MongoDB ``$regex`` clauses.
         **kwargs
             User-friendly field filters that are converted to a MongoDB query.
-            Values can be scalars (e.g., ``"sub-01"``) or sequences (translated
-            to ``$in`` queries). Special parameters: ``limit`` (int) and ``skip`` (int)
-            for pagination.
+            Values can be scalars (e.g., ``"sub-01"``), compiled
+            :class:`re.Pattern` objects (supporting ``re.IGNORECASE``,
+            ``re.MULTILINE``, and ``re.DOTALL``), or sequences (translated to
+            ``$in``, or ``$or`` when containing patterns). Special parameters:
+            ``limit`` (int) and ``skip`` (int) for pagination.
 
         Returns
         -------

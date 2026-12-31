@@ -670,8 +670,8 @@ def test_load_and_dataset_examples_run_on_a_store(tmp_path, monkeypatch):
     assert raw.normalize is False and len(raw) == 2
     assert not raw[0][0].any()  # the flat channel stored as zeros
     assert info == dict(
-        dataset="nm000138", bucket=ns["bucket"], session=0, row=0, file="x"
-    )
+        dataset="nm000138", bucket=ns["bucket"], session=0, row=0, file="x", length=2000
+    )  # a version-1 store: every window full
     assert ns["data"].n_chans.tolist() == [2, 2]
 
 

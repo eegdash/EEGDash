@@ -454,6 +454,7 @@ class ZarrCorpusMetadata:
         buckets: Iterable[str | int] | None = None,
         normalize: bool = True,
         metadata: bool = False,
+        scale: str = "sd",
     ) -> ZarrCorpusDataset:
         """The windows of the selected buckets as a :class:`ZarrCorpusDataset`.
 
@@ -471,13 +472,119 @@ class ZarrCorpusMetadata:
         filter given); a bucket the store does not hold is refused.
         ``normalize=False`` reads the stored microvolts, so ``sd_floor`` and
         ``clip`` are then ignored; ``metadata=True`` adds each window's
-        metadata to its item (see :class:`ZarrCorpusDataset`).
+        metadata to its item (see :class:`ZarrCorpusDataset`). ``scale="iqr"``
+        centres on each session's median and divides by its interquartile range
+        (the ``robust`` array, written by recipes that ask for it) in place of
+        its mean and SD. A version-2 store (a recipe that keeps each session's
+        last, zero-padded window) is read with that window, its padding left at 0.
         """
+        rows = self._select(licences, datasets, licence_tier, buckets, scale)
+        return ZarrCorpusDataset(
+            self.path,
+            rows,
+            sd_floor=sd_floor,
+            clip=clip,
+            normalize=normalize,
+            metadata=metadata,
+            scale=scale,
+        )
+
+    def trials(
+        self,
+        tmin: float,
+        tmax: float,
+        *,
+        event_id: dict[str, int] | Iterable[str] | None = None,
+        licences: Iterable[str] | None = None,
+        datasets: Iterable[str] | None = None,
+        licence_tier: str | None = None,
+        buckets: Iterable[str | int] | None = None,
+        sd_floor: float = 1e-6,
+        clip: float = 15.0,
+        normalize: bool = True,
+        metadata: bool = False,
+        scale: str = "sd",
+    ) -> ZarrCorpusTrials:
+        """One trial a stored event, from ``tmin`` to ``tmax`` seconds after its onset.
+
+        For stores whose recipe keeps events and each session's last window
+        (``bci-v0``, ``bci-v0-eval``); another store is refused. A trial holds
+        ``round((tmax - tmin) * sfreq)`` samples, ``tmax`` excluded (one sample
+        fewer than ``mne.Epochs``). ``event_id`` maps the event descriptions to
+        keep to integer labels; a list of descriptions (or one string) labels
+        them 0, 1, … in its order; ``None`` keeps every description of the
+        selected buckets but those starting ``BAD``, labelled in sorted order. A
+        trial that would start before its session or end after it is dropped
+        (counted in ``n_dropped``). Selection, ``scale``, ``sd_floor``, ``clip``
+        and ``normalize`` are those of :meth:`dataset`, with the stats of the
+        trial's session. Construction reads the selected buckets' events and
+        sessions, no signal.
+        """
+        import zarr  # noqa: PLC0415
+
+        rows = self._select(licences, datasets, licence_tier, buckets, scale)
+        sfreq = float(self._attrs["sfreq"])
+        n, offset = round((tmax - tmin) * sfreq), round(tmin * sfreq)
+        if n < 1:
+            raise ValueError(f"tmax {tmax} must exceed tmin {tmin}")
+        groups = [
+            zarr.open_group(str(self.path / str(b["bucket"])), mode="r") for b in rows
+        ]
+        # without "length", a session's last samples are in no window
+        if no := [
+            b["bucket"]
+            for b, g in zip(rows, groups)
+            if "length" not in g or "events" not in g
+        ]:
+            raise ValueError(
+                f"{self.path}: buckets without events or kept last windows {no}"
+            )
+        types = [g.attrs["event_types"] for g in groups]
+        if event_id is None:
+            names = {d for t in types for d in t.values() if not d.startswith("BAD")}
+            event_id = sorted(names)
+        if isinstance(event_id, str):
+            event_id = [event_id]
+        if not isinstance(event_id, dict):
+            event_id = {d: i for i, d in enumerate(event_id)}
+        index, dropped = [], 0
+        for k, (g, t) in enumerate(zip(groups, types)):
+            durations = [int(s["duration"]) for s in g.attrs["sessions"]]
+            for s, _, sample, _, code in g["events"][:]:
+                desc = t[str(int(code))]
+                if desc not in event_id:
+                    continue
+                start = int(sample) + offset
+                if start < 0 or start + n > durations[int(s)]:
+                    dropped += 1
+                    continue
+                index.append((k, int(s), start, event_id[desc], code))
+        if not index:
+            raise ValueError(f"{self.path}: no trial of {sorted(event_id)} fits")
+        return ZarrCorpusTrials(
+            self.path,
+            rows,
+            np.array(index, dtype=np.int64),
+            n,
+            event_id,
+            types,
+            dropped,
+            sd_floor=sd_floor,
+            clip=clip,
+            normalize=normalize,
+            metadata=metadata,
+            scale=scale,
+        )
+
+    def _select(self, licences, datasets, licence_tier, buckets, scale) -> list[dict]:
+        """The rows of the buckets every filter keeps, checked on disk."""
         from .corpus_merge import RECIPE  # noqa: PLC0415
 
         kind = tuple(self._attrs.get(k) for k in ("format", "version", "window"))
-        if kind != ("reve-samples", 1, RECIPE["window"]):
+        if kind[::2] != ("reve-samples", RECIPE["window"]) or kind[1] not in (1, 2):
             raise ValueError(f"{self.path}: (format, version, window) {kind}")
+        if scale not in ("sd", "iqr"):
+            raise ValueError(f"scale {scale!r}: 'sd' or 'iqr'")
         every = self.buckets()
         entries = ZarrFileList(  # the buckets, selected as a file list is
             str(self.path),
@@ -507,14 +614,14 @@ class ZarrCorpusMetadata:
             if not (self.path / str(b["bucket"]) / "zarr.json").exists()
         ]:
             raise ValueError(f"{self.path}: selected buckets missing on disk {missing}")
-        return ZarrCorpusDataset(
-            self.path,
-            rows,
-            sd_floor=sd_floor,
-            clip=clip,
-            normalize=normalize,
-            metadata=metadata,
-        )
+        if (
+            scale == "iqr"
+            and not (self.path / str(rows[0]["bucket"]) / "robust").exists()
+        ):
+            raise ValueError(
+                f"{self.path}: scale='iqr' needs the robust array; this store has none"
+            )
+        return rows
 
 
 class ZarrCorpusDataset(Dataset):
@@ -529,9 +636,12 @@ class ZarrCorpusDataset(Dataset):
     ``metadata=True``, item ``i`` is ``(x, pos, meta)``, ``meta`` a dict of
     the window's ``dataset`` (str), ``bucket`` (int), ``session`` (int, its
     index in the bucket's ``session`` array and ``sessions`` attribute),
-    ``row`` (int, its index in the bucket) and ``file`` (str, the session's
-    source recording as the bucket's ``sessions`` attribute records it), which
-    torch's default collate batches. ``n_chans`` holds one channel count per
+    ``row`` (int, its index in the bucket), ``file`` (str, the session's
+    source recording as the bucket's ``sessions`` attribute records it) and
+    ``length`` (int, the window's valid samples: less than the window only for
+    a session's last window in a version-2 store, whose padding reads 0), which
+    torch's default collate batches. ``scale="iqr"`` uses the session's median
+    and interquartile range (the ``robust`` array) for its mean and SD. ``n_chans`` holds one channel count per
     window, for samplers that batch windows of one channel count together.
     Construction reads no array: a bucket's sessions, stats and positions
     are loaded on its first window. Zarr's local store keeps no file open,
@@ -549,9 +659,10 @@ class ZarrCorpusDataset(Dataset):
         clip: float,
         normalize: bool = True,
         metadata: bool = False,
+        scale: str = "sd",
     ):
         self.path, self.sd_floor, self.clip = str(path), sd_floor, clip
-        self.normalize, self.metadata = normalize, metadata
+        self.normalize, self.metadata, self.scale = normalize, metadata, scale
         self.buckets = [str(b["bucket"]) for b in buckets]
         self._datasets = [str(b["dataset"]) for b in buckets]  # one a bucket
         counts = [int(b["n_samples"]) for b in buckets]
@@ -569,7 +680,7 @@ class ZarrCorpusDataset(Dataset):
             import zarr  # noqa: PLC0415
 
             g = zarr.open_group(f"{self.path}/{self.buckets[k]}", mode="r")
-            stats = g["stats"][:]
+            stats = g["robust" if self.scale == "iqr" else "stats"][:]
             stats[:, 1][stats[:, 1] <= self.sd_floor] = np.inf  # (x - mean) / inf = 0
             self._cache[k] = (
                 g["data"],
@@ -579,19 +690,25 @@ class ZarrCorpusDataset(Dataset):
                 [str(s["file"]) for s in g.attrs["sessions"]]
                 if self.metadata
                 else None,
+                g["length"][:] if "length" in g else None,  # version 2
             )
         return self._cache[k]
+
+    def _normalised(self, x: np.ndarray, stats_row: np.ndarray) -> np.ndarray:
+        if not self.normalize:
+            return x
+        mean, sd = stats_row
+        return np.clip((x - mean) / sd, -self.clip, self.clip)
 
     def __getitem__(self, i: int) -> tuple:
         if not 0 <= i < len(self):
             raise IndexError(i)
         k = int(np.searchsorted(self._ends, i, side="right"))
         row = int(i - (self._ends[k - 1] if k else 0))
-        data, session, stats, pos, files = self._bucket(k)
-        x = data[row]
-        if self.normalize:
-            mean, sd = stats[session[row]]
-            x = np.clip((x - mean) / sd, -self.clip, self.clip)
+        data, session, stats, pos, files, length = self._bucket(k)
+        x = self._normalised(data[row], stats[session[row]])
+        valid = len(x) if length is None else int(length[row])
+        x[valid:] = 0  # the padding of a session's last window stays 0
         item = (
             torch.from_numpy(np.ascontiguousarray(x.T, dtype=np.float32)),
             pos.clone(),
@@ -605,6 +722,60 @@ class ZarrCorpusDataset(Dataset):
             session=s,
             row=row,
             file=files[s],
+            length=valid,
+        )
+        return (*item, meta)
+
+
+class ZarrCorpusTrials(ZarrCorpusDataset):
+    """One trial a stored event, cut across window boundaries; see :meth:`ZarrCorpusMetadata.trials`.
+
+    Item ``i`` is ``(x, pos, y)``: ``x`` float32 ``(C, n_times)``, normalised
+    as :class:`ZarrCorpusDataset` with the stats of the trial's session (or
+    microvolts with ``normalize=False``), ``pos`` the bucket's positions,
+    ``y`` the event's label in ``event_id``. With ``metadata=True``, item ``i``
+    is ``(x, pos, y, meta)``, ``meta`` a dict of ``dataset``, ``bucket``,
+    ``session``, ``file``, ``start`` (the trial's first sample in its session)
+    and ``description``. ``y``, ``n_chans`` and ``n_dropped`` are arrays and
+    counts over the whole selection, for splits and samplers.
+    """
+
+    def __init__(self, path, buckets, index, n_times, event_id, types, n_dropped, **kw):
+        super().__init__(path, buckets, **kw)
+        self._index, self.n_times = index, n_times
+        self.event_id, self.n_dropped = dict(event_id), n_dropped
+        self.y = index[:, 3]
+        chans = np.array([b["n_chans"] for b in buckets], dtype=np.int16)
+        self.n_chans = chans[index[:, 0]]
+        self._types = types  # each bucket's event_types: code (str) -> description
+
+    def __len__(self) -> int:
+        return len(self._index)
+
+    def __getitem__(self, i: int) -> tuple:
+        if not 0 <= i < len(self):
+            raise IndexError(i)
+        k, s, start, label, code = (int(v) for v in self._index[i])
+        data, session, stats, pos, files, _ = self._bucket(k)
+        w = data.shape[1]
+        first = int(np.searchsorted(session, s))  # a session's windows are contiguous
+        r0, r1 = first + start // w, first + (start + self.n_times - 1) // w
+        x = data[r0 : r1 + 1].reshape(-1, data.shape[-1])[start % w :][: self.n_times]
+        x = self._normalised(x, stats[s])
+        item = (
+            torch.from_numpy(np.ascontiguousarray(x.T, dtype=np.float32)),
+            pos.clone(),
+            label,
+        )
+        if not self.metadata:
+            return item
+        meta = dict(
+            dataset=self._datasets[k],
+            bucket=int(self.buckets[k]),
+            session=s,
+            file=files[s],
+            start=start,
+            description=self._types[k][str(code)],
         )
         return (*item, meta)
 
@@ -612,6 +783,7 @@ class ZarrCorpusDataset(Dataset):
 __all__ = [
     "ZarrCorpusDataset",
     "ZarrCorpusMetadata",
+    "ZarrCorpusTrials",
     "ZarrDownloadReport",
     "ZarrFileEntry",
     "ZarrFileList",

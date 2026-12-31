@@ -2,6 +2,7 @@
 
 import csv
 import hashlib
+import importlib
 import json
 import warnings
 from itertools import product
@@ -14,6 +15,8 @@ from mne_bids import BIDSPath, write_raw_bids
 
 import eegdash.corpus as corpus_mod
 import eegdash.corpus_convert as corpus_convert
+import eegdash.corpus_merge as corpus_merge
+import eegdash.corpus_shards as corpus_shards
 from eegdash.corpus_convert import (
     Bank,
     Prepared,
@@ -159,16 +162,20 @@ def test_landmarks_place_a_cap_the_bank_cannot_name(tmp_path, case):
     assert rms < corpus_convert.ALIGN_MAX_RMS_M
 
 
-def make_bids(root, runs):
+def make_bids(root, runs, annotations=None, channels=CH):
     rng = np.random.default_rng(0)
     for subject, run, seconds in runs:
-        info = mne.create_info(CH + ["EOG1"], 250.0, ["eeg"] * len(CH) + ["eog"])
+        info = mne.create_info(
+            channels + ["EOG1"], 250.0, ["eeg"] * len(channels) + ["eog"]
+        )
         raw = mne.io.RawArray(
-            rng.normal(0, 20e-6, (len(CH) + 1, int(250 * seconds))),
+            rng.normal(0, 20e-6, (len(channels) + 1, int(250 * seconds))),
             info,
             verbose="ERROR",
         )
         raw.set_meas_date(0)
+        if annotations is not None:
+            raw.set_annotations(annotations)
         bp = BIDSPath(root=root, subject=subject, task="rest", run=run, datatype="eeg")
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -601,3 +608,290 @@ def test_no_part_when_no_usable_recordings(tmp_path, bank):
     with pytest.raises(ValueError, match="no session written.*too_short"):
         convert_shard(DSID, None, tmp_path, out, bank=bank, bids_root=root)
     assert not out.exists()
+
+
+# ----------------------------------------------------------------------------- recipes (EEGDASH_CORPUS_RECIPE)
+CORPORA = corpus_merge.Path(corpus_merge.__file__).with_name("corpora")
+BCI_EVALUATION_SETS = {  # bci-datasets.csv, heldout "BCI evaluation set" (2026-12-28)
+    "ds004362", "nm000113", "nm000202", "nm000121", "nm000339", "nm000128", "nm000129",
+    "nm000139", "nm000171", "nm000329", "nm000270", "nm000198", "nm000234", "nm000194",
+}  # fmt: skip
+BI2012_SECOND_DEPOSIT = "nm000260"  # nm000202's data under the same Zenodo DOI
+
+
+@pytest.fixture
+def recipe(monkeypatch):
+    """Reload merge, shards and convert under EEGDASH_CORPUS_RECIPE; their namespaces are restored afterwards."""
+    saved = {m: dict(vars(m)) for m in (corpus_merge, corpus_shards, corpus_convert)}
+
+    def use(name):
+        monkeypatch.setenv("EEGDASH_CORPUS_RECIPE", name)
+        importlib.reload(corpus_merge)
+        importlib.reload(corpus_shards)
+        return importlib.reload(corpus_convert)
+
+    yield use
+    for module, names in saved.items():
+        vars(module).clear()
+        vars(module).update(names)
+
+
+def test_the_recipe_is_named_by_the_environment(recipe):
+    reve = json.loads((CORPORA / "reve-v1.json").read_text())
+    assert corpus_merge.RECIPE == reve
+    assert (corpus_convert.MIN_SFREQ, corpus_convert.KEEP_LAST) == (200, False)
+    cc = recipe("bci-v0")
+    assert corpus_merge.RECIPE["name"] == "bci" and cc.H_FREQ is None
+    assert corpus_merge.HELD_OUT >= {corpus_merge.dataset_family("nm000202")}
+
+
+def test_the_bci_plan_refuses_an_evaluation_set_and_names_its_recipe(
+    recipe, tmp_path, capsys
+):
+    recipe("bci-v0")
+    with pytest.raises(ValueError, match="held-out"):
+        corpus_shards.plan_shards(tmp_path, tmp_path, online_ids=["nm000202"])
+    assert "recipe bci v0, 19 refused" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "name, dataset, message",
+    [
+        ("reve-v1", "ds004362", "ds004362 uses an OpenEEGBench evaluation set"),
+        ("bci-v0", "nm000260", "nm000260 uses an evaluation set of recipe 'bci'"),
+    ],
+)
+def test_conversion_refuses_an_evaluation_set_of_its_recipe(
+    recipe, bank, tmp_path, name, dataset, message
+):
+    cc = recipe(name)
+    with pytest.raises(SystemExit) as refused:
+        cc.convert_shard(dataset, None, tmp_path, tmp_path / "x", bank=bank)
+    assert str(refused.value) == f"{message} and must not be pretrained on"
+
+
+def test_bci_recipes_refuse_the_evaluation_sets_only_for_the_release():
+    reve, bci, ev = (
+        json.loads((CORPORA / f"{n}.json").read_text())
+        for n in ("reve-v1", "bci-v0", "bci-v0-eval")
+    )
+    assert set(bci["refused"]) == set(reve["refused"]) | BCI_EVALUATION_SETS | {
+        BI2012_SECOND_DEPOSIT
+    }
+    assert len(BCI_EVALUATION_SETS) == 14 and ev["refused"] == []
+    assert (bci["min_sfreq"], ev["min_sfreq"]) == (200, 0)
+    same = {k: v for k, v in ev.items() if k not in ("name", "refused", "min_sfreq")}
+    assert same == {k: bci[k] for k in same} and bci["h_freq"] is None
+
+
+@pytest.mark.parametrize("name", ["bci-v0", "bci-v0-eval"])
+def test_a_150_hz_recording_is_upsampled_without_low_pass_only_for_evaluation(
+    recipe, bank, monkeypatch, name
+):
+    cc = recipe(name)
+    bands, filt = [], mne.io.BaseRaw.filter
+    monkeypatch.setattr(
+        mne.io.BaseRaw,
+        "filter",
+        lambda raw, l_freq, h_freq, **kw: bands.append((l_freq, h_freq))
+        or filt(raw, l_freq, h_freq, **kw),
+    )
+    rng = np.random.default_rng(0)
+    raw = mne.io.RawArray(
+        rng.normal(0, 20e-6, (len(CH), 150 * 60)),
+        mne.create_info(CH, 150.0, "eeg"),
+        verbose="ERROR",
+    )
+    res = cc.preprocess_recording(raw, bank)
+    if name == "bci-v0":
+        assert isinstance(res, cc.Skipped) and res.reason == "sfreq_lt_200"
+        return
+    assert bands == [(0.1, None)] and res.data.shape == (200 * 60, len(CH))
+
+
+@pytest.mark.parametrize(
+    "T, lengths, robust",  # robust: median and IQR of the 1, 2, 3, 4 channel
+    [
+        (4000, [2000, 2000], [2.5, 1.5]),
+        (4001, [2000, 2000, 1], [2.0, 2.0]),
+        (4500, [2000, 2000, 500], [2.5, 1.5]),
+    ],
+)
+def test_bci_writer_pads_the_last_window_and_keeps_robust_stats(
+    recipe, bank, tmp_path, T, lengths, robust
+):
+    import zarr
+
+    cc = recipe("bci-v0")
+    data = np.stack(
+        [np.tile([1.0, 2.0, 3.0, 4.0], T // 4 + 1)[:T], np.arange(T) % 7], axis=1
+    ).astype("<f4")
+    expected, tail = data.copy(), T - 2000 * (len(lengths) - 1)
+    part, summary = tmp_path / "part", {}
+    writer = cc.ZarrGroupWriter(part, DSID, bank, compress=False)
+    writer.append(cc.Prepared(data, ["Cz", "Fz"], [], 200.0), "r0", {})
+    writer.finalize(summary)
+    assert (
+        summary["hours_in_samples"] == summary["hours_written"]
+    )  # padding not counted
+    root = zarr.open_group(part / "samples.zarr", mode="r")
+    assert root.attrs["version"] == 2 and root.attrs["band_pass_hz"] == [0.1, None]
+    store = merge_parts([part], tmp_path / "rel", "bci", link="copy").store
+    g = zarr.open_group(store, mode="r")["0"]
+    assert g["data"].shape == (len(lengths), 2000, 2)
+    assert g["length"][:].tolist() == lengths
+    np.testing.assert_array_equal(g["data"][-1, :tail], expected[T - tail :])
+    assert not g["data"][-1, tail:].any()
+    np.testing.assert_allclose(  # over the T samples, not the padding
+        g["stats"][0], [expected.mean(0), expected.std(0)], rtol=1e-6
+    )
+    q25, q50, q75 = np.percentile(expected, [25, 50, 75], axis=0)
+    np.testing.assert_allclose(g["robust"][0], [q50, q75 - q25])
+    assert g["robust"][0, :, 0].tolist() == robust
+    assert g.attrs["sessions"][0]["n_samples"] == len(lengths)
+    assert g["events"].shape == (0, 5)
+
+
+@pytest.mark.parametrize(  # first: a recording that starts after sample 0
+    "name, first", [("bci-v0", 0), ("bci-v0", 1250), ("reve-v1", 0)]
+)
+def test_bci_crops_a_trailing_acquisition_skip_only(
+    recipe, bank, tmp_path, name, first
+):
+    import zarr
+
+    cc = recipe(name)
+    data = np.random.default_rng(0).normal(0, 20e-6, (len(CH), 250 * 30))
+    data[:, -125:] = 1e-2  # the last 0.5 s: filler of an incomplete BDF record
+    info = mne.create_info(CH, 250.0, "eeg")
+    raw = mne.io.RawArray(data, info, first_samp=first, verbose="ERROR")
+    raw.set_annotations(mne.Annotations([10.0, 29.5], [0.2, 0.5], ["BAD_ACQ_SKIP"] * 2))
+    res = cc.preprocess_recording(raw, bank)
+    writer = cc.ZarrGroupWriter(tmp_path, DSID, bank, compress=False)
+    writer.append(res, "r0", {})
+    writer.finalize({})
+    g = zarr.open_group(tmp_path / "samples.zarr", mode="r")["0"]
+    if name == "reve-v1":  # today's output: the filler stored and in the stats
+        assert g.attrs["sessions"][0]["duration"] == 6000 and "events" not in g
+        assert g["stats"][0, 1].max() > 1000
+        return
+    assert g.attrs["sessions"][0]["duration"] == 5900  # 29.5 s at 200 Hz
+    assert g["stats"][0, 1].max() < 100 and np.abs(res.data).max() < 1000
+    assert g.attrs["event_types"] == {"0": "BAD_ACQ_SKIP"}  # the skip inside remains
+    np.testing.assert_allclose(g["events"][:], [[0, 10.0, 2000, 0.2, 0]])
+
+
+def test_bci_store_reads_padded_windows_and_trials_across_windows(
+    recipe, bank, tmp_path
+):
+    import torch
+    import zarr
+
+    from eegdash.corpus_store import ZarrCorpusMetadata
+
+    cc = recipe("bci-v0")
+    ann = mne.Annotations(
+        [1.0, 3.5, 9.8, 12.0, 25.0],
+        [0.5] * 5,
+        ["left", "right", "right", "BAD_x", "left"],
+    )
+    make_bids(tmp_path / "cache" / DSID, [("01", "01", 25.3), ("01", "02", 26.0)], ann)
+    other = "ds999902"  # a second bucket: five channels, its own event codes
+    ann = mne.Annotations([2.0, 4.0, 6.0], [0.5] * 3, ["up", "left", "up"])
+    make_bids(tmp_path / "cache" / other, [("01", "01", 12.0)], ann, CH[:5])
+    kw = dict(offline=True, bank=bank, accept_unverified=True)
+    parts = [tmp_path / "part", tmp_path / "other"]
+    for dataset, part in zip([DSID, other], parts):
+        cc.convert_shard(dataset, ["01"], tmp_path / "cache", part, **kw)
+    store = merge_parts(parts, tmp_path / "rel", "bci", link="copy").store
+    meta = ZarrCorpusMetadata(store)
+    uv, z = meta.dataset(normalize=False, metadata=True), meta.dataset()
+    lengths = [uv[i][2]["length"] for i in range(len(uv))]
+    assert lengths == [2000, 2000, 1060, 2000, 2000, 1200, 2000, 400]  # 25.3, 26, 12 s
+    assert (uv[2][0][:, 1060:] == 0).all() and (z[2][0][:, 1060:] == 0).all()
+    assert (z[2][0][:, :1060] != 0).any()  # the padding alone stays 0 once normalised
+    rows = {(0, 0): range(3), (0, 1): range(3, 6), (1, 0): range(6, 8)}
+
+    def session(d, key):  # a session's valid samples, rejoined from its windows
+        return torch.cat([d[i][0][:, : lengths[i]] for i in rows[key]], 1)
+
+    robust = [zarr.open_group(store, mode="r")[f"{b}/robust"][:] for b in (0, 1)]
+    median, iqr = robust[0][0]
+    want = np.clip((uv[2][0].numpy().T - median) / iqr, -15, 15).T
+    want[:, 1060:] = 0
+    np.testing.assert_allclose(meta.dataset(scale="iqr")[2][0], want, rtol=1e-5)
+    trials = meta.trials(-0.5, 1.5, normalize=False, metadata=True)
+    assert (
+        trials.event_id == {"left": 0, "right": 1, "up": 2} and trials.n_dropped == 2
+    )  # 25.0 s
+    assert trials.y.tolist() == [0, 1, 1] * 2 + [2, 0, 2]
+    assert trials.n_chans.tolist() == [len(CH)] * 6 + [5] * 3
+    assert [t[3]["description"] for t in trials] == ["left", "right", "right"] * 2 + [
+        "up",
+        "left",
+        "up",
+    ]
+    starts = [100, 600, 1860] * 2 + [300, 700, 1100]  # 9.8 s crosses into a window
+    keys = [(0, 0)] * 3 + [(0, 1)] * 3 + [(1, 0)] * 3  # (bucket, session)
+    for i, (t, start, key) in enumerate(zip(trials, starts, keys)):
+        cut = slice(start, start + 400)
+        assert (t[3]["bucket"], t[3]["session"]) == key and t[3]["start"] == start
+        assert torch.equal(t[0], session(uv, key)[:, cut])
+        assert torch.equal(meta.trials(-0.5, 1.5)[i][0], session(z, key)[:, cut])
+        median, iqr = robust[key[0]][key[1]]
+        want = (session(uv, key).numpy().T - median) / iqr
+        got = meta.trials(-0.5, 1.5, scale="iqr")[i][0]
+        np.testing.assert_allclose(got, np.clip(want, -15, 15).T[:, cut], rtol=1e-5)
+    end = meta.trials(
+        0, 1.0, event_id="left"
+    )  # run 02's 25.0 s ends on its last sample
+    assert (len(end), end.n_dropped) == (4, 1) and end[2][0].shape[1] == 200
+    assert meta.trials(0, 1.005, event_id="left").n_dropped == 2
+    assert meta.trials(0, 0.5, event_id="right").y.tolist() == [0] * 4
+    both = meta.trials(0, 0.5, event_id={"left": 1, "right": 1})
+    assert both.y.tolist() == [1] * 8 and both.n_dropped == 1
+    assert meta.trials(-1.5, 0).n_dropped == 2  # 1.0 s would start before its session
+    for args, kw, error in [
+        ((1, 1), {}, "must exceed"),
+        ((0, 1), {"event_id": ["down"]}, "no trial"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            meta.trials(*args, **kw)
+
+
+def test_bci_events_round_trip_through_convert_and_merge(recipe, bank, tmp_path):
+    import zarr
+
+    from eegdash.corpus_store import ZarrCorpusMetadata
+
+    cc = recipe("bci-v0")
+    ann = mne.Annotations([1.0, 3.5, 6.2], [0.5, 0.5, 1.0], ["left", "right", "left"])
+    make_bids(tmp_path / "cache" / DSID, [("01", "01", 25.3)], annotations=ann)
+    part = tmp_path / "part"
+    kw = dict(offline=True, bank=bank, accept_unverified=True)
+    cc.convert_shard(DSID, ["01"], tmp_path / "cache", part, **kw)
+    release = merge_parts([part], tmp_path / "rel", "bci", link="copy")
+    g = zarr.open_group(release.store, mode="r")["0"]
+    robust = zarr.open_group(part / "samples.zarr", mode="r")["0/robust"][:]
+    assert robust.shape == (1, 2, len(CH)) and (robust[0, 1] > 0).all()
+    np.testing.assert_array_equal(g["robust"][:], robust)
+    codes = {d: int(c) for c, d in g.attrs["event_types"].items()}
+    np.testing.assert_allclose(
+        g["events"][:],
+        [
+            [0, 1.0, 200, 0.5, codes["left"]],
+            [0, 3.5, 700, 0.5, codes["right"]],
+            [0, 6.2, 1240, 1.0, codes["left"]],
+        ],
+    )
+    assert g["length"][:].tolist() == [2000, 2000, 1060]  # 25.3 s at 200 Hz
+    with release.store.with_name("bci-manifest.csv").open(newline="") as file:
+        assert next(csv.DictReader(file))["n_events"] == "3"
+    assert len(ZarrCorpusMetadata(release.store).dataset()) == 3  # version 2 is read
+    # an evaluation set in a release part is refused, whatever the process's recipe
+    for node in (part / "samples.zarr", part / "samples.zarr" / "0"):
+        zarr.open_group(node, mode="r+").attrs["dataset"] = "nm000202"
+    for name in ("bci-v0", "reve-v1"):
+        recipe(name)
+        with pytest.raises(ValueError, match="benchmark source"):
+            corpus_merge.merge_parts([part], tmp_path / name, "bci", link="copy")

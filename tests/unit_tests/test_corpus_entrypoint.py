@@ -553,10 +553,11 @@ def test_zarr_dataset_raw_values_and_metadata(store):
         meta.dataset(normalize=False, sd_floor=1e9, clip=1.0)[0][0], ds[0][0]
     )
     assert len(meta.dataset()[0]) == 2  # (x, pos) unless metadata=True
+    w = {"length": WINDOW}  # version 1: every window full
     assert [ds[i][2] for i in (1, 2, 6)] == [
-        {"dataset": "ds999901", "bucket": 0, "session": 0, "row": 1, "file": "r0"},
-        {"dataset": "ds999901", "bucket": 0, "session": 1, "row": 2, "file": "r1"},
-        {"dataset": "ds999902", "bucket": 1, "session": 0, "row": 1, "file": "r0"},
+        {"dataset": "ds999901", "bucket": 0, "session": 0, "row": 1, "file": "r0", **w},
+        {"dataset": "ds999901", "bucket": 0, "session": 1, "row": 2, "file": "r1", **w},
+        {"dataset": "ds999902", "bucket": 1, "session": 0, "row": 1, "file": "r0", **w},
     ]
     assert all(
         type(v) is int for k, v in ds[2][2].items() if k in ("bucket", "session", "row")
@@ -618,11 +619,21 @@ def test_zarr_dataset_filters_and_refusals(store):
     ]:
         with pytest.raises(ValueError, match=error):
             meta.dataset(**kw)
+    for kw, error in [
+        ({"scale": "mad"}, "'sd' or 'iqr'"),
+        ({"scale": "iqr"}, "needs the robust array"),  # version 1 has none
+    ]:
+        with pytest.raises(ValueError, match=error):
+            meta.dataset(**kw)
+    with pytest.raises(
+        ValueError, match=r"buckets without events or kept last windows \[0, 1\]"
+    ):
+        meta.trials(0, 1)  # version 1 keeps no events
     shutil.rmtree(meta.path / "1")  # a bucket absent from disk: the others read
     assert len(meta.dataset(datasets=["ds999901"])) == 5
     with pytest.raises(ValueError, match=r"missing on disk \[1\]"):
         meta.dataset()
-    for key, value in [("format", "reve-memmap"), ("version", 2), ("window", 1000)]:
+    for key, value in [("format", "reve-memmap"), ("version", 3), ("window", 1000)]:
         root = zarr.open_group(meta.path, mode="r+")
         kept, root.attrs[key] = root.attrs[key], value
         with pytest.raises(ValueError, match=r"\(format, version, window\)"):

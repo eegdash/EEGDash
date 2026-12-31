@@ -33,7 +33,7 @@ from pathlib import Path
 
 from eegdash.const import CORPUS_EEG_EXTENSIONS as PRIMARY_EXT
 from eegdash.const import LOCAL_DATASET_ID
-from eegdash.corpus_merge import HELD_OUT, dataset_family, write_csv
+from eegdash.corpus_merge import HELD_OUT, RECIPE, dataset_family, write_csv
 
 DEFAULT_HOURS = (
     0.25  # per record when neither the sidecar nor the header gives a duration
@@ -250,6 +250,7 @@ def plan_shards(
     Offline datasets are scanned from the local mirror (served-as ids resolved through
     EEGDashCorpus.status); online datasets get one shard each. Held-out ids are refused.
     """
+    print(f"recipe {RECIPE['name']} v{RECIPE['version']}, {len(HELD_OUT)} refused")
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     offline, online = list(offline_ids), list(online_ids)

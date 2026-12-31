@@ -35,10 +35,13 @@ import numpy as np
 from .const import LOCAL_DATASET_ID
 from .dataset._source_inference import nemar_twin_of
 
+# The recipe of every conversion and merge in this process: ``eegdash/corpora/<name>.json``,
+# named by EEGDASH_CORPUS_RECIPE (default reve-v1). Keys a recipe lacks keep reve-v1's behaviour:
+# min_sfreq = sfreq, the last partial window dropped, no robust statistics, no events, no crop.
 RECIPE = json.loads(
     Path(__file__)
     .with_name("corpora")
-    .joinpath("reve-v1.json")
+    .joinpath(f"{os.environ.get('EEGDASH_CORPUS_RECIPE', 'reve-v1')}.json")
     .read_text(encoding="utf-8")
 )
 PART_STORE = "samples.zarr"
@@ -75,12 +78,15 @@ def _differ(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:
     )
 
 
-def bucket_problems(name: str, group: Any, window: int) -> list[str]:
+def bucket_problems(
+    name: str, group: Any, window: int, recipe: Mapping[str, Any] | None
+) -> list[str]:
     """What is wrong with one bucket; empty when it agrees with its record of sessions.
 
     Samples, session ids, stats, channels and positions must agree with the
     ``sessions`` attribute: a part two workers wrote at once does not
-    (2026-09-19, an older layout).
+    (2026-09-19, an older layout). The arrays *recipe* asks for (``length``,
+    ``robust``, ``events`` with ``event_types``) must be present and agree too.
     """
     try:
         sessions, channels = group.attrs["sessions"], group.attrs["channels"]
@@ -119,6 +125,58 @@ def bucket_problems(name: str, group: Any, window: int) -> list[str]:
         )
     if stats.shape != (len(sessions), 2, c):
         out.append(f"bucket {name}: stats {stats.shape} for {len(sessions)} sessions")
+    recipe = recipe or {}
+    asked = [
+        key
+        for key, flag in (
+            ("length", "keep_last_window"),
+            ("robust", "robust"),
+            ("events", "events"),
+        )
+        if recipe.get(flag)
+    ]
+    if missing := [k for k in asked if k not in group]:
+        out.append(f"bucket {name}: no {', '.join(missing)} array")
+    asked = [k for k in asked if k in group]
+    if "length" in asked and valid_sessions:
+        durations = [index(x["duration"]) for x in sessions]
+        expected = np.concatenate(  # every window full but each session's last
+            [
+                np.minimum(window, t - window * np.arange(k))
+                for t, k in zip(durations, counts)
+            ]
+            or [np.zeros(0, dtype=np.int64)]
+        )
+        if not ((expected >= 1).all() and np.array_equal(group["length"][:], expected)):
+            out.append(
+                f"bucket {name}: length disagrees with the sessions' durations "
+                f"or a window holds no sample"
+            )
+    if "robust" in asked and group["robust"].shape != (len(sessions), 2, c):
+        out.append(
+            f"bucket {name}: robust {group['robust'].shape} for {len(sessions)} sessions"
+        )
+    if "events" in asked:
+        events, types = group["events"][:], group.attrs.get("event_types")
+        if events.ndim != 2 or events.shape[1] != 5 or not isinstance(types, dict):
+            out.append(
+                f"bucket {name}: events {events.shape}, expected (E, 5) and event_types"
+            )
+        else:
+            s, sample, code = events[:, 0], events[:, 2], events[:, 4]
+            whole = (events[:, [0, 2, 4]] == np.round(events[:, [0, 2, 4]])).all()
+            inside = whole and ((0 <= s) & (s < len(sessions))).all()
+            if not inside:
+                out.append(
+                    f"bucket {name}: an event outside its {len(sessions)} sessions"
+                )
+            elif not (
+                (0 <= sample)
+                & (sample < np.array([x["duration"] for x in sessions])[s.astype(int)])
+            ).all():
+                out.append(f"bucket {name}: an event sample outside its session")
+            if whole and not {str(int(k)) for k in code} <= set(types):
+                out.append(f"bucket {name}: an event type code not in event_types")
     if short:
         out.append(f"bucket {name}: a session of {window} timesteps or fewer")
     return out
@@ -466,7 +524,7 @@ def merge_parts(
                     number = len(rows)
                     _place_bucket(part / PART_STORE / key, partial / str(number), link)
                     g = store[str(number)]
-                    if problems := bucket_problems(key, g, window):
+                    if problems := bucket_problems(key, g, window, recipe):
                         raise ValueError(
                             f"damaged part {part.name}: {'; '.join(problems)}"
                         )
@@ -552,7 +610,9 @@ def zarr_problems(store: Path) -> list[str]:
     return [
         problem
         for name, group in root.groups()
-        for problem in bucket_problems(name, group, root.attrs["window"])
+        for problem in bucket_problems(
+            name, group, root.attrs["window"], root.attrs.get("recipe")
+        )
     ]
 
 

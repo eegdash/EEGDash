@@ -1,0 +1,17 @@
+{
+  "name": "bci-eval",
+  "version": 0,
+  "sfreq": 200,
+  "l_freq": 0.1,
+  "h_freq": null,
+  "resample_method": "polyphase",
+  "window": 2000,
+  "min_channels": 3,
+  "units": "uV",
+  "min_sfreq": 0,
+  "keep_last_window": true,
+  "robust": true,
+  "events": true,
+  "crop_trailing_skip": true,
+  "refused": []
+}

@@ -1,0 +1,845 @@
+{
+  "schema_version": "1.0.0",
+  "tracker_issue": 571,
+  "verified_at_utc": "2026-12-30T06:51:08Z",
+  "eegdash_environment": {
+    "package_csv_count": 740,
+    "live_snapshot_count": 1634,
+    "live_snapshot_source": "cached-live-snapshot",
+    "live_nemar_count": 961,
+    "stage1_fetchers": [
+      "datarn.py",
+      "eegmanylabs.py",
+      "fetch_neurips2025.py",
+      "figshare.py",
+      "local_bids.py",
+      "nemar.py",
+      "openneuro.py",
+      "osf.py",
+      "scidb.py",
+      "zenodo.py"
+    ]
+  },
+  "summary": {
+    "total_curated_papers": 8,
+    "by_readiness_status": {
+      "blocked_awaiting_release": 3,
+      "needs_fetcher_adapter": 1,
+      "protocol_interop_ready": 3,
+      "ready_for_ingestion": 1
+    }
+  },
+  "issues": [
+    {
+      "issue_number": 563,
+      "short_name": "IESSEEG",
+      "title": "IESSEEG: An Open EEG Dataset Towards Better Understanding of Infantile Epileptic Spasms Syndrome",
+      "category": "open_eeg_dataset",
+      "openreview_id": "hphaxV0AGr",
+      "openreview_url": "https://openreview.net/forum?id=hphaxV0AGr",
+      "arxiv_id": null,
+      "repositories": [
+        {
+          "repo": "IESSEEG/IESSEEG",
+          "reachable": true,
+          "head_sha": "eb521df0fad27e19190cd4b941bdf68f4bc44433",
+          "default_branch": "main",
+          "tags": [],
+          "license_file": "LICENSE",
+          "license": "MIT",
+          "dependencies": [
+            "numpy>=1.26",
+            "pandas>=2",
+            "scipy>=1.11",
+            "scikit-learn>=1.4",
+            "joblib",
+            "PyYAML"
+          ]
+        },
+        {
+          "repo": "roychowdhuryresearch/IESSEEG-benchmark",
+          "reachable": true,
+          "head_sha": "2c3791d27f144ab02b9ed3099612bed02dc93f25",
+          "default_branch": "main",
+          "tags": [],
+          "license_file": "LICENSE",
+          "license": "MIT",
+          "dependencies": [
+            "torch==2.7.1",
+            "torchvision==0.22.0",
+            "torchaudio==2.7.1",
+            "lightning==2.4.0",
+            "timm==1.0.15",
+            "einops>=0.8",
+            "opt_einsum==3.4.0",
+            "linear_attention_transformer",
+            "rotary_embedding_torch",
+            "safetensors",
+            "torchmetrics",
+            "deepspeed>=0.16",
+            "xgboost>=3.0",
+            "scikit-learn>=1.5",
+            "numpy>=2.0",
+            "scipy>=1.11",
+            "pandas>=2.2",
+            "h5py>=3.10",
+            "mne>=1.9",
+            "pyedflib"
+          ]
+        },
+        {
+          "repo": "roychowdhuryresearch/IESSEEG-toolbox",
+          "reachable": true,
+          "head_sha": "ada1dbff681ca67d39dad4da7dbeaf64760b87eb",
+          "default_branch": "main",
+          "tags": [],
+          "license_file": "LICENSE",
+          "license": "MIT",
+          "dependencies": []
+        }
+      ],
+      "eegdash_interfaces": [
+        "scripts/ingestions/1_fetch_sources/ (needs huggingface.py fetcher)",
+        "scripts/ingestions/3_digest.py (_bids_digest, BOM-safe TSV parsing)",
+        "eegdash.dataset.EEGDashDataset (clinical diagnosis/response targets)"
+      ],
+      "iesseeg_hf_datasets": [
+        {
+          "repo_id": "roychowdhuryresearch/IESSEEG",
+          "url": "https://huggingface.co/datasets/roychowdhuryresearch/IESSEEG",
+          "sha": "394aec131a1ea117ee955bc8345b52c8b90091ab",
+          "last_modified": "2025-05-16T10:57:30.000Z",
+          "private": false,
+          "gated": false,
+          "downloads": 302,
+          "total_files": 2739,
+          "edf_files": 600,
+          "subjects_in_tree": 100,
+          "participants_tsv_count": 100,
+          "participants_tsv_columns": [
+            "participant_id"
+          ],
+          "sessions": [
+            "ses-01"
+          ],
+          "tasks": [
+            "task-awake",
+            "task-sleep",
+            "task-unknown"
+          ],
+          "extensions": {
+            ".edf": 600,
+            ".gitattributes": 1,
+            ".json": 1013,
+            ".md": 1,
+            ".tsv": 1112,
+            ".txt": 12
+          },
+          "bids_suffixes": {
+            "A.txt": 6,
+            "B.txt": 6,
+            "channels.tsv": 600,
+            "description.json": 1,
+            "eeg.edf": 600,
+            "eeg.json": 600,
+            "events.json": 411,
+            "events.tsv": 411,
+            "scans.tsv": 100
+          },
+          "derivative_split_files": 12,
+          "bids_version": "1.9.0",
+          "dataset_version": null,
+          "license": "CC-BY-4.0",
+          "dataset_doi": "To be updated",
+          "has_utf8_bom_tsv": true,
+          "sample_sampling_frequency_hz": 200.0,
+          "sample_eeg_channel_count": 41,
+          "sample_channels_tsv_count": 41,
+          "sample_channel_types": {
+            "EEG": 41
+          },
+          "ingestion_notes": [
+            "TSV files include UTF-8 BOM (\\ufeff); stage-3 BIDS digest should open TSV sidecars with encoding='utf-8-sig'",
+            "dataset_description.json has placeholder/missing DatasetDOI"
+          ]
+        },
+        {
+          "repo_id": "Capur/IESSEEG",
+          "url": "https://huggingface.co/datasets/Capur/IESSEEG",
+          "sha": "1c32ee3a425a324808a9d275b60ce85625af35c8",
+          "last_modified": "2026-09-27T07:54:49.000Z",
+          "private": false,
+          "gated": false,
+          "downloads": 5872,
+          "total_files": 2873,
+          "edf_files": 950,
+          "subjects_in_tree": 100,
+          "participants_tsv_count": 100,
+          "participants_tsv_columns": [
+            "participant_id",
+            "patient_id",
+            "group",
+            "age_at_eeg_years",
+            "age_at_onset_months",
+            "lead_time_months",
+            "lead_time_ukiss",
+            "treatment_response_label",
+            "initial_response_label"
+          ],
+          "sessions": [
+            "ses-control",
+            "ses-post",
+            "ses-pre"
+          ],
+          "tasks": [
+            "task-awake",
+            "task-rest",
+            "task-sleep"
+          ],
+          "extensions": {
+            ".bidsignore": 1,
+            ".csv": 5,
+            ".edf": 950,
+            ".gitattributes": 1,
+            ".json": 956,
+            ".md": 1,
+            ".tsv": 958
+          },
+          "bids_suffixes": {
+            "awake.tsv": 1,
+            "channels.tsv": 950,
+            "description.json": 1,
+            "eeg.edf": 950,
+            "eeg.json": 950,
+            "folds.csv": 2,
+            "mapping.tsv": 1,
+            "post.csv": 1,
+            "pre.csv": 1,
+            "recordings.tsv": 1,
+            "response.tsv": 1,
+            "scores.json": 1,
+            "scores.tsv": 1,
+            "training.csv": 1,
+            "validation.json": 1
+          },
+          "derivative_split_files": 0,
+          "bids_version": "1.9.0",
+          "dataset_version": "1.1",
+          "license": "CC-BY-4.0",
+          "dataset_doi": null,
+          "has_utf8_bom_tsv": false,
+          "sample_sampling_frequency_hz": 200.0,
+          "sample_eeg_channel_count": 21,
+          "sample_channels_tsv_count": 41,
+          "sample_channel_types": {
+            "EEG": 21,
+            "MISC": 20
+          },
+          "ingestion_notes": [
+            "dataset_description.json has placeholder/missing DatasetDOI"
+          ],
+          "recording_subsets": {
+            "clinician_selected": 600,
+            "original_long": 150,
+            "simulated_routine": 200
+          },
+          "recording_visits": {
+            "CONTROL": 350,
+            "POST": 250,
+            "PRE": 350
+          },
+          "total_duration_hours": 3523.06,
+          "original_long_duration_hours": 3172.47,
+          "bids_validator": {
+            "validator": "bids-validator 3.0.2",
+            "errors": 0,
+            "warnings": 14854
+          }
+        }
+      ],
+      "primary_license": "CC-BY-4.0",
+      "asset_summary": "2 HF BIDS repos (2739 & 2873 files) + 3 MIT GitHub repos",
+      "readiness": {
+        "status": "needs_fetcher_adapter",
+        "readiness_score": 75,
+        "license_permissive": true,
+        "blockers": [
+          "No stage-1 source fetcher in scripts/ingestions/1_fetch_sources/ for host"
+        ],
+        "required_actions": [
+          "Add HuggingFace BIDS fetcher to scripts/ingestions/1_fetch_sources/",
+          "Run stages 2-5 digest/validate/inject pipeline on BIDS tree"
+        ]
+      }
+    },
+    {
+      "issue_number": 564,
+      "short_name": "STRUM",
+      "title": "STRUM: A Dyadic Multimodal Benchmark for Comparison of Physiological Modalities",
+      "category": "open_eeg_dataset",
+      "openreview_id": "0eLmEWkKWY",
+      "openreview_url": "https://openreview.net/forum?id=0eLmEWkKWY",
+      "arxiv_id": null,
+      "repositories": [],
+      "eegdash_interfaces": [
+        "eegdash.nemar_backend.NemarMetadataClient (schema_version 0.6.2 support)",
+        "scripts/ingestions/1_fetch_sources/nemar.py + scripts/ingestions/_nemar_records.py",
+        "eegdash.local_bids.discover_local_bids_records + EEGDashDataset"
+      ],
+      "strum_nemar_audit": {
+        "dataset_id": "nm000284",
+        "name": "STRUM: Small Team Reconnaissance Urban Missions",
+        "schema_version": "0.6.2",
+        "nemar_backend_compatible": false,
+        "latest_snapshot": "v1.0.1",
+        "publish_date": "2026-09-28 19:43:14",
+        "license": "CC-BY-SA-4.0",
+        "anonymous": true,
+        "dataset_doi": null,
+        "subjects_count": 66,
+        "records_unique_subjects": 66,
+        "sessions_count": 33,
+        "total_files": 14922,
+        "size_bytes": 550239019072,
+        "size_human": "512 GB",
+        "metadata_recording_count": 1166,
+        "metadata_recordings_unavailable": 1094,
+        "metadata_recordings_measured": 72,
+        "records_json_count": 1166,
+        "modalities": [
+          "BEH",
+          "EEG",
+          "EMG",
+          "MOTION"
+        ],
+        "datatypes": [
+          "beh",
+          "eeg",
+          "emg",
+          "motion"
+        ],
+        "tasks": [
+          "blockA",
+          "blockB",
+          "blockC",
+          "blockD",
+          "blockE",
+          "blockunknown",
+          "lull"
+        ],
+        "records_by_modality": {
+          "EEG": 590,
+          "EMG": 576
+        },
+        "records_by_datatype": {
+          "eeg": 590,
+          "emg": 576
+        },
+        "records_by_extension": {
+          ".bdf": 1166
+        },
+        "records_by_task": {
+          "blockA": 142,
+          "blockB": 146,
+          "blockC": 134,
+          "blockD": 118,
+          "blockE": 110,
+          "blockunknown": 12,
+          "lull": 504
+        },
+        "sampling_frequencies_hz": {
+          "2048.0": 6,
+          "512.0": 1160
+        },
+        "channel_counts_by_datatype": {
+          "eeg:238": 501,
+          "eeg:270": 75,
+          "eeg:281": 14,
+          "emg:43": 576
+        },
+        "total_records_duration_hours": 337.17,
+        "default_sampling_frequency_hz": 512,
+        "channel_system": "biosemi",
+        "catalog_gaps": [
+          "nm000284 is absent from eegdash/dataset/dataset_summary.csv",
+          "nm000284 is absent from live EEGDash DatasetSnapshot catalog",
+          "EEGDash().find(dataset='nm000284') returns 0 records",
+          "eegdash.nemar_backend.NemarMetadataClient rejects neuroschema v0.6.2 (regex only permits 0.4.x)",
+          "Upstream NEMAR metadata still has anonymous=true, authors=[], and dataset_doi=null from double-blind review",
+          "NEMAR metadata.json reports recordings_unavailable=1094 of 1166, even though v1.0.1/records.json lists all 1166 BDF records with durations"
+        ]
+      },
+      "strum_catalog_probe": {
+        "in_package_csv": false,
+        "in_live_snapshot": false,
+        "eegdash_find_count": 0,
+        "eegdash_dataset_error": "ValueError: No datasets found matching the query: {'dataset': 'nm000284'}",
+        "nemar_backend_error": "NemarContractError: Unsupported NEMAR neuroschema version",
+        "latest_records_json_ok": true
+      },
+      "strum_signal_probe": {
+        "ok": true,
+        "bids_relpath": "sub-063/ses-31/eeg/sub-063_ses-31_task-lull_run-5_eeg.bdf",
+        "bdf_size_bytes": 484466,
+        "raw_class": "RawBDF",
+        "data_shape": [
+          270,
+          512
+        ],
+        "dtype": "float64",
+        "sfreq_hz": 512.0,
+        "duration_s": 1.0,
+        "all_finite": true,
+        "channel_types": {
+          "ecg": 2,
+          "eeg": 207,
+          "eog": 2,
+          "gsr": 2,
+          "misc": 56,
+          "stim": 1
+        },
+        "annotations_count": 2,
+        "local_record_sfreq": null,
+        "sidecar_sfreq_hz": 512.0,
+        "sidecar_manufacturer": "BioSemi"
+      },
+      "primary_license": "CC-BY-SA-4.0",
+      "asset_summary": "NEMAR nm000284 v1.0.1 (1166 BDFs, 512 GB)",
+      "readiness": {
+        "status": "ready_for_ingestion",
+        "readiness_score": 80,
+        "license_permissive": true,
+        "blockers": [
+          "NemarMetadataClient rejects neuroschema v0.6.2 (expects 0.4.x)"
+        ],
+        "required_actions": [
+          "Run stages 1-5 ingestion pipeline and inject into EEGDash DB",
+          "Verify BIDS 1.10.0 sidecar and record extraction"
+        ]
+      }
+    },
+    {
+      "issue_number": 565,
+      "short_name": "EntiNeuro",
+      "title": "EntiNeuro: Multi-Entity Visual Decoding and Video Reconstruction from EEG Signals",
+      "category": "open_eeg_dataset",
+      "openreview_id": "BBbDsl4JxS",
+      "openreview_url": "https://openreview.net/forum?id=BBbDsl4JxS",
+      "arxiv_id": null,
+      "repositories": [],
+      "eegdash_interfaces": [
+        "scripts/ingestions/ (pending public BIDS/archive release)",
+        "eegdash.dataset.EEGDashDataset (synchronized EEG + eye-tracking)"
+      ],
+      "hf_search_hits": [],
+      "primary_license": "Unknown",
+      "asset_summary": "OpenReview accepted; no public repo/data drop yet",
+      "readiness": {
+        "status": "blocked_awaiting_release",
+        "readiness_score": 10,
+        "license_permissive": false,
+        "blockers": [
+          "No public EEG dataset archive verified"
+        ],
+        "required_actions": [
+          "Monitor OpenReview/arXiv/HuggingFace/OpenNeuro for data drop"
+        ]
+      }
+    },
+    {
+      "issue_number": 566,
+      "short_name": "PhysioTRACE",
+      "title": "PhysioTRACE: Provenance-Aware Stress Tests for Physiological Foundation Models",
+      "category": "auditing_evaluation_benchmark",
+      "openreview_id": "KJQOfdoqqI",
+      "openreview_url": "https://openreview.net/forum?id=KJQOfdoqqI",
+      "arxiv_id": "2609.34466v2",
+      "repositories": [
+        {
+          "repo": "AyanaMussabayeva/physiotrace",
+          "reachable": true,
+          "head_sha": "cca091dcb7a6c627f819157bcd6b9fad6f10d7b0",
+          "default_branch": "main",
+          "tags": [
+            "paper-assets-1",
+            "v0.1.0",
+            "v0.1.0a1",
+            "v0.1.1",
+            "v0.1.2",
+            "v0.1.3"
+          ],
+          "license_file": "LICENSE",
+          "license": "MIT",
+          "dependencies": [
+            "numpy>=1.24",
+            "scipy>=1.10",
+            "scikit-learn>=1.3",
+            "pandas>=2.0"
+          ]
+        }
+      ],
+      "eegdash_interfaces": [
+        "eegdash.dataset.EEGDashDataset (description provenance + subject clusters)",
+        "eegdash.dataset.snapshot.DatasetSnapshot (cross-dataset source/montage metadata)",
+        "physiotrace.audit_observational / audit_paired on frozen encoder embeddings"
+      ],
+      "catalog_overlap": [
+        {
+          "benchmark": "PhysioNet EEGMMIDB (motor_data.py)",
+          "matched": true,
+          "eegdash_matches": [
+            {
+              "dataset": "on004362",
+              "dataset_title": "EEG Motor Movement/Imagery Dataset",
+              "source": "nemar",
+              "n_subjects": 109,
+              "n_records": 1526
+            }
+          ],
+          "modality": "eeg"
+        },
+        {
+          "benchmark": "HMC Sleep Staging 1.1 (hmc_data.py)",
+          "matched": true,
+          "eegdash_matches": [
+            {
+              "dataset": "nm001123",
+              "dataset_title": "Haaglanden Medisch Centrum sleep staging database",
+              "source": "nemar",
+              "n_subjects": 151,
+              "n_records": 151
+            }
+          ],
+          "modality": "eeg"
+        },
+        {
+          "benchmark": "NMT Scalp EEG (nmt_data.py)",
+          "matched": true,
+          "eegdash_matches": [
+            {
+              "dataset": "nm000181",
+              "dataset_title": "NMT: Neurodiagnostic Montage Template Scalp EEG",
+              "source": "nemar",
+              "n_subjects": 2417,
+              "n_records": 2417
+            }
+          ],
+          "modality": "eeg"
+        },
+        {
+          "benchmark": "PTB-XL ECG (ptbxl_*)",
+          "matched": false,
+          "eegdash_matches": [],
+          "modality": "ecg"
+        }
+      ],
+      "primary_license": "MIT",
+      "asset_summary": "GitHub MIT (`v0.1.3`), arXiv:2609.34466v2, 3/3 EEG datasets in catalog",
+      "readiness": {
+        "status": "protocol_interop_ready",
+        "readiness_score": 95,
+        "license_permissive": true,
+        "blockers": [],
+        "required_actions": [
+          "Wire benchmark/audit protocol against EEGDashDataset and catalog IDs"
+        ]
+      }
+    },
+    {
+      "issue_number": 567,
+      "short_name": "Promises and Perils of EEG-FMs",
+      "title": "Promises and Perils of EEG Foundation Models: On the Role of Pretraining",
+      "category": "auditing_evaluation_benchmark",
+      "openreview_id": "1BgLPiFs5i",
+      "openreview_url": "https://openreview.net/forum?id=1BgLPiFs5i",
+      "arxiv_id": null,
+      "repositories": [],
+      "eegdash_interfaces": [
+        "eegdash.features (spectral + covariance baselines alongside frozen encoders)",
+        "eegdash.corpus (multi-corpus pretraining evaluation suite)"
+      ],
+      "hf_search_hits": [],
+      "primary_license": "Unknown",
+      "asset_summary": "OpenReview accepted; no public repo/data drop yet",
+      "readiness": {
+        "status": "blocked_awaiting_release",
+        "readiness_score": 15,
+        "license_permissive": false,
+        "blockers": [
+          "No public official code or benchmark release verified"
+        ],
+        "required_actions": [
+          "Monitor OpenReview/arXiv/GitHub for camera-ready code release"
+        ]
+      }
+    },
+    {
+      "issue_number": 568,
+      "short_name": "Beyond Accuracy",
+      "title": "Beyond Accuracy: Robustness, Interpretability and Expressiveness of EEG Foundation Models",
+      "category": "auditing_evaluation_benchmark",
+      "openreview_id": "HGxmIPIXBk",
+      "openreview_url": "https://openreview.net/forum?id=HGxmIPIXBk",
+      "arxiv_id": "2605.17562v3",
+      "repositories": [
+        {
+          "repo": "urbansirca/Beyond-Accuracy-Robustness-Interpretability-and-Expressiveness-of-EEG-Foundation-Models",
+          "reachable": true,
+          "head_sha": "47afb033608b82045195d9a979ff1ee5651fe0d9",
+          "default_branch": "main",
+          "tags": [],
+          "license_file": "LICENSE",
+          "license": "MIT",
+          "dependencies": [
+            "python=3.11.8",
+            "braindecode==0.8.1",
+            "clearml==1.16.1",
+            "einops==0.8.1",
+            "h5py==3.8.0",
+            "linear_attention_transformer==0.19.1",
+            "numpy",
+            "pandas==1.5.3",
+            "pyhealth==1.1.4",
+            "pytorch_lightning==2.5.2",
+            "scikit_learn==1.4.1.post1",
+            "skorch==0.15.0",
+            "timm==0.4.12",
+            "torchinfo==1.8.0",
+            "tqdm==4.66.2",
+            "transformers==4.43.3",
+            "torch==2.8",
+            "lxt=2.1",
+            "grad-cam=1.5.5",
+            "captum=0.8.0"
+          ]
+        }
+      ],
+      "eegdash_interfaces": [
+        "eegdash.dataset.EEGDashDataset (8/8 benchmarks already in live catalog)",
+        "eegdash.dataset.channel_positions (true channel drop vs zero-padding)",
+        "braindecode + EEGDash token-level / block-wise probing pipelines"
+      ],
+      "catalog_overlap": [
+        {
+          "benchmark": "Physionet Eyes",
+          "matched": true,
+          "eegdash_matches": [
+            {
+              "dataset": "on004362",
+              "dataset_title": "EEG Motor Movement/Imagery Dataset",
+              "source": "nemar",
+              "n_subjects": 109,
+              "n_records": 1526
+            }
+          ],
+          "slug": "physionet_eyes",
+          "underlying": "PhysioNet EEGMMIDB"
+        },
+        {
+          "benchmark": "Physionet MI",
+          "matched": true,
+          "eegdash_matches": [
+            {
+              "dataset": "on004362",
+              "dataset_title": "EEG Motor Movement/Imagery Dataset",
+              "source": "nemar",
+              "n_subjects": 109,
+              "n_records": 1526
+            }
+          ],
+          "slug": "physionet_mi",
+          "underlying": "PhysioNet EEGMMIDB"
+        },
+        {
+          "benchmark": "Physionet ME",
+          "matched": true,
+          "eegdash_matches": [
+            {
+              "dataset": "on004362",
+              "dataset_title": "EEG Motor Movement/Imagery Dataset",
+              "source": "nemar",
+              "n_subjects": 109,
+              "n_records": 1526
+            }
+          ],
+          "slug": "physionet_me",
+          "underlying": "PhysioNet EEGMMIDB"
+        },
+        {
+          "benchmark": "KU MI",
+          "matched": true,
+          "eegdash_matches": [
+            {
+              "dataset": "nm000338",
+              "dataset_title": "Lee et al. 2019 (Motor Imagery) — EEG dataset and OpenBMI toolbox for three BCI paradigms: an investigation into BCI illiteracy",
+              "source": "nemar",
+              "n_subjects": 54,
+              "n_records": 216
+            }
+          ],
+          "slug": "ku_mi",
+          "underlying": "Lee et al. 2019 (OpenBMI Motor Imagery)"
+        },
+        {
+          "benchmark": "KU ERP",
+          "matched": true,
+          "eegdash_matches": [
+            {
+              "dataset": "nm000323",
+              "dataset_title": "Lee et al. 2019 (ERP) — EEG dataset and OpenBMI toolbox for three BCI paradigms: an investigation into BCI illiteracy",
+              "source": "nemar",
+              "n_subjects": 54,
+              "n_records": 216
+            }
+          ],
+          "slug": "ku_erp",
+          "underlying": "Lee et al. 2019 (OpenBMI ERP)"
+        },
+        {
+          "benchmark": "High Gamma",
+          "matched": true,
+          "eegdash_matches": [
+            {
+              "dataset": "nm000172",
+              "dataset_title": "High-gamma dataset described in Schirrmeister et al. 2017",
+              "source": "nemar",
+              "n_subjects": 14,
+              "n_records": 28
+            }
+          ],
+          "slug": "high_gamma",
+          "underlying": "Schirrmeister et al. 2017 High-Gamma"
+        },
+        {
+          "benchmark": "Pavlov memory",
+          "matched": true,
+          "eegdash_matches": [
+            {
+              "dataset": "on003838",
+              "dataset_title": "EEG, pupillometry, ECG and photoplethysmography, and behavioral data in the digit span task and rest",
+              "source": "nemar",
+              "n_subjects": 65,
+              "n_records": 130
+            }
+          ],
+          "slug": "pavlov_memory",
+          "underlying": "Pavlov et al. 2022 Digit Span"
+        },
+        {
+          "benchmark": "Sleep EDF",
+          "matched": true,
+          "eegdash_matches": [
+            {
+              "dataset": "nm000185",
+              "dataset_title": "Sleep-EDF Expanded: Whole-Night PSG Recordings",
+              "source": "nemar",
+              "n_subjects": 100,
+              "n_records": 197
+            }
+          ],
+          "slug": "sleep_edf",
+          "underlying": "Sleep-EDF Expanded"
+        }
+      ],
+      "primary_license": "MIT",
+      "asset_summary": "GitHub MIT, arXiv:2605.17562v3, 8/8 benchmarks in catalog",
+      "readiness": {
+        "status": "protocol_interop_ready",
+        "readiness_score": 95,
+        "license_permissive": true,
+        "blockers": [],
+        "required_actions": [
+          "Wire benchmark/audit protocol against EEGDashDataset and catalog IDs"
+        ]
+      }
+    },
+    {
+      "issue_number": 569,
+      "short_name": "ShortEEG-Bench",
+      "title": "ShortEEG-Bench: A Comprehensive Benchmark for EEG Foundation Models under Short-Window Protocols",
+      "category": "auditing_evaluation_benchmark",
+      "openreview_id": "qd6JcY55hS",
+      "openreview_url": "https://openreview.net/forum?id=qd6JcY55hS",
+      "arxiv_id": null,
+      "repositories": [],
+      "eegdash_interfaces": [
+        "eegdash.hbn.windows / braindecode windowers (short-window slicing)",
+        "eegdash.dataset.EEGDashDataset (multi-task transfer evaluation)"
+      ],
+      "hf_search_hits": [],
+      "primary_license": "Unknown",
+      "asset_summary": "OpenReview accepted; no public repo/data drop yet",
+      "readiness": {
+        "status": "blocked_awaiting_release",
+        "readiness_score": 15,
+        "license_permissive": false,
+        "blockers": [
+          "No public official code or benchmark release verified"
+        ],
+        "required_actions": [
+          "Monitor OpenReview/arXiv/GitHub for camera-ready code release"
+        ]
+      }
+    },
+    {
+      "issue_number": 570,
+      "short_name": "Neurodata Without Boredom",
+      "title": "Neurodata Without Boredom: Benchmarking Agentic AI for Data Reuse",
+      "category": "auditing_evaluation_benchmark",
+      "openreview_id": "nMfoOlJcm6",
+      "openreview_url": "https://openreview.net/forum?id=nMfoOlJcm6",
+      "arxiv_id": "2605.12808v3",
+      "repositories": [
+        {
+          "repo": "kristinbranson/data-format",
+          "reachable": true,
+          "head_sha": "86484ca83332bf94eba46baa646a03a8a20d6e8c",
+          "default_branch": "main",
+          "tags": [
+            "v2"
+          ],
+          "license_file": "LICENSE.txt",
+          "license": "MIT",
+          "dependencies": [
+            "python=3.13",
+            "torch==2.9.1+cu128",
+            "torchvision==0.24.1+cu128",
+            "numpy==2.3.5",
+            "scipy==1.17.1",
+            "matplotlib==3.10.9",
+            "tqdm==4.67.3",
+            "opencv-python==4.13.0.92",
+            "scikit-learn==1.8.0",
+            "h5py==3.16.0",
+            "pandas==2.3.3",
+            "pynwb==2.8.3",
+            "dandi==0.74.3",
+            "ONE-api==3.5.2",
+            "suite2p==1.0.0.1",
+            "allensdk@git+https://github.com/AllenInstitute/AllenSDK.git@1bdca3ad884c3a5edea8236161424650603e6f29",
+            "mat73==0.65",
+            "ibllib==4.0.0",
+            "ipykernel==7.2.0",
+            "ipywidgets==8.1.8"
+          ]
+        }
+      ],
+      "eegdash_interfaces": [
+        "eegdash.io.nwb (read_raw_nwb + timestamp jitter tolerance)",
+        "eegdash.to_bids.core + eegdash.to_bids.adapter.Adapter (plan/scan/write/finish)",
+        "scripts/ingestions/4_validate_output.py (process-rubric & verifier checks)"
+      ],
+      "primary_license": "MIT",
+      "asset_summary": "GitHub MIT (`v2`, 8 mouse tasks), arXiv:2605.12808v3",
+      "readiness": {
+        "status": "protocol_interop_ready",
+        "readiness_score": 95,
+        "license_permissive": true,
+        "blockers": [],
+        "required_actions": [
+          "Wire benchmark/audit protocol against EEGDashDataset and catalog IDs"
+        ]
+      }
+    }
+  ]
+}

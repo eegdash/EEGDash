@@ -79,7 +79,7 @@ def _differ(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:
 
 
 def bucket_problems(
-    name: str, group: Any, window: int, recipe: Mapping[str, Any] | None = None
+    name: str, group: Any, window: int, recipe: Mapping[str, Any] | None
 ) -> list[str]:
     """What is wrong with one bucket; empty when it agrees with its record of sessions.
 
@@ -147,9 +147,7 @@ def bucket_problems(
             ]
             or [np.zeros(0, dtype=np.int64)]
         )
-        if group["length"].shape != (n,) or not (
-            (expected >= 1).all() and np.array_equal(group["length"][:], expected)
-        ):
+        if not ((expected >= 1).all() and np.array_equal(group["length"][:], expected)):
             out.append(
                 f"bucket {name}: length disagrees with the sessions' durations "
                 f"or a window holds no sample"

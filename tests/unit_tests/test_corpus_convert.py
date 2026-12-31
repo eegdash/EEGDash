@@ -162,12 +162,14 @@ def test_landmarks_place_a_cap_the_bank_cannot_name(tmp_path, case):
     assert rms < corpus_convert.ALIGN_MAX_RMS_M
 
 
-def make_bids(root, runs, annotations=None):
+def make_bids(root, runs, annotations=None, channels=CH):
     rng = np.random.default_rng(0)
     for subject, run, seconds in runs:
-        info = mne.create_info(CH + ["EOG1"], 250.0, ["eeg"] * len(CH) + ["eog"])
+        info = mne.create_info(
+            channels + ["EOG1"], 250.0, ["eeg"] * len(channels) + ["eog"]
+        )
         raw = mne.io.RawArray(
-            rng.normal(0, 20e-6, (len(CH) + 1, int(250 * seconds))),
+            rng.normal(0, 20e-6, (len(channels) + 1, int(250 * seconds))),
             info,
             verbose="ERROR",
         )
@@ -750,14 +752,19 @@ def test_bci_writer_pads_the_last_window_and_keeps_robust_stats(
     assert g["events"].shape == (0, 5)
 
 
-@pytest.mark.parametrize("name", ["bci-v0", "reve-v1"])
-def test_bci_crops_a_trailing_acquisition_skip_only(recipe, bank, tmp_path, name):
+@pytest.mark.parametrize(  # first: a recording that starts after sample 0
+    "name, first", [("bci-v0", 0), ("bci-v0", 1250), ("reve-v1", 0)]
+)
+def test_bci_crops_a_trailing_acquisition_skip_only(
+    recipe, bank, tmp_path, name, first
+):
     import zarr
 
     cc = recipe(name)
     data = np.random.default_rng(0).normal(0, 20e-6, (len(CH), 250 * 30))
     data[:, -125:] = 1e-2  # the last 0.5 s: filler of an incomplete BDF record
-    raw = mne.io.RawArray(data, mne.create_info(CH, 250.0, "eeg"), verbose="ERROR")
+    info = mne.create_info(CH, 250.0, "eeg")
+    raw = mne.io.RawArray(data, info, first_samp=first, verbose="ERROR")
     raw.set_annotations(mne.Annotations([10.0, 29.5], [0.2, 0.5], ["BAD_ACQ_SKIP"] * 2))
     res = cc.preprocess_recording(raw, bank)
     writer = cc.ZarrGroupWriter(tmp_path, DSID, bank, compress=False)
@@ -789,51 +796,64 @@ def test_bci_store_reads_padded_windows_and_trials_across_windows(
         ["left", "right", "right", "BAD_x", "left"],
     )
     make_bids(tmp_path / "cache" / DSID, [("01", "01", 25.3), ("01", "02", 26.0)], ann)
-    part = tmp_path / "part"
+    other = "ds999902"  # a second bucket: five channels, its own event codes
+    ann = mne.Annotations([2.0, 4.0, 6.0], [0.5] * 3, ["up", "left", "up"])
+    make_bids(tmp_path / "cache" / other, [("01", "01", 12.0)], ann, CH[:5])
     kw = dict(offline=True, bank=bank, accept_unverified=True)
-    cc.convert_shard(DSID, ["01"], tmp_path / "cache", part, **kw)
-    store = merge_parts([part], tmp_path / "rel", "bci", link="copy").store
+    parts = [tmp_path / "part", tmp_path / "other"]
+    for dataset, part in zip([DSID, other], parts):
+        cc.convert_shard(dataset, ["01"], tmp_path / "cache", part, **kw)
+    store = merge_parts(parts, tmp_path / "rel", "bci", link="copy").store
     meta = ZarrCorpusMetadata(store)
     uv, z = meta.dataset(normalize=False, metadata=True), meta.dataset()
     lengths = [uv[i][2]["length"] for i in range(len(uv))]
-    assert lengths == [2000, 2000, 1060, 2000, 2000, 1200]  # 25.3 s, 26 s at 200 Hz
+    assert lengths == [2000, 2000, 1060, 2000, 2000, 1200, 2000, 400]  # 25.3, 26, 12 s
     assert (uv[2][0][:, 1060:] == 0).all() and (z[2][0][:, 1060:] == 0).all()
     assert (z[2][0][:, :1060] != 0).any()  # the padding alone stays 0 once normalised
-    rows = {0: range(3), 1: range(3, 6)}
+    rows = {(0, 0): range(3), (0, 1): range(3, 6), (1, 0): range(6, 8)}
 
-    def session(d, s):  # a session's valid samples, rejoined from its windows
-        return torch.cat([d[i][0][:, : lengths[i]] for i in rows[s]], 1)
+    def session(d, key):  # a session's valid samples, rejoined from its windows
+        return torch.cat([d[i][0][:, : lengths[i]] for i in rows[key]], 1)
 
-    robust = zarr.open_group(store, mode="r")["0/robust"][:]
+    robust = [zarr.open_group(store, mode="r")[f"{b}/robust"][:] for b in (0, 1)]
+    median, iqr = robust[0][0]
+    want = np.clip((uv[2][0].numpy().T - median) / iqr, -15, 15).T
+    want[:, 1060:] = 0
+    np.testing.assert_allclose(meta.dataset(scale="iqr")[2][0], want, rtol=1e-5)
     trials = meta.trials(-0.5, 1.5, normalize=False, metadata=True)
     assert (
-        trials.event_id == {"left": 0, "right": 1} and trials.n_dropped == 2
+        trials.event_id == {"left": 0, "right": 1, "up": 2} and trials.n_dropped == 2
     )  # 25.0 s
-    assert (
-        trials.y.tolist() == [0, 1, 1] * 2 and trials.n_chans.tolist() == [len(CH)] * 6
-    )
-    assert [t[3]["description"] for t in trials] == ["left", "right", "right"] * 2
-    starts = [100, 600, 1860] * 2  # 9.8 s crosses into the session's second window
-    for i, (t, start) in enumerate(zip(trials, starts)):
-        s, cut = t[3]["session"], slice(start, start + 400)
-        assert t[0].shape == (len(CH), 400) and t[3]["start"] == start and s == i // 3
-        assert torch.equal(t[0], session(uv, s)[:, cut])
-        assert torch.equal(meta.trials(-0.5, 1.5)[i][0], session(z, s)[:, cut])
-        want = (session(uv, s).numpy().T - robust[s, 0]) / robust[s, 1]
+    assert trials.y.tolist() == [0, 1, 1] * 2 + [2, 0, 2]
+    assert trials.n_chans.tolist() == [len(CH)] * 6 + [5] * 3
+    assert [t[3]["description"] for t in trials] == ["left", "right", "right"] * 2 + [
+        "up",
+        "left",
+        "up",
+    ]
+    starts = [100, 600, 1860] * 2 + [300, 700, 1100]  # 9.8 s crosses into a window
+    keys = [(0, 0)] * 3 + [(0, 1)] * 3 + [(1, 0)] * 3  # (bucket, session)
+    for i, (t, start, key) in enumerate(zip(trials, starts, keys)):
+        cut = slice(start, start + 400)
+        assert (t[3]["bucket"], t[3]["session"]) == key and t[3]["start"] == start
+        assert torch.equal(t[0], session(uv, key)[:, cut])
+        assert torch.equal(meta.trials(-0.5, 1.5)[i][0], session(z, key)[:, cut])
+        median, iqr = robust[key[0]][key[1]]
+        want = (session(uv, key).numpy().T - median) / iqr
         got = meta.trials(-0.5, 1.5, scale="iqr")[i][0]
         np.testing.assert_allclose(got, np.clip(want, -15, 15).T[:, cut], rtol=1e-5)
     end = meta.trials(
         0, 1.0, event_id="left"
     )  # run 02's 25.0 s ends on its last sample
-    assert (len(end), end.n_dropped) == (3, 1) and end[2][0].shape[1] == 200
+    assert (len(end), end.n_dropped) == (4, 1) and end[2][0].shape[1] == 200
     assert meta.trials(0, 1.005, event_id="left").n_dropped == 2
     assert meta.trials(0, 0.5, event_id="right").y.tolist() == [0] * 4
     both = meta.trials(0, 0.5, event_id={"left": 1, "right": 1})
-    assert both.y.tolist() == [1] * 7 and both.n_dropped == 1
+    assert both.y.tolist() == [1] * 8 and both.n_dropped == 1
     assert meta.trials(-1.5, 0).n_dropped == 2  # 1.0 s would start before its session
     for args, kw, error in [
         ((1, 1), {}, "must exceed"),
-        ((0, 1), {"event_id": ["up"]}, "no trial"),
+        ((0, 1), {"event_id": ["down"]}, "no trial"),
     ]:
         with pytest.raises(ValueError, match=error):
             meta.trials(*args, **kw)

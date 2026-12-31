@@ -447,7 +447,7 @@ def preprocess_recording(
     if sfreq < MIN_SFREQ - 1e-6:
         return Skipped(f"sfreq_lt_{MIN_SFREQ:g}", f"{sfreq:g} Hz")
     if RECIPE.get("crop_trailing_skip"):
-        # MNE marks the filler of an incomplete last BDF/EDF record BAD_ACQ_SKIP (0.4-0.7 s, EXP 79c): cut it off
+        # MNE marks the filler of an incomplete last BDF/EDF record BAD_ACQ_SKIP (0.4-0.7 s in BCI datasets' BDF files): cut it off
         ann, end = raw.annotations, raw.n_times / sfreq
         starts = [
             onset

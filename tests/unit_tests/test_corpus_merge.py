@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from eegdash.corpus_merge import PART_STORE, RECIPE, merge_parts
+from eegdash.corpus_merge import PART_STORE, RECIPE, merge_parts, zarr_problems
 
 zarr = pytest.importorskip("zarr")
 
@@ -228,9 +228,13 @@ def bci_part(part):
 
 
 def test_a_bci_part_is_published_with_its_arrays(tmp_path, bci_part):
-    merged = zarr.open_group(merge_parts([bci_part], tmp_path, "bci").store, mode="r")
+    store = merge_parts([bci_part], tmp_path, "bci", link="copy").store
+    merged = zarr.open_group(store, mode="r+")
     assert merged["0"]["length"][:].tolist() == [2000, 1]
     assert merged["0"]["events"].shape == (1, 5) and merged.attrs["version"] == 2
+    assert zarr_problems(store) == []
+    del merged["0/length"]  # checked against the recipe the store records
+    assert zarr_problems(store) == ["bucket 0: no length array"]
 
 
 @pytest.mark.parametrize(

@@ -612,11 +612,14 @@ def test_no_part_when_no_usable_recordings(tmp_path, bank):
 
 # ----------------------------------------------------------------------------- recipes (EEGDASH_CORPUS_RECIPE)
 CORPORA = corpus_merge.Path(corpus_merge.__file__).with_name("corpora")
-BCI_EVALUATION_SETS = {  # bci-datasets.csv, heldout "BCI evaluation set" (2026-12-28)
-    "ds004362", "nm000113", "nm000202", "nm000121", "nm000339", "nm000128", "nm000129",
-    "nm000139", "nm000171", "nm000329", "nm000270", "nm000198", "nm000234", "nm000194",
+BCI_EVALUATION_SETS = {  # bci-datasets.csv, heldout "BCI evaluation set" (2026-12-31)
+    "ds004362", "nm000339", "nm000139", "nm000202", "nm000234", "nm000129", "nm000128",
+    "nm001401", "nm000178",
 }  # fmt: skip
-BI2012_SECOND_DEPOSIT = "nm000260"  # nm000202's data under the same Zenodo DOI
+SECOND_DEPOSITS = {  # an evaluation set's data in another deposit
+    "nm000260",  # nm000202's, under the same Zenodo DOI
+    "nm001443",  # nm000339's (Stieger2021), the same 598 recordings
+}
 
 
 @pytest.fixture
@@ -651,7 +654,7 @@ def test_the_bci_plan_refuses_an_evaluation_set_and_names_its_recipe(
     recipe("bci-v0")
     with pytest.raises(ValueError, match="held-out"):
         corpus_shards.plan_shards(tmp_path, tmp_path, online_ids=["nm000202"])
-    assert "recipe bci v0, 19 refused" in capsys.readouterr().out
+    assert "recipe bci v0, 16 refused" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -675,13 +678,21 @@ def test_bci_recipes_refuse_the_evaluation_sets_only_for_the_release():
         json.loads((CORPORA / f"{n}.json").read_text())
         for n in ("reve-v1", "bci-v0", "bci-v0-eval")
     )
-    assert set(bci["refused"]) == set(reve["refused"]) | BCI_EVALUATION_SETS | {
-        BI2012_SECOND_DEPOSIT
-    }
-    assert len(BCI_EVALUATION_SETS) == 14 and ev["refused"] == []
+    assert (
+        set(bci["refused"])
+        == set(reve["refused"]) | BCI_EVALUATION_SETS | SECOND_DEPOSITS
+    )
+    assert len(BCI_EVALUATION_SETS) == 9 and ev["refused"] == []
     assert (bci["min_sfreq"], ev["min_sfreq"]) == (200, 0)
     same = {k: v for k, v in ev.items() if k not in ("name", "refused", "min_sfreq")}
     assert same == {k: bci[k] for k in same} and bci["h_freq"] is None
+    assert (bci["events_ms"], bci["events_from_stim"]) == (["ds004196"], ["ds003626"])
+    assert bci["events_column"] == {
+        "ds004447": "instruction",
+        "ds004621": "event_type",
+        "nm001653": "target_code",
+        "nm001674": "stimulus_frequency_hz",
+    }
 
 
 @pytest.mark.parametrize("name", ["bci-v0", "bci-v0-eval"])
@@ -779,6 +790,83 @@ def test_bci_crops_a_trailing_acquisition_skip_only(
     assert g["stats"][0, 1].max() < 100 and np.abs(res.data).max() < 1000
     assert g.attrs["event_types"] == {"0": "BAD_ACQ_SKIP"}  # the skip inside remains
     np.testing.assert_allclose(g["events"][:], [[0, 10.0, 2000, 0.2, 0]])
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_bci_events_come_from_the_stim_channel_of_a_named_dataset(recipe, bank, named):
+    cc = recipe("bci-v0")
+    assert "ds003626" in cc.RECIPE["events_from_stim"]
+    data = np.random.default_rng(0).normal(0, 20e-6, (len(CH) + 1, 250 * 20))
+    data[-1] = 0x1E0000  # BioSemi's Status: constant system bits above the codes
+    # ds003626's codes; 34 then 31 at once, and 33 for one sample on the way to 32
+    for start, stop, code in [(500, 510, 21), (1000, 1010, 34), (1010, 1020, 31),
+                              (3001, 3002, 33), (3002, 3011, 32)]:  # fmt: skip
+        data[-1, start:stop] += code
+    info = mne.create_info(CH + ["Status"], 250.0, ["eeg"] * len(CH) + ["stim"])
+    raw = mne.io.RawArray(data, info, first_samp=250, verbose="ERROR")
+    res = cc.preprocess_recording(raw, bank, stim_events=named)
+    if not named:
+        assert res.events == []
+        return
+    assert res.events == [(2.0, 400, 0.0, "21"), (4.0, 800, 0.0, "34"),
+                          (4.04, 808, 0.0, "31"), (12.004, 2401, 0.0, "33"),
+                          (12.008, 2402, 0.0, "32")]  # fmt: skip
+    assert "Status" not in res.names
+
+
+def test_bci_convert_reads_the_stim_channel_of_a_dataset_the_recipe_names(
+    recipe, bank, tmp_path, monkeypatch
+):
+    import zarr
+
+    cc = recipe("bci-v0")
+    monkeypatch.setitem(cc.RECIPE, "events_from_stim", [DSID])
+    data = np.random.default_rng(0).normal(0, 20e-6, (len(CH) + 1, 250 * 25))
+    data[-1, 500:510] = 21  # at 2 s
+    info = mne.create_info(CH + ["STI"], 250.0, ["eeg"] * len(CH) + ["stim"])
+    raw = mne.io.RawArray(data, info, verbose="ERROR")
+    raw.set_meas_date(0)
+    bp = BIDSPath(root=tmp_path / "cache" / DSID, subject="01", task="rest",
+                  run="01", datatype="eeg")  # fmt: skip
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        write_raw_bids(raw, bp, format="BDF", allow_preload=True, verbose="ERROR")
+    part = tmp_path / "part"
+    kw = dict(offline=True, bank=bank, accept_unverified=True)
+    cc.convert_shard(DSID, ["01"], tmp_path / "cache", part, **kw)
+    g = zarr.open_group(part / "samples.zarr", mode="r")["0"]
+    assert g.attrs["event_types"] == {"0": "21"}
+    np.testing.assert_allclose(g["events"][:], [[0, 2.0, 400, 0.0, 0]])
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_bci_events_column_and_ms_of_the_recipe_read_the_events(
+    recipe, bank, tmp_path, monkeypatch, named
+):
+    import zarr
+
+    cc = recipe("bci-v0")
+    if named:
+        monkeypatch.setitem(cc.RECIPE, "events_column", {DSID: "instruction"})
+        monkeypatch.setitem(cc.RECIPE, "events_ms", [DSID])
+    make_bids(tmp_path / "cache" / DSID, [("01", "01", 25.3)])
+    (
+        tmp_path / "cache" / DSID / "sub-01/eeg/sub-01_task-rest_run-01_events.tsv"
+    ).write_text(
+        "onset\tduration\ttrial_type\tvalue\tinstruction\n"
+        "1000\t500\tcue\t1\trest\n3500\t500\tcue\t2\ttask\n"
+    )  # ds004447: the class in "instruction"; ds004196: undeclared ms
+    part = tmp_path / "part"
+    kw = dict(offline=True, bank=bank, accept_unverified=True)
+    cc.convert_shard(DSID, ["01"], tmp_path / "cache", part, **kw)
+    g = zarr.open_group(part / "samples.zarr", mode="r")["0"]
+    if not named:  # read as seconds: past the end, dropped
+        assert g["events"].shape == (0, 5)
+        return
+    assert g.attrs["event_types"] == {"0": "rest", "1": "task"}
+    np.testing.assert_allclose(
+        g["events"][:], [[0, 1.0, 200, 0.5, 0], [0, 3.5, 700, 0.5, 1]]
+    )
 
 
 def test_bci_store_reads_padded_windows_and_trials_across_windows(

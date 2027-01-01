@@ -17,6 +17,7 @@ from mne_bids import BIDSPath, read_raw_bids, write_raw_bids
 
 from eegdash.dataset.base import EEGDashRaw
 from eegdash.io import tolerant
+from eegdash.io.bids import events_column, events_in_ms
 
 SFREQ = 100.0
 CH_TYPES = ["seeg", "seeg", "ecog"]
@@ -98,6 +99,42 @@ def test_negative_duration_becomes_zero(tmp_path):
         raw = read_raw_bids(bp, verbose="ERROR")
 
     assert list(raw.annotations.duration) == [0.5, 0.0]
+
+
+@pytest.mark.parametrize(
+    ("onsets", "duration", "units", "in_ms", "expected", "seconds"),
+    [  # ds004444, ds004446, ds004447: onsets declared in ms, durations in s
+        ([1500, 4000], 2, "ms", False, [1.5, 4.0], 2.0),
+        ([0, 3999, 5999], 4000.0, None, True, [0.0, 3.999, 5.999], 4.0),  # ds004196
+        ([1, 4, 10.5], 2, "s", True, [1.0, 4.0], 2.0),  # declared s wins; 10.5 s late
+        ([1, 4, 10.5], 2, None, False, [1.0, 4.0], 2.0),  # not named: left as is
+    ],
+)
+def test_millisecond_events_are_read_as_seconds(
+    tmp_path, onsets, duration, units, in_ms, expected, seconds
+):
+    rows = "".join(f"{onset}\t{duration}\tgo\n" for onset in onsets)
+    bp = _write(tmp_path / "ds", events="onset\tduration\tvalue\n" + rows)
+    if units:
+        sidecar = {"onset": {"Units": units}, "duration": {"Units": "s"}}
+        (tmp_path / "ds" / "task-trials_events.json").write_text(json.dumps(sidecar))
+    with tolerant(), events_in_ms(in_ms):
+        raw = read_raw_bids(bp, verbose="ERROR")
+
+    np.testing.assert_allclose(raw.annotations.onset, expected)
+    assert set(raw.annotations.duration) == {seconds}
+
+
+def test_events_column_describes_the_events(tmp_path):
+    events = "onset\tduration\tvalue\tinstruction\n1.0\t0\t1\trest\n4.0\t0\t3\ttask\n"
+    bp = _write(tmp_path / "ds", events=events)  # ds004447
+    with tolerant(), events_column("instruction"):
+        raw = read_raw_bids(bp, verbose="ERROR")
+    with tolerant(), events_column("absent"):
+        default = read_raw_bids(bp, verbose="ERROR")
+
+    assert list(raw.annotations.description) == ["rest", "task"]
+    assert list(default.annotations.description) == ["1", "3"]
 
 
 def test_age_that_is_a_year_leaves_birthday_unset(tmp_path):

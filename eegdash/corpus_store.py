@@ -491,8 +491,8 @@ class ZarrCorpusMetadata:
 
     def trials(
         self,
-        tmin: float,
-        tmax: float,
+        tmin: float | None = None,
+        tmax: float | None = None,
         *,
         event_id: dict[str, int] | Iterable[str] | None = None,
         licences: Iterable[str] | None = None,
@@ -519,14 +519,19 @@ class ZarrCorpusMetadata:
         and ``normalize`` are those of :meth:`dataset`, with the stats of the
         trial's session. Construction reads the selected buckets' events and
         sessions, no signal.
+
+        With ``event_id=None`` on a store whose selected buckets hold ``trials``
+        (:func:`eegdash.corpus_merge.write_trials`), the trials are those stored,
+        in the buckets that hold them (the others have no label): ``y`` is the
+        class code within the trial's head (``head``, an index into ``heads``,
+        the sorted ``(dataset, head name)`` pairs), each trial its stored window, or
+        ``tmin`` to ``tmax`` seconds from its event's onset when both are given
+        (``n_times`` is then their length, else ``None``).
         """
         import zarr  # noqa: PLC0415
 
         rows = self._select(licences, datasets, licence_tier, buckets, scale)
         sfreq = float(self._attrs["sfreq"])
-        n, offset = round((tmax - tmin) * sfreq), round(tmin * sfreq)
-        if n < 1:
-            raise ValueError(f"tmax {tmax} must exceed tmin {tmin}")
         groups = [
             zarr.open_group(str(self.path / str(b["bucket"])), mode="r") for b in rows
         ]
@@ -539,35 +544,66 @@ class ZarrCorpusMetadata:
             raise ValueError(
                 f"{self.path}: buckets without events or kept last windows {no}"
             )
-        types = [g.attrs["event_types"] for g in groups]
-        if event_id is None:
-            names = {d for t in types for d in t.values() if not d.startswith("BAD")}
-            event_id = sorted(names)
-        if isinstance(event_id, str):
-            event_id = [event_id]
-        if not isinstance(event_id, dict):
-            event_id = {d: i for i, d in enumerate(event_id)}
+        stored = (
+            []
+            if event_id is not None
+            else [k for k, g in enumerate(groups) if "trials" in g]
+        )
+        n = None
+        if tmin is not None or tmax is not None or not stored:
+            if tmin is None or tmax is None:
+                raise ValueError("tmin and tmax: both, or neither with stored trials")
+            n, offset = round((tmax - tmin) * sfreq), round(tmin * sfreq)
+            if n < 1:
+                raise ValueError(f"tmax {tmax} must exceed tmin {tmin}")
         index, dropped = [], 0
-        for k, (g, t) in enumerate(zip(groups, types)):
-            durations = [int(s["duration"]) for s in g.attrs["sessions"]]
-            for s, _, sample, _, code in g["events"][:]:
-                desc = t[str(int(code))]
-                if desc not in event_id:
-                    continue
-                start = int(sample) + offset
-                if start < 0 or start + n > durations[int(s)]:
-                    dropped += 1
-                    continue
-                index.append((k, int(s), start, event_id[desc], code))
+        if stored:
+            rows, groups = [rows[k] for k in stored], [groups[k] for k in stored]
+            names = [dict(g["trials"].attrs) for g in groups]
+            for k, g in enumerate(groups):
+                durations = np.array([int(s["duration"]) for s in g.attrs["sessions"]])
+                t = g["trials"][:].astype(np.int64)
+                start, stop = t[:, 2], t[:, 3]
+                if n is not None:
+                    start = t[:, 1] + offset
+                    stop = start + n
+                fits = (start >= 0) & (stop <= durations[t[:, 0]])
+                dropped += int((~fits).sum())
+                index += np.column_stack(
+                    [np.full(len(t), k), t[:, 0], start, stop, t[:, 4], t[:, 5]]
+                )[fits].tolist()
+        else:
+            names = [g.attrs["event_types"] for g in groups]
+            if event_id is None:
+                every = {
+                    d for t in names for d in t.values() if not d.startswith("BAD")
+                }
+                event_id = sorted(every)
+            if isinstance(event_id, str):
+                event_id = [event_id]
+            if not isinstance(event_id, dict):
+                event_id = {d: i for i, d in enumerate(event_id)}
+            for k, (g, t) in enumerate(zip(groups, names)):
+                durations = [int(s["duration"]) for s in g.attrs["sessions"]]
+                for s, _, sample, _, code in g["events"][:]:
+                    desc = t[str(int(code))]
+                    if desc not in event_id:
+                        continue
+                    start = int(sample) + offset
+                    if start < 0 or start + n > durations[int(s)]:
+                        dropped += 1
+                        continue
+                    index.append((k, int(s), start, start + n, event_id[desc], code))
         if not index:
-            raise ValueError(f"{self.path}: no trial of {sorted(event_id)} fits")
+            which = "stored" if stored else f"of {sorted(event_id)}"
+            raise ValueError(f"{self.path}: no trial {which} fits")
         return ZarrCorpusTrials(
             self.path,
             rows,
             np.array(index, dtype=np.int64),
             n,
             event_id,
-            types,
+            names,
             dropped,
             sd_floor=sd_floor,
             clip=clip,
@@ -728,26 +764,41 @@ class ZarrCorpusDataset(Dataset):
 
 
 class ZarrCorpusTrials(ZarrCorpusDataset):
-    """One trial a stored event, cut across window boundaries; see :meth:`ZarrCorpusMetadata.trials`.
+    """One trial a stored event or stored trial, cut across window boundaries; see :meth:`ZarrCorpusMetadata.trials`.
 
-    Item ``i`` is ``(x, pos, y)``: ``x`` float32 ``(C, n_times)``, normalised
-    as :class:`ZarrCorpusDataset` with the stats of the trial's session (or
-    microvolts with ``normalize=False``), ``pos`` the bucket's positions,
-    ``y`` the event's label in ``event_id``. With ``metadata=True``, item ``i``
-    is ``(x, pos, y, meta)``, ``meta`` a dict of ``dataset``, ``bucket``,
-    ``session``, ``file``, ``start`` (the trial's first sample in its session)
-    and ``description``. ``y``, ``n_chans`` and ``n_dropped`` are arrays and
-    counts over the whole selection, for splits and samplers.
+    Item ``i`` is ``(x, pos, y)``: ``x`` float32 ``(C, n_times)`` (with stored
+    windows, the trial's own length), normalised as :class:`ZarrCorpusDataset`
+    with the stats of the trial's session (or microvolts with
+    ``normalize=False``), ``pos`` the bucket's positions, ``y`` the event's
+    label in ``event_id`` (with stored trials, the class code). With
+    ``metadata=True``, item ``i`` is ``(x, pos, y, meta)``, ``meta`` a dict of
+    ``dataset``, ``bucket``, ``session``, ``subject`` (the ``sub-`` label of
+    the session's file), ``file``, ``start`` (the trial's first sample in its
+    session) and ``description``, or with stored trials ``label`` (the class
+    name) and ``head``. ``y``, ``n_chans`` and ``n_dropped`` are arrays and
+    counts over the whole selection, for splits and samplers. With stored
+    trials, ``y`` is a class code within a head: ``head`` gives each trial's
+    index into ``heads``, the sorted ``(dataset, head name)`` pairs of the
+    selection, so a class code is read with its head (``None`` when cutting
+    events).
     """
 
-    def __init__(self, path, buckets, index, n_times, event_id, types, n_dropped, **kw):
+    def __init__(self, path, buckets, index, n_times, event_id, names, n_dropped, **kw):
         super().__init__(path, buckets, **kw)
         self._index, self.n_times = index, n_times
-        self.event_id, self.n_dropped = dict(event_id), n_dropped
-        self.y = index[:, 3]
+        self.event_id = None if event_id is None else dict(event_id)
+        self.n_dropped = n_dropped
+        self.y = index[:, 4]
         chans = np.array([b["n_chans"] for b in buckets], dtype=np.int16)
         self.n_chans = chans[index[:, 0]]
-        self._types = types  # each bucket's event_types: code (str) -> description
+        # each bucket's event_types (code (str) -> description), or its trials' heads and classes
+        self._names = names
+        self.heads = self.head = None
+        if event_id is None:
+            keys, inverse = np.unique(index[:, [0, 5]], axis=0, return_inverse=True)
+            pairs = [(self._datasets[k], names[k]["heads"][h]) for k, h in keys]
+            self.heads = sorted(set(pairs))
+            self.head = np.array([self.heads.index(p) for p in pairs])[inverse.ravel()]
 
     def __len__(self) -> int:
         return len(self._index)
@@ -755,12 +806,12 @@ class ZarrCorpusTrials(ZarrCorpusDataset):
     def __getitem__(self, i: int) -> tuple:
         if not 0 <= i < len(self):
             raise IndexError(i)
-        k, s, start, label, code = (int(v) for v in self._index[i])
+        k, s, start, stop, label, code = (int(v) for v in self._index[i])
         data, session, stats, pos, files, _ = self._bucket(k)
         w = data.shape[1]
         first = int(np.searchsorted(session, s))  # a session's windows are contiguous
-        r0, r1 = first + start // w, first + (start + self.n_times - 1) // w
-        x = data[r0 : r1 + 1].reshape(-1, data.shape[-1])[start % w :][: self.n_times]
+        r0, r1 = first + start // w, first + (stop - 1) // w
+        x = data[r0 : r1 + 1].reshape(-1, data.shape[-1])[start % w :][: stop - start]
         x = self._normalised(x, stats[s])
         item = (
             torch.from_numpy(np.ascontiguousarray(x.T, dtype=np.float32)),
@@ -773,10 +824,15 @@ class ZarrCorpusTrials(ZarrCorpusDataset):
             dataset=self._datasets[k],
             bucket=int(self.buckets[k]),
             session=s,
+            subject=files[s].split("/", 1)[0].removeprefix("sub-"),
             file=files[s],
             start=start,
-            description=self._types[k][str(code)],
         )
+        if self.event_id is None:
+            head = self._names[k]["heads"][code]
+            meta.update(label=self._names[k]["classes"][head][label], head=head)
+        else:
+            meta["description"] = self._names[k][str(code)]
         return (*item, meta)
 
 

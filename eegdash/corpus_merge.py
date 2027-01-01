@@ -13,6 +13,8 @@ The root attributes record the recipe and bucket index. The companion
 It copies Zarr metadata so source attributes stay intact, and links or copies
 chunks. The staged store is checked before publication.
 
+:func:`write_trials` then writes each labelled bucket's ``trials`` from a label map.
+
 """
 
 from __future__ import annotations
@@ -20,8 +22,11 @@ from __future__ import annotations
 import csv
 import errno
 import functools
+import hashlib
+import io
 import json
 import os
+import re
 import shutil
 import time
 from dataclasses import asdict, dataclass, field
@@ -603,7 +608,7 @@ def merge_parts(
 
 
 def zarr_problems(store: Path) -> list[str]:
-    """Validate a published store for check_layout.py."""
+    """Validate a published store for check_layout.py, its trials too (:func:`trial_problems`)."""
     import zarr  # noqa: PLC0415
 
     root = zarr.open_group(store, mode="r")
@@ -613,7 +618,179 @@ def zarr_problems(store: Path) -> list[str]:
         for problem in bucket_problems(
             name, group, root.attrs["window"], root.attrs.get("recipe")
         )
-    ]
+    ] + trial_problems(store)
 
 
-__all__ = ["MergeReport", "merge_parts"]
+def trial_problems(store: str | Path) -> list[str]:
+    """What the label map left without trials, from the buckets' ``trials``.
+
+    Per dataset with kept rows: no trial at all, kept rows without a window, a
+    kept row that matched no event (its event in none of its recordings) in
+    any bucket, and a class of the map with no trial (its code kept).
+    """
+    import zarr  # noqa: PLC0415
+
+    found: dict[str, dict[str, Any]] = {}
+    for _, g in zarr.open_group(str(store), mode="r").groups():
+        if "trials" not in g:
+            continue
+        t, attrs = g["trials"], dict(g["trials"].attrs)
+        unmatched = set(attrs.get("unmatched", []))  # absent before 2027-01
+        d = found.setdefault(
+            g.attrs["dataset"], dict(attrs, n=0, used=set(), unmatched=unmatched)
+        )
+        d["n"] += t.shape[0]
+        d["used"] |= set(map(tuple, t[:, 4:].tolist()))
+        d["unmatched"] &= unmatched
+    out = []
+    for ds, d in sorted(found.items()):
+        if d["n"] == 0:
+            out.append(f"dataset {ds}: kept rows in the label map, no trial")
+        if d["no_window"]:
+            out.append(f"dataset {ds}: kept rows without a window")
+        out += [
+            f"dataset {ds}: kept row {r} matched no event"
+            for r in sorted(d["unmatched"])
+        ]
+        out += [
+            f"dataset {ds}: class {c!r} (head {h!r}) has no trial"
+            for i, h in enumerate(d["heads"])
+            for k, c in enumerate(d["classes"][h])
+            if d["n"] and (k, i) not in d["used"]
+        ]
+    return out
+
+
+def write_trials(store: str | Path, labels: str | Path) -> dict[str, dict[str, int]]:
+    """Write each labelled bucket's ``trials`` from a label map; returns each dataset's trial and drop counts.
+
+    *labels* is a CSV with the columns ``dataset, event, use, label, status,
+    recordings, window_s, head`` (others ignored). A row is kept when ``use`` is
+    ``yes`` and ``status`` is ``rule`` or ``fix`` (``check``: labels still
+    unresolved). A kept row makes every stored event named ``event`` a trial of
+    class ``label``, in the sessions whose ``file`` contains one of the
+    ``;``-separated ``recordings`` (every session when empty; a part ending in
+    a letter or digit must not be followed by one, so ``run-03`` misses
+    ``run-030``), from ``a`` to ``b`` seconds after the onset for ``window_s``
+    ``"a-b"``; a kept row without a window makes no trial. ``head`` groups a
+    dataset's classes into one classification problem (empty: one head). An
+    event two rows match is a trial of each; an event of a session that two
+    rows of one head match with different labels is refused, before anything
+    is written.
+
+    Every bucket of a dataset with kept rows gets ``trials``, int32 ``(T, 6)``:
+    session, event onset sample, window start and stop samples (stop excluded),
+    class code and head code, in event order; its attributes ``heads`` (the
+    head names of the rows with a window, sorted, by head code), ``classes``
+    (head name -> class names of those rows, sorted, by class code, a class
+    with no trial kept), ``no_window`` (the kept rows without a window),
+    ``unmatched`` (the rows with a window that matched no event of the bucket,
+    each named by event, head, label and recordings) and ``labels_sha256`` (of
+    the map's bytes); :func:`trial_problems` reports them. A trial whose window
+    leaves its session or holds no sample is dropped and counted. A rerun
+    replaces every bucket's ``trials`` and changes no other file: run it
+    before the store's file list (``files``) is written. Refused on a store
+    whose recipe keeps no events.
+    """
+    import zarr  # noqa: PLC0415
+
+    text = Path(labels).read_bytes()
+    table = csv.DictReader(io.StringIO(text.decode("utf-8"), newline=""))
+    need = {
+        "dataset",
+        "event",
+        "use",
+        "label",
+        "status",
+        "recordings",
+        "window_s",
+        "head",
+    }
+    if missing := sorted(need - set(table.fieldnames or ())):
+        raise ValueError(f"{labels}: no column {', '.join(missing)}")
+    kept: dict[str, list[tuple]] = {}
+    for r in table:
+        if r["use"] != "yes" or r["status"] not in ("rule", "fix"):
+            continue
+        window = None
+        if r["window_s"]:
+            if not (m := re.fullmatch(r"(-?[\d.]+)-(-?[\d.]+)", r["window_s"])):
+                raise ValueError(
+                    f"{labels}: {r['dataset']} {r['event']!r}: window_s "
+                    f"{r['window_s']!r}, expected 'a-b' seconds"
+                )
+            window = (float(m[1]), float(m[2]))
+        parts = tuple(p for p in r["recordings"].split(";") if p)
+        row = (r["event"], r["label"], parts, window, r["head"])
+        kept.setdefault(r["dataset"], []).append(row)
+    if not (Path(store) / "zarr.json").is_file():
+        raise ValueError(f"{store}: not a Zarr store")
+    root = zarr.open_group(str(store), mode="r+")
+    if not (root.attrs.get("recipe") or {}).get("events"):
+        raise ValueError(f"{store}: its recipe keeps no events")
+    sfreq, sha = float(root.attrs["sfreq"]), hashlib.sha256(text).hexdigest()
+    report: dict[str, dict[str, int]] = {}
+    planned = []  # every bucket's trials, computed before any is written
+    for name, g in sorted(root.groups(), key=lambda item: int(item[0])):
+        if (dataset := g.attrs["dataset"]) not in kept:
+            planned.append((g, None, None))
+            continue
+        rows = [row for row in kept[dataset] if row[3]]
+        heads = sorted({head for *_, head in rows})
+        classes = {
+            h: sorted({label for _, label, *_, head in rows if head == h})
+            for h in heads
+        }
+        match = [  # a part ending in a letter or digit ends there in the file name
+            [
+                re.compile(re.escape(p) + "(?![A-Za-z0-9])" * p[-1].isalnum())
+                for p in parts
+            ]
+            for _, _, parts, *_ in rows
+        ]
+        sessions, types = g.attrs["sessions"], g.attrs["event_types"]
+        out, dropped, matched = [], 0, set()
+        for s, _, sample, _, code in g["events"][:]:
+            s, sample, desc = int(s), int(sample), types[str(int(code))]
+            file, labelled = sessions[s]["file"], {}
+            for j, (event, label, _, window, head) in enumerate(rows):
+                if event != desc or (
+                    match[j] and not any(m.search(file) for m in match[j])
+                ):
+                    continue
+                if labelled.setdefault(head, label) != label:
+                    raise ValueError(
+                        f"{labels}: {dataset} {event!r} (head {head!r}) is "
+                        f"{labelled[head]!r} and {label!r} in {file} (bucket {name})"
+                    )
+                matched.add(j)
+                start, stop = (sample + round(x * sfreq) for x in window)
+                if start < 0 or stop <= start or stop > sessions[s]["duration"]:
+                    dropped += 1
+                    continue
+                ids = classes[head].index(label), heads.index(head)
+                out.append((s, sample, start, stop, *ids))
+        attrs = dict(
+            heads=heads,
+            classes=classes,
+            no_window=len(kept[dataset]) - len(rows),
+            unmatched=sorted(
+                f"{e!r} (head {h!r}) as {lab!r} in {';'.join(p) or 'every recording'!r}"
+                for j, (e, lab, p, _, h) in enumerate(rows)
+                if j not in matched
+            ),
+            labels_sha256=sha,
+        )
+        planned.append((g, np.array(out, dtype=np.int32).reshape(-1, 6), attrs))
+        n = report.setdefault(dataset, {"trials": 0, "dropped": 0})
+        n["trials"] += len(out)
+        n["dropped"] += dropped
+    for g, trials, attrs in planned:
+        if "trials" in g:
+            del g["trials"]
+        if trials is not None:
+            g.create_array("trials", data=trials).attrs.update(attrs)
+    return report
+
+
+__all__ = ["MergeReport", "merge_parts", "trial_problems", "write_trials"]

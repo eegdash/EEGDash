@@ -48,7 +48,13 @@ import pandas as pd
 
 from . import downloader
 from .const import CORPUS_EEG_EXTENSIONS, LOCAL_DATASET_ID
-from .corpus_merge import MergeReport, merge_parts, write_csv
+from .corpus_merge import (
+    MergeReport,
+    merge_parts,
+    trial_problems,
+    write_csv,
+    write_trials,
+)
 from .corpus_store import (
     LicenceTermsNotAccepted,
     ZarrCorpusMetadata,
@@ -1167,13 +1173,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             "shards",
             "convert",
             "merge",
+            "trials",
             "files",
             "bids",
             "download-zarr",
         ),
     )
     parser.add_argument(
-        "corpus", help="a corpus name, a CSV with a dataset_id column, or ids a,b,c"
+        "corpus",
+        help="a corpus name, a CSV with a dataset_id column, or ids a,b,c; "
+        "trials: the store (<name>.zarr)",
     )
     parser.add_argument(
         "--cache-dir", help="default: eegdash.paths.get_default_cache_dir()"
@@ -1221,6 +1230,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "download-zarr: the folder the store goes to (default <cache-dir>/<corpus>)",
     )
     parser.add_argument("--base", help="merge: a finished store to extend")
+    parser.add_argument(
+        "--labels",
+        help="trials: the label map (CSV); run trials before the store's files list",
+    )
     parser.add_argument(
         "--link",
         choices=("hard", "symlink", "copy"),
@@ -1297,6 +1310,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         size = pd.read_csv(args.out)["size"].sum() if n else 0
         print(f"files: {n} files, {size / 1e9:.2f} GB -> {args.out}")
         return 0
+    if command == "trials":
+        if not args.labels:
+            parser.error("trials needs --labels (the label map)")
+        try:
+            counts = write_trials(dataset_id, args.labels)
+        except (ValueError, OSError) as exc:
+            print(f"TRIALS REFUSED: {exc}")
+            return 1
+        problems = trial_problems(dataset_id)
+        print(
+            "\n".join(
+                [*(f"PROBLEM {p}" for p in problems), json.dumps(counts, indent=1)]
+            )
+        )
+        return 1 if problems else 0
     corpus = EEGDashCorpus(args.corpus, cache_dir=args.cache_dir)
     if command == "shards":
         if not args.out:

@@ -7,6 +7,7 @@ from eegdash.features.feature_bank.complexity import (
     complexity_entropy_preprocessor,
     complexity_hurst_exp,
     complexity_lempel_ziv,
+    complexity_multiscale_entropy,
     complexity_sample_entropy,
     complexity_svd_entropy,
 )
@@ -38,6 +39,35 @@ def test_complexity_svd_entropy(sine_wave, random_noise):
 
     # SVD entropy should be lower for sine wave than random noise
     assert svd_en_sin < svd_en_noise
+
+
+@pytest.mark.parametrize("lag", [1, 2, 3])
+def test_complexity_lagged_embedding(random_noise, lag):
+    # Embedding vectors of m consecutive samples, one every `lag` samples
+    def embed(m):
+        starts = range(0, len(random_noise) - m + 1, lag)
+        return np.array([random_noise[i : i + m] for i in starts])
+
+    r = 0.2 * random_noise.std()
+    counts = complexity_entropy_preprocessor(random_noise[None, :], m=2, r=0.2, l=lag)
+    for m, count in zip((2, 3), counts):
+        emb = embed(m)
+        dist = np.abs(emb[:, None] - emb[None]).max(axis=-1)
+        np.testing.assert_array_equal(count[0], (dist <= r).sum(axis=-1))
+
+    s = np.linalg.svd(embed(10), compute_uv=False)
+    s /= s.sum()
+    np.testing.assert_allclose(
+        complexity_svd_entropy(random_noise[None, :], m=10, tau=lag),
+        -np.sum(s * np.log(s)),
+    )
+
+
+def test_complexity_multiscale_entropy(signals):
+    mse_sin = complexity_multiscale_entropy(signals["sine"])
+    mse_noise = complexity_multiscale_entropy(signals["white"])
+    assert mse_sin.shape == (1,)
+    assert 0 < mse_sin < mse_noise
 
 
 def test_complexity_lempel_ziv(sine_wave, random_noise):

@@ -54,7 +54,7 @@ def _channel_app_samp_entropy_counts(x, m, r, l):
 
     """
     x_emb = np.lib.stride_tricks.sliding_window_view(x, window_shape=m, axis=-1)[
-        ..., ::l
+        ..., ::l, :
     ]
     kdtree = KDTree(x_emb, metric="chebyshev")
     return kdtree.query_radius(x_emb, r, count_only=True)
@@ -89,8 +89,8 @@ def complexity_entropy_preprocessor(x, /, m=2, r=0.2, l=1):
 
     """
     rr = r * x.std(axis=-1)
-    counts_m = np.empty((*x.shape[:-1], (x.shape[-1] - m + 1) // l))
-    counts_mp1 = np.empty((*x.shape[:-1], (x.shape[-1] - m) // l))
+    counts_m = np.empty((*x.shape[:-1], (x.shape[-1] - m) // l + 1))
+    counts_mp1 = np.empty((*x.shape[:-1], (x.shape[-1] - m - 1) // l + 1))
     for i in np.ndindex(x.shape[:-1]):
         counts_m[i + (slice(None),)] = _channel_app_samp_entropy_counts(
             x[i], m, rr[i], l
@@ -216,7 +216,7 @@ def complexity_svd_entropy(x, /, m=10, tau=1):
 
     """
     x_emb = np.lib.stride_tricks.sliding_window_view(x, window_shape=m, axis=-1)[
-        ..., ::tau
+        ..., ::tau, :
     ]
     s = np.linalg.svd(x_emb, compute_uv=False)
     s /= s.sum(axis=-1, keepdims=True)

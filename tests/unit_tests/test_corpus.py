@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -284,6 +285,123 @@ def test_nemar_objects_route(tmp_path, archive, s3):
     report = _corpus(tmp_path, archive, ids=("nm2",)).download(n_jobs=1)
     assert report.ok, report.problems
     assert any("nemar/nm2/objects/SHA256E" in g for g in s3.gets)
+
+
+def _nemar_py(calls):
+    def fetch(dataset_id, relpath, dest, *a, **k):
+        calls.append((dataset_id, relpath))
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text('{"onset": {"Units": "ms"}}')
+        return True
+
+    return fetch
+
+
+ROOT_FILES = [  # on004444's kinds; on002336: ragged root events.tsv
+    "task-rest_events.json",
+    "task-rest_events.tsv",
+    "task-rest_channels.tsv",
+    "task-rest_eeg.json",
+]
+
+
+@pytest.mark.parametrize(  # transient: a timeout, a 429, a 404 data.nemar.org cannot confirm
+    "error",
+    [TimeoutError("GitHub raw")]
+    + [urllib.error.HTTPError("u", code, "", {}, None) for code in (429, 404)],
+)
+def test_root_events_json_of_a_nemar_dataset_is_required(
+    tmp_path, archive, s3, monkeypatch, error
+):
+    """on004444 declares its onset unit in task-smrbmi_events.json at the root only.
+
+    Only that file is fetched, and it is required: a failed fetch withholds
+    COMPLETE and the next download retries. A cache downloaded before gets it
+    without any recording fetched again.
+    """
+    import eegdash.dataset.base as base
+
+    corpus = _corpus(tmp_path, archive, ids=("nm2",))
+    assert corpus.download(n_jobs=1).ok
+    gets = len(s3.gets)
+    archive.docs["nm2"]["storage"]["dep_keys"] += ROOT_FILES
+
+    def timeout(*a, **k):
+        raise error
+
+    monkeypatch.setattr(base, "_download_via_nemar", lambda *a, **k: False)
+    monkeypatch.setattr(base, "_resolve_nemar_pointer", timeout)
+    monkeypatch.setattr("eegdash.dataset.dataset._fetch_nemar_manifest", lambda d: None)
+    report = corpus.download(n_jobs=1)
+    entry = report.datasets[0].entries["task-rest_events.json"]
+    assert not report.ok and (entry["required"], entry["state"]) == (True, "missing")
+    assert not (tmp_path / "nm2" / ".eegdash" / "COMPLETE").exists()
+
+    calls = []
+    monkeypatch.setattr(base, "_download_via_nemar", _nemar_py(calls))
+    report = corpus.download(n_jobs=1)
+    assert report.ok, report.problems
+    assert report.datasets[0].entries["task-rest_events.json"]["state"] == "present"
+    assert calls == [("nm2", "task-rest_events.json")] and len(s3.gets) == gets
+    for name in ROOT_FILES[1:]:  # never listed nor fetched
+        assert name not in report.datasets[0].entries
+        assert not (tmp_path / "nm2" / name).exists()
+
+
+def test_root_events_json_both_archives_lack_is_absent(
+    tmp_path, archive, s3, monkeypatch
+):
+    """nm000154 lists root events.json files neither data.nemar.org nor GitHub has.
+
+    A definitive 404 on both is reported and the dataset completes; the archives
+    are not asked again.
+    """
+    import eegdash.dataset.base as base
+
+    archive.docs["nm2"]["storage"]["dep_keys"] += ROOT_FILES
+    asked = []
+
+    def not_found(dataset_id, relpath):
+        asked.append(relpath)
+        raise urllib.error.HTTPError(relpath, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(base, "_download_via_nemar", lambda *a, **k: False)
+    monkeypatch.setattr(
+        "eegdash.dataset.dataset._fetch_nemar_manifest", lambda dsid: set()
+    )
+    monkeypatch.setattr(base, "_resolve_nemar_pointer", not_found)
+    corpus = _corpus(tmp_path, archive, ids=("nm2",))
+    report = corpus.download(n_jobs=1)
+    assert report.ok, report.problems
+    entry = report.datasets[0].entries["task-rest_events.json"]
+    assert (entry["required"], entry["state"]) == (False, "absent")
+    assert "ABSENT nm2: task-rest_events.json, 404 on data.nemar.org and GitHub" in str(
+        report
+    )
+    assert report.datasets[0].state == "complete" and asked == ["task-rest_events.json"]
+    assert corpus.download(n_jobs=1).ok and len(asked) == 1
+
+
+def test_root_events_json_goes_to_the_served_folder(tmp_path, archive, s3, monkeypatch):
+    """EEGDashDataset(dataset="ds4") reads on4's records from cache/on4."""
+    from eegdash import EEGDashDataset
+
+    archive.dataset("on4", ("04",), nemar=True)
+    archive.docs["on4"]["storage"]["dep_keys"] += ROOT_FILES
+    archive.docs["ds4"] = archive.docs["on4"]
+    calls = []
+    monkeypatch.setattr("eegdash.dataset.base._download_via_nemar", _nemar_py(calls))
+    ds = EEGDashDataset(
+        cache_dir=tmp_path,
+        dataset="ds4",
+        records=archive.records["on4"],
+        eeg_dash_instance=FakeCatalogue(archive.docs, archive.records),
+        _suppress_comp_warning=True,
+    )
+    ds._download_dataset_files()
+    assert calls == [("on4", "task-rest_events.json")]
+    assert (tmp_path / "on4" / "task-rest_events.json").is_file()
+    assert not (tmp_path / "ds4").exists()
 
 
 def test_keyless_companion_the_archive_lacks_is_absent(tmp_path, archive, s3):

@@ -869,6 +869,34 @@ def test_bci_events_column_and_ms_of_the_recipe_read_the_events(
     )
 
 
+def test_bci_events_in_ms_declared_only_at_the_dataset_root(recipe, bank, tmp_path):
+    """ds004444: onset "Units": "ms" in task-smrbmi_events.json at the root only.
+
+    The reader already inherits it (#638); what was missing was the file in the
+    cache (test_corpus.py::test_root_events_json_of_a_nemar_dataset_is_required).
+    """
+    import zarr
+
+    cc = recipe("bci-v0")
+    root = tmp_path / "cache" / DSID
+    make_bids(root, [("01", "01", 25.3)])
+    eeg = root / "sub-01/eeg"
+    (eeg / "sub-01_task-rest_run-01_events.tsv").write_text(
+        "onset\tduration\ttrial_type\n1000\t0.5\tleft\n3500\t0.5\tright\n"
+    )
+    assert not list(eeg.glob("*_events.json"))
+    sidecar = {"onset": {"Units": "ms"}, "duration": {"Units": "s"}}
+    (root / "task-rest_events.json").write_text(json.dumps(sidecar))
+    part = tmp_path / "part"
+    kw = dict(offline=True, bank=bank, accept_unverified=True)
+    cc.convert_shard(DSID, ["01"], tmp_path / "cache", part, **kw)
+    g = zarr.open_group(part / "samples.zarr", mode="r")["0"]
+    assert g.attrs["event_types"] == {"0": "left", "1": "right"}
+    np.testing.assert_allclose(
+        g["events"][:], [[0, 1.0, 200, 0.5, 0], [0, 3.5, 700, 0.5, 1]]
+    )
+
+
 def _bci_store(cc, bank, tmp_path):
     """A bci-v0 store: bucket 0 of DSID (runs 01, 02), bucket 1 of ds999902 (five channels)."""
     ann = mne.Annotations(

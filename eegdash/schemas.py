@@ -67,6 +67,7 @@ Creating a Record:
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from typing import Any, Literal, NotRequired, TypedDict
@@ -1084,6 +1085,16 @@ NEMAR_ROOT_METADATA_FILES: tuple[str, ...] = (
     "LICENSE",
     ".bidsignore",
 )
+
+
+def nemar_root_events_json(dep_keys: Iterable[str]) -> list[str]:
+    """The dataset-root ``*_events.json`` of a NEMAR dataset document's ``dep_keys``.
+
+    The only root files fetched beyond ``NEMAR_ROOT_METADATA_FILES``: their
+    ``"Units": "ms"`` is inherited by every recording (ds004444). Root
+    events.tsv and channels.tsv are not: they would relabel or retype recordings.
+    """
+    return [k for k in dep_keys if "/" not in k and k.endswith("_events.json")]
 
 
 def create_record(

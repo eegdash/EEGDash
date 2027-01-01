@@ -1,3 +1,4 @@
+import http.client
 import os
 from pathlib import Path
 from typing import Any
@@ -27,9 +28,14 @@ from ..io import READERS
 from ..local_bids import discover_local_bids_records
 from ..logging import logger
 from ..paths import get_default_cache_dir
-from ..schemas import validate_record
+from ..schemas import nemar_root_events_json, validate_record
 from ._source_inference import correct_storage_inplace
-from .base import EEGDashRaw, _cached_complete
+from .base import (
+    EEGDashRaw,
+    _cached_complete,
+    _fetch_nemar_manifest,
+    _resolve_one_nemar_entry,
+)
 from .bids_dataset import EEGBIDSDataset
 from .exceptions import DataIntegrityError
 from .registry import register_openneuro_datasets
@@ -692,12 +698,15 @@ class EEGDashDataset(BaseConcatDataset, metaclass=NumpyDocstringInheritanceInitM
         base = storage.get("base")
         backend = storage.get("backend")
 
-        if not base or backend not in ("s3", "https"):
+        if not base or backend not in ("s3", "https", "nemar"):
             return
 
         # Prepare list of files to download
         keys_to_download = set()
-        if raw_key := storage.get("raw_key"):
+        dep_keys = storage.get("dep_keys", [])
+        if backend == "nemar":  # each record brings the other root files
+            dep_keys = nemar_root_events_json(dep_keys)
+        elif raw_key := storage.get("raw_key"):
             keys_to_download.add(raw_key)
 
         # Extract task filter if present
@@ -708,7 +717,7 @@ class EEGDashDataset(BaseConcatDataset, metaclass=NumpyDocstringInheritanceInitM
         elif isinstance(task_filter, (list, tuple)):
             allowed_tasks.update(str(t) for t in task_filter)
 
-        for key in storage.get("dep_keys", []):
+        for key in dep_keys:
             if allowed_tasks and key.startswith("task-") and "_" in key:
                 # e.g. task-RestingState_events.json -> task_name="RestingState"
                 task_name = key.split("_", 1)[0][5:]
@@ -723,16 +732,48 @@ class EEGDashDataset(BaseConcatDataset, metaclass=NumpyDocstringInheritanceInitM
             max_concurrency=self.max_concurrency,
         )
 
+        # Into the records' folder: ds004444 is served, and cached, as on004444
+        raw = next(
+            (
+                d
+                for d in self.datasets
+                if getattr(d, "_storage_backend", None) == backend
+            ),
+            None,
+        )
+        root = self.data_dir if raw is None else raw.bids_root
         # Download files that are missing, or short of their git-annex key's size
         annex_keys = storage.get("annex_keys") or {}
         files_to_download = []
         dest_keys = {}
+        self._nemar_gone = []  # keys both NEMAR routes answer with 404
         for key in keys_to_download:
-            dest = self.data_dir / key
+            dest = root / key
             if annex_keys.get(key):
                 dest_keys[dest] = annex_keys[key]
-            if not _cached_complete(dest, annex_keys.get(key)):
-                files_to_download.append((f"{base}/{key}", dest))
+            if _cached_complete(dest, annex_keys.get(key)):
+                continue
+            uri = f"{base}/{key}"
+            if backend == "nemar":  # SHA-keyed objects; direct-git files are written
+                try:
+                    uri = _resolve_one_nemar_entry(
+                        dataset_id=root.name,
+                        relpath=key,
+                        base=base.rstrip("/"),
+                        dest=dest,
+                        stored_key=annex_keys.get(key),
+                        stored_sidecar=(storage.get("sidecar_inline") or {}).get(key),
+                        is_required=False,
+                    )
+                except (OSError, http.client.HTTPException) as exc:
+                    gone = getattr(exc, "code", None) == 404  # GitHub's answer
+                    manifest = _fetch_nemar_manifest(root.name) if gone else None
+                    if manifest is not None and key not in manifest:
+                        self._nemar_gone.append(key)  # data.nemar.org's too
+                    logger.warning("Could not fetch NEMAR file %s: %s", key, exc)
+                    continue
+            if uri:
+                files_to_download.append((uri, dest))
 
         if files_to_download:
             downloader.download_files(

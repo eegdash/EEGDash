@@ -331,6 +331,54 @@ def test_pipeline_comparison_plots_paired_subject_scores(monkeypatch):
             plt.close(number)
 
 
+def test_neuralset_window_check_detects_channel_swap_and_unit_change(tmp_path):
+    """The tutorial's NeuralSet round trip matches MNE, and corrupted volts fail."""
+    ns = pytest.importorskip("neuralset")
+    import mne
+    from neuralset.events.etypes import Eeg
+    from torch.utils.data import DataLoader
+
+    from braindecode.datasets import BaseConcatDataset, RawDataset
+    from braindecode.preprocessing import create_windows_from_events
+
+    path = tmp_path / "synthetic_raw.fif"
+    raw = mne.io.RawArray(
+        np.random.default_rng(0).normal(scale=1e-5, size=(3, 4000)),
+        mne.create_info(["C3", "Cz", "C4"], 250, "eeg"),
+        verbose=False,
+    )
+    raw.set_annotations(
+        mne.Annotations([1, 6, 11], 4.5, ["left_hand", "right_hand", "left_hand"])
+    )
+    raw.save(path, verbose=False)
+    raw = mne.io.read_raw_fif(path, verbose=False)
+    namespace = {
+        "np": np,
+        "pd": pd,
+        "mne": mne,
+        "ns": ns,
+        "Eeg": Eeg,
+        "DataLoader": DataLoader,
+        "create_windows_from_events": create_windows_from_events,
+        "raw": raw,
+        "dataset": BaseConcatDataset([RawDataset(raw)]),
+        "timeline": "synthetic",
+    }
+    tree = _tree(FOUNDATION / "plot_74_neuroai_interop.py")
+    check = next(n for n in tree.body if isinstance(n, ast.For))
+    start = tree.body.index(_assignment(tree, "windows"))
+    _execute(tree.body[start : tree.body.index(check) + 1], namespace)
+
+    restored = namespace["restored"]
+    # One window at a time, so that each of the three checks has to fail.
+    for i in (0, len(restored) // 2, len(restored) - 1):
+        for corrupted in (restored[i][[1, 0, 2]], restored[i] * 1e6):
+            namespace["restored"] = restored.copy()
+            namespace["restored"][i] = corrupted
+            with pytest.raises(AssertionError, match="Not equal to tolerance"):
+                _execute([check], namespace)
+
+
 def test_dataset_plot_inherits_released_braindecode_viewer(tmp_path):
     """The public plotting method embeds file bytes without a local server."""
     import mne

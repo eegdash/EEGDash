@@ -869,15 +869,8 @@ def test_bci_events_column_and_ms_of_the_recipe_read_the_events(
     )
 
 
-def test_bci_store_reads_padded_windows_and_trials_across_windows(
-    recipe, bank, tmp_path
-):
-    import torch
-    import zarr
-
-    from eegdash.corpus_store import ZarrCorpusMetadata
-
-    cc = recipe("bci-v0")
+def _bci_store(cc, bank, tmp_path):
+    """A bci-v0 store: bucket 0 of DSID (runs 01, 02), bucket 1 of ds999902 (five channels)."""
     ann = mne.Annotations(
         [1.0, 3.5, 9.8, 12.0, 25.0],
         [0.5] * 5,
@@ -891,7 +884,18 @@ def test_bci_store_reads_padded_windows_and_trials_across_windows(
     parts = [tmp_path / "part", tmp_path / "other"]
     for dataset, part in zip([DSID, other], parts):
         cc.convert_shard(dataset, ["01"], tmp_path / "cache", part, **kw)
-    store = merge_parts(parts, tmp_path / "rel", "bci", link="copy").store
+    return merge_parts(parts, tmp_path / "rel", "bci", link="copy").store
+
+
+def test_bci_store_reads_padded_windows_and_trials_across_windows(
+    recipe, bank, tmp_path
+):
+    import torch
+    import zarr
+
+    from eegdash.corpus_store import ZarrCorpusMetadata
+
+    store = _bci_store(recipe("bci-v0"), bank, tmp_path)
     meta = ZarrCorpusMetadata(store)
     uv, z = meta.dataset(normalize=False, metadata=True), meta.dataset()
     lengths = [uv[i][2]["length"] for i in range(len(uv))]
@@ -945,6 +949,213 @@ def test_bci_store_reads_padded_windows_and_trials_across_windows(
     ]:
         with pytest.raises(ValueError, match=error):
             meta.trials(*args, **kw)
+
+
+LABELS = """dataset,event,use,label,status,recordings,window_s,head,note
+ds999901,left,yes,L,rule,,-0.5-1.5,,
+ds999901,right,yes,R,fix,run-02,0-1,,
+ds999901,BAD_x,yes,X,check,,0-1,,
+ds999902,up,yes,U,rule,,0-0.5,a,
+ds999902,left,yes,L2,rule,,0-2,b,
+ds999902,up,yes,U,rule,,0-1,b,
+ds999902,left,yes,L3,drop,,0-2,a,
+ds999903,left,yes,L,rule,,0-1,,
+"""
+
+
+def test_bci_trials_written_from_a_label_map_and_read_back(
+    recipe, bank, tmp_path, capsys
+):
+    import torch
+    import zarr
+
+    from eegdash.corpus_store import ZarrCorpusMetadata
+
+    store = _bci_store(recipe("bci-v0"), bank, tmp_path)
+    labels = tmp_path / "labels.csv"
+    labels.write_text(LABELS)
+
+    def files():
+        return {
+            p.relative_to(store): p.read_bytes()
+            for p in store.rglob("*")
+            if p.is_file()
+        }
+
+    before = files()
+    assert corpus_merge.write_trials(store, labels) == {
+        DSID: {"trials": 4, "dropped": 2},  # left at 25.0 s ends past both runs
+        "ds999902": {"trials": 5, "dropped": 0},
+    }
+    after = files()
+    assert {k: v for k, v in after.items() if "trials" not in k.parts} == before
+    g = zarr.open_group(store, mode="r")
+    # DSID: "right" only in run 02 (session 1); BAD_x's row is "check"; classes sorted
+    after_rows = [
+        [0, 200, 100, 500, 0, 0],
+        [1, 200, 100, 500, 0, 0],
+        [1, 700, 700, 900, 1, 0],
+        [1, 1960, 1960, 2160, 1, 0],
+    ]
+    assert g["0/trials"][:].tolist() == after_rows
+    # ds999902: "up" in two heads; L3's row is "drop"
+    assert g["1/trials"][:].tolist() == [
+        [0, 400, 400, 500, 0, 0],
+        [0, 400, 400, 600, 1, 1],
+        [0, 800, 800, 1200, 0, 1],
+        [0, 1200, 1200, 1300, 0, 0],
+        [0, 1200, 1200, 1400, 1, 1],
+    ]
+    attrs = dict(g["1/trials"].attrs)
+    assert attrs["heads"] == ["a", "b"]
+    assert attrs["classes"] == {"a": ["U"], "b": ["L2", "U"]}
+    assert g["1/trials"].dtype == np.int32 and len(attrs["labels_sha256"]) == 64
+    assert corpus_merge.zarr_problems(store) == []
+    corpus_merge.write_trials(store, labels)  # a rerun changes no file
+    assert files() == after
+
+    meta = ZarrCorpusMetadata(store)
+    trials = meta.trials(normalize=False, metadata=True)
+    assert (len(trials), trials.n_times, trials.n_dropped) == (9, None, 0)
+    assert trials.y.tolist() == [0, 0, 1, 1, 0, 1, 0, 0, 1]
+    # y is a class code within a head: U (head a) and L2 (head b) are both 0
+    assert trials.heads == [(DSID, ""), ("ds999902", "a"), ("ds999902", "b")]
+    assert trials.head.tolist() == [0, 0, 0, 0, 1, 2, 2, 1, 2]
+    assert meta.trials(0, 1.0, event_id="left").head is None
+    assert [t[0].shape for t in trials][:5] == [(len(CH), 400)] * 2 + [
+        (len(CH), 200)
+    ] * 2 + [(5, 100)]
+    info = trials[2][3]
+    assert (info["dataset"], info["subject"], info["label"], info["head"]) == (
+        DSID,
+        "01",
+        "R",
+        "",
+    )
+    assert "run-02" in info["file"] and info["start"] == 700
+    same = meta.trials(0, 1.0, event_id=["right"], normalize=False)
+    assert torch.equal(trials[2][0], same[2][0])  # run 02's right at 3.5 s
+    assert [(t[3]["label"], t[3]["head"]) for t in trials][4:6] == [
+        ("U", "a"),
+        ("U", "b"),
+    ]
+    fixed = meta.trials(-0.5, 1.5, datasets=["ds999902"])
+    assert (len(fixed), fixed.n_times) == (5, 400)
+    assert {t[0].shape for t in fixed} == {(5, 400)}
+    assert len(meta.trials(0, 1.0, event_id="left")) == 4  # events, as before
+
+    # ds999902 without kept rows: its trials removed, DSID's unchanged
+    labels.write_text(
+        "".join(
+            r.replace(",yes,", ",no,") if r.startswith("ds999902") else r
+            for r in LABELS.splitlines(keepends=True)
+        )
+    )
+    assert list(corpus_merge.write_trials(store, labels)) == [DSID]
+    assert "trials" not in zarr.open_group(store, mode="r")["1"]
+    now = files()
+    assert now.keys() == {k for k in after if k.parts[:2] != ("1", "trials")}
+    assert all(  # but the map's hash
+        now[k] == after[k] for k in now if k.parts != ("0", "trials", "zarr.json")
+    )
+    # a row matching no recording ("run-0" ends inside "run-01"): a problem, its class kept
+    labels.write_text(LABELS + "ds999901,BAD_x,yes,Z,rule,run-0,0-1,,\n")
+    corpus_merge.write_trials(store, labels)
+    g = zarr.open_group(store, mode="r")
+    assert g["0/trials"][:].tolist() == after_rows
+    assert g["0/trials"].attrs["classes"] == {"": ["L", "R", "Z"]}
+    assert corpus_merge.zarr_problems(store) == [
+        "dataset ds999901: kept row 'BAD_x' (head '') as 'Z' in 'run-0' matched no event",
+        "dataset ds999901: class 'Z' (head '') has no trial",
+    ]
+    # one event, head and recording with two labels: refused before any write
+    labels.write_text(LABELS + "ds999901,right,yes,Q,rule,,0-1,,\n")
+    written = files()
+    with pytest.raises(ValueError, match="'R' and 'Q' in sub-01/.*run-02"):
+        corpus_merge.write_trials(store, labels)
+    assert files() == written
+    # a kept row without a window: no trial of it, a problem, and the command exits 1
+    labels.write_text(LABELS.replace("0-0.5,a", ",a"))
+    argv = ["trials", str(store), "--labels", str(labels)]
+    assert corpus_mod.main(argv) == 1
+    assert (
+        "PROBLEM dataset ds999902: kept rows without a window"
+        in capsys.readouterr().out
+    )
+    g = zarr.open_group(store, mode="r")
+    assert g["1/trials"][:, 5].tolist() == [0] * 3 and g["1/trials"].attrs["heads"] == [
+        "b"
+    ]
+    assert corpus_merge.zarr_problems(store) == [
+        "dataset ds999902: kept rows without a window"
+    ]
+    # kept rows but no trial: a problem, and the command exits 1
+    labels.write_text(LABELS.replace("ds999902,left,yes,L2,rule,,0-2", "ds999902,down,yes,D,rule,,0-2")
+                      .replace("ds999902,up,yes", "ds999902,up,no"))  # fmt: skip
+    assert corpus_mod.main(argv) == 1
+    assert (
+        "PROBLEM dataset ds999902: kept rows in the label map, no trial"
+        in capsys.readouterr().out
+    )
+    assert zarr.open_group(store, mode="r")["1/trials"].shape == (0, 6)
+    assert corpus_merge.zarr_problems(store) == [
+        "dataset ds999902: kept rows in the label map, no trial",
+        "dataset ds999902: kept row 'down' (head 'b') as 'D' in 'every recording' "
+        "matched no event",
+    ]
+    with pytest.raises(ValueError, match="no trial stored fits"):
+        meta.trials(datasets=["ds999902"])
+    labels.write_text(LABELS.replace("-0.5-1.5", "0.5"))
+    with pytest.raises(ValueError, match="expected 'a-b' seconds"):
+        corpus_merge.write_trials(store, labels)
+    # a map without a column, or no store: one line, no traceback
+    labels.write_text(LABELS.replace(",status,", ",state,"))
+    for path in (store, tmp_path / "none.zarr"):
+        assert corpus_mod.main(["trials", str(path), "--labels", str(labels)]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("TRIALS REFUSED") and out[0].endswith("no column status")
+    labels.write_text(LABELS)
+    assert (
+        corpus_mod.main(
+            ["trials", str(tmp_path / "none.zarr"), "--labels", str(labels)]
+        )
+        == 1
+    )
+    assert capsys.readouterr().out.endswith("none.zarr: not a Zarr store\n")
+
+
+def test_bci_trials_rows_are_matched_and_refused_on_the_stored_sessions(
+    recipe, bank, tmp_path
+):
+    """One dataset in two buckets (two shards): sub-01 in bucket 0, sub-02 in bucket 1."""
+    cc = recipe("bci-v0")
+    ann = mne.Annotations([1.0], [0.5], ["cue"])
+    make_bids(tmp_path / "cache" / DSID, [("01", "01", 12.0), ("02", "01", 12.0)], ann)
+    kw = dict(offline=True, bank=bank, accept_unverified=True)
+    parts = [tmp_path / "p1", tmp_path / "p2"]
+    for subject, part in zip(["01", "02"], parts):
+        cc.convert_shard(DSID, [subject], tmp_path / "cache", part, **kw)
+    store = merge_parts(parts, tmp_path / "rel", "bci", link="copy").store
+    labels = tmp_path / "labels.csv"
+    head = "dataset,event,use,label,status,recordings,window_s,head\n"
+
+    def write(*rows):
+        lines = [f"{DSID},cue,yes,{r.replace(',', ',rule,')},0-1,\n" for r in rows]
+        labels.write_text(head + "".join(lines))
+        return corpus_merge.write_trials(store, labels)
+
+    # a row per bucket: each matched in its own bucket, so no problem
+    assert write("A,sub-01", "B,sub-02") == {DSID: {"trials": 2, "dropped": 0}}
+    assert corpus_merge.trial_problems(store) == []
+    # "run-010" ends inside no file name: its row matches nothing, and is not a conflict
+    assert write("A,run-01", "B,run-010") == {DSID: {"trials": 2, "dropped": 0}}
+    assert corpus_merge.trial_problems(store) == [
+        f"dataset {DSID}: kept row 'cue' (head '') as 'B' in 'run-010' matched no event",
+        f"dataset {DSID}: class 'B' (head '') has no trial",
+    ]
+    # two rows of one head whose different parts both match sub-01's file: refused
+    with pytest.raises(ValueError, match="'A' and 'B' in sub-01/"):
+        write("A,task-rest", "B,sub-01")
 
 
 def test_bci_events_round_trip_through_convert_and_merge(recipe, bank, tmp_path):

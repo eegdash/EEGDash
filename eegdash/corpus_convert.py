@@ -28,6 +28,7 @@ from eegdash.const import CORPUS_EEG_EXTENSIONS as PRIMARY_EXT
 from eegdash.const import LOCAL_DATASET_ID
 from eegdash.corpus_merge import HELD_OUT, PART_STORE, RECIPE, dataset_family, write_csv
 from eegdash.dataset.bids_dataset import glob_dir
+from eegdash.io.bids import events_column, events_in_ms
 
 SFREQ, WINDOW = RECIPE["sfreq"], RECIPE["window"]
 L_FREQ, H_FREQ = RECIPE["l_freq"], RECIPE["h_freq"]
@@ -423,7 +424,7 @@ class Prepared:
     )  # names placed from the dataset's electrodes.tsv, not the bank
     events: list = field(
         default_factory=list
-    )  # (onset s, sample at SFREQ, duration s, description) from the annotations, when the recipe asks
+    )  # (onset s, sample at SFREQ, duration s, description) from the annotations (or the stim channel), when the recipe asks
 
 
 def positions_of(prep: Prepared, bank: Bank) -> np.ndarray:
@@ -438,10 +439,16 @@ class Skipped:
 
 
 def preprocess_recording(
-    raw, bank: Bank, n_jobs: int = 1, electrodes: Path | None = None
+    raw,
+    bank: Bank,
+    n_jobs: int = 1,
+    electrodes: Path | None = None,
+    stim_events: bool = False,
 ) -> Prepared | Skipped:
     """The recipe on one MNE Raw (not yet loaded): EEG only, known positions, its band and rate. `electrodes`,
     the recording's ``*_electrodes.tsv``, places EEG channels the bank does not know (dataset_positions).
+    `stim_events` adds the stim channel's events to the annotations' (the recipe's ``events_from_stim``).
+    A recording without a stim channel then fails (find_events raises; convert_shard records a load_error).
     """
     sfreq = float(raw.info["sfreq"])
     if sfreq < MIN_SFREQ - 1e-6:
@@ -503,6 +510,14 @@ def preprocess_recording(
         [canonical[k] for k in by_file],
         pos[by_file],
     )
+    stim = []  # ds003626: the same Status channel MOABB decodes; its bare codes stored
+    if stim_events:
+        import mne
+
+        found = mne.find_events(  # BioSemi's codes are bits 1-16 (read_raw_bdf's notes)
+            raw, consecutive=True, shortest_event=1, mask=2**16 - 1, verbose="ERROR"
+        )
+        stim = [((s - raw.first_samp) / sfreq, 0.0, str(c)) for s, _, c in found]
     raw = raw.copy().pick([eeg[i] for i in idx]).load_data(verbose="ERROR")
     if (
         typed_from_names
@@ -526,9 +541,8 @@ def preprocess_recording(
     events = []
     if RECIPE.get("events"):
         ann = raw.annotations  # MNE counts onsets from meas_date (or sample 0); the data start at first_time
-        for onset, duration, desc in zip(
-            ann.onset - raw.first_time, ann.duration, ann.description
-        ):
+        rows = zip(ann.onset - raw.first_time, ann.duration, ann.description)
+        for onset, duration, desc in sorted([*rows, *stim], key=lambda e: e[0]):
             sample = round(onset * SFREQ)
             if 0 <= sample < len(data):
                 events.append((float(onset), sample, float(duration), str(desc)))
@@ -1040,9 +1054,17 @@ def convert_shard(
                 continue
             try:
                 electrodes = record_electrodes(rec, cache_dir, root.name)
-                res = preprocess_recording(
-                    rec.raw, bank, n_jobs=n_jobs, electrodes=electrodes
-                )
+                with (
+                    events_column(RECIPE.get("events_column", {}).get(dataset)),
+                    events_in_ms(dataset in RECIPE.get("events_ms", ())),
+                ):
+                    res = preprocess_recording(
+                        rec.raw,
+                        bank,
+                        n_jobs=n_jobs,
+                        electrodes=electrodes,
+                        stim_events=dataset in RECIPE.get("events_from_stim", ()),
+                    )
             except Exception as err:  # the summary lists unreadable recordings
                 res = Skipped("load_error", f"{err.__class__.__name__}: {err}"[:300])
             finally:

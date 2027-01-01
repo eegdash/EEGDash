@@ -13,6 +13,18 @@
   "robust": true,
   "events": true,
   "crop_trailing_skip": true,
+  "events_column": {
+    "ds004447": "instruction",
+    "ds004621": "event_type",
+    "nm001653": "target_code",
+    "nm001674": "stimulus_frequency_hz"
+  },
+  "events_ms": [
+    "ds004196"
+  ],
+  "events_from_stim": [
+    "ds003626"
+  ],
   "refused": [
     "ds004362",
     "nm000109",
@@ -20,18 +32,15 @@
     "nm000112",
     "nm000113",
     "nm000114",
-    "nm000121",
     "nm000128",
     "nm000129",
     "nm000139",
-    "nm000171",
-    "nm000194",
-    "nm000198",
+    "nm000178",
     "nm000202",
     "nm000234",
     "nm000260",
-    "nm000270",
-    "nm000329",
-    "nm000339"
+    "nm000339",
+    "nm001401",
+    "nm001443"
   ]
 }

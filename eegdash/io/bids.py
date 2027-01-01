@@ -12,6 +12,13 @@ Each fix patches one global of MNE-BIDS 0.22 (``read.py``):
   neural channels start 0.1-0.2 s after its aux channels) sets
   ``raw._eegdash_lead_s``; events.tsv onsets, counted from the earliest start,
   are moved back by as much so they stay on the same samples.
+- Onsets or durations in milliseconds: scaled to seconds when events.json
+  gives the column ``"Units": "ms"`` (ds004444, ds004446, ds004447, ds004448:
+  onsets only), or when it gives none and the caller says so
+  (:func:`events_in_ms`, ds004196). Read as seconds, MNE drops every such event
+  as outside the recording. Only the exact string ``ms`` is honoured: five
+  reve-v0 deposits (ds004147, ds004152, ds004262, ds004264, ds005586) declare
+  a misspelt millisecond unit while holding seconds.
 
 Several ``space-`` electrodes files matching a recording equally well (nm000485
 ``space-Other`` and ``space-Talairach``) make MNE-BIDS read no positions, and
@@ -20,18 +27,22 @@ coordsystem lookups then take one space: a named coordinate system before
 ``Other``, then alphabetical. Positions are never merged across spaces.
 
 :func:`without_events` reads a recording as if it had no events.tsv, for an
-events file MNE-BIDS cannot turn into annotations. Only reads in the calling
+events file MNE-BIDS cannot turn into annotations. :func:`events_column` takes the
+event descriptions from another events.tsv column, for deposits whose class is
+not in ``trial_type`` or ``value``. Only reads in the calling
 thread are affected; nothing in the dataset folder is renamed, so other runs
 read in parallel keep their own events.
 """
 
+import json
 import logging
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from contextvars import ContextVar
 from functools import partial
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
 from mne_bids import get_entities_from_fname
 from mne_bids import read as _read
 
@@ -39,24 +50,47 @@ logger = logging.getLogger("eegdash")
 _orig_make_annotation_kwargs = _read._make_annotation_kwargs
 _orig_find_matching_sidecar = _read._find_matching_sidecar
 _skip_events = ContextVar("eegdash_skip_events_tsv", default=False)
-_lead_s = ContextVar("eegdash_events_lead_s", default=0.0)
+_column = ContextVar("eegdash_events_column", default=None)
+_in_ms = ContextVar("eegdash_events_in_ms", default=False)
+# the read in progress: lead s, the units events.json declares for onset and duration
+_reading = ContextVar("eegdash_events_read", default=(0.0, {}))
 
 
-def _make_annotation_kwargs(*args, **kwargs):
-    info, rows = _orig_make_annotation_kwargs(*args, **kwargs)
-    info["onset"] = info["onset"] - _lead_s.get()
+def _make_annotation_kwargs(events_dict, *args, **kwargs):
+    column = _column.get()
+    if column in events_dict:  # it replaces trial_type and value (no "class/value")
+        drop = ("trial_type", "stim_type", "value")
+        events_dict = {k: v for k, v in events_dict.items() if k not in drop} | {
+            "trial_type": events_dict[column]
+        }
+    info, rows = _orig_make_annotation_kwargs(events_dict, *args, **kwargs)
+    lead_s, units = _reading.get()
+    for key in ("onset", "duration"):  # a declared unit wins
+        if units.get(key, "ms" if _in_ms.get() else "s") == "ms":
+            info[key] = info[key] / 1e3
+    info["onset"] = info["onset"] - lead_s
     return info, rows
 
 
 def _handle_events_reading(handle, events_fname, raw, **kwargs):
     """events.tsv onsets count from the recording's first sample; a reader that
     dropped leading samples (``mef.crop_to_common_window``) sets ``_eegdash_lead_s``.
+    The events.json files are merged from the root down, as MNE-BIDS does.
     """
-    token = _lead_s.set(getattr(raw, "_eegdash_lead_s", 0.0))
+    sidecar = {}
+    for fname in np.atleast_1d(kwargs.get("events_json_fname") or []):
+        with suppress(OSError, TypeError, ValueError):  # MNE-BIDS warns about it
+            sidecar.update(json.loads(Path(fname).read_text(encoding="utf-8")))
+    units = {
+        key: sidecar[key]["Units"]
+        for key in ("onset", "duration")
+        if isinstance(sidecar.get(key), dict) and "Units" in sidecar[key]
+    }
+    token = _reading.set((getattr(raw, "_eegdash_lead_s", 0.0), units))
     try:
         return handle(events_fname, raw, **kwargs)
     finally:
-        _lead_s.reset(token)
+        _reading.reset(token)
 
 
 # ponytail: wraps a private MNE-BIDS helper; switch to a read_raw_bids option to
@@ -109,6 +143,31 @@ def without_events():
         yield
     finally:
         _skip_events.reset(token)
+
+
+@contextmanager
+def events_column(column):
+    """Make ``read_raw_bids`` in this thread describe events by events.tsv's ``column``.
+
+    A file without the column keeps ``trial_type`` (or ``value``); ``None`` changes nothing.
+    """
+    token = _column.set(column)
+    try:
+        yield
+    finally:
+        _column.reset(token)
+
+
+@contextmanager
+def events_in_ms(on=True):
+    """Make ``read_raw_bids`` in this thread read events.tsv onsets and durations
+    whose unit events.json does not declare as milliseconds.
+    """
+    token = _in_ms.set(on)
+    try:
+        yield
+    finally:
+        _in_ms.reset(token)
 
 
 @contextmanager

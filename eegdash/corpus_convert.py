@@ -93,6 +93,21 @@ def strip_eeg_prefix(name: str) -> str:
     return bare or name
 
 
+# A reference written after the electrode ("F3-M2", "C4-A1", "Fp1-REF"): PhysioNet 2018 (nm000225) names its six EEG
+# channels so, TUH-style labels ("EEG Fp1-REF") too; without stripping it the bank matches none (2027-01-01). A pair of
+# two electrodes ("F3-C4") is a bipolar derivation with no one position and stays unmatched, as does a reference alone.
+REFERENCE_SUFFIX_RE = re.compile(
+    r"^(.+?)[\s_-]+(M[12]|A[12]|REF|LE|AR|AVG|CAR)$", re.IGNORECASE
+)
+REFERENCE_NAME_RE = re.compile(r"^(M[12]|A[12]|REF)$", re.IGNORECASE)
+
+
+def strip_reference(name: str) -> str | None:
+    """`F3-M2` -> `F3`, `Fp1-REF` -> `Fp1`; None for a name without a reference suffix or whose electrode is a reference."""
+    m = REFERENCE_SUFFIX_RE.match(name.strip())
+    return m[1] if m and not REFERENCE_NAME_RE.match(m[1]) else None
+
+
 def with_biosemi_templates(
     names: list[str], xyz: np.ndarray
 ) -> tuple[list[str], np.ndarray]:
@@ -201,6 +216,9 @@ class Bank:
                     + [n]
                     + ([bare] if bare != n else [])
                 )
+                cands += [
+                    r for r in map(strip_reference, cands) if r
+                ]  # the electrode before a reference, after every exact candidate
                 cands += [
                     o for o in map(zero_for_o, cands) if o
                 ]  # fallback only: after every exact candidate

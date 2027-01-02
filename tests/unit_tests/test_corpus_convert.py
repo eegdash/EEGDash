@@ -67,6 +67,22 @@ def test_bank_resolves_case_and_duplicates():
     assert bank.fingerprint() == Bank(names, xyz.copy()).fingerprint()
 
 
+def test_bank_places_the_electrode_before_a_reference():
+    """nm000225 names its EEG F3-M2 ... O2-M1 and every recording was skipped (lt3_resolvable, 2027-01-01)."""
+    bank = Bank(["F3", "C4", "Fp1", "A1"], np.eye(4, 3, dtype=np.float32))
+    labels = ["F3-M2", "C4-A1", "EEG Fp1-REF", "F3-C4", "A1-A2", "Chin1-Chin2"]
+    assert bank.resolve(labels) == (
+        [0, 1, 2],
+        ["F3", "C4", "Fp1"],
+        ["F3-C4", "A1-A2", "Chin1-Chin2"],
+    )
+    assert bank.resolve(["F3", "F3-M2"]) == (
+        [0],
+        ["F3"],
+        ["F3-M2"],
+    )  # one electrode, once
+
+
 @pytest.mark.parametrize(
     "cap,rings", [(128, "ABCD"), (160, "ABCDE"), (256, "ABCDEFGH")]
 )

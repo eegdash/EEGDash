@@ -718,7 +718,8 @@ class EEGDashCorpus:
             prev = old.get(path)
             if prev and prev.get("key") == entry["key"] and "state" in prev:
                 entry["state"], entry["bytes"] = prev["state"], prev["bytes"]
-                if "gone" in prev:  # not asked again of the archives
+                # the verdict kept; a complete dataset is not fetched again
+                if "gone" in prev:
                     entry["required"], entry["gone"] = False, prev["gone"]
         if old and not subjects:
             rep.drift = {

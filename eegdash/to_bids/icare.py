@@ -34,6 +34,13 @@ A recording's key is ``<patient>_<segment>_<hour>``; its source is the EEG
 record's ``.hea``: a run is written again when that file changes or the
 adapter's revision does, not when only another group's record changes.
 
+**Twins.** BDSP's I-CARE 2.0 training release names 346 EEG recordings twice:
+the same bytes under two record names. Every segment is converted, so the
+store holds those signals twice. ``python -m eegdash.corpus verify`` reports
+them as ``TWINS <dataset>: N recording(s) listed under a second name`` and
+lists every pair under ``twins`` in its ``--json`` report; until BDSP says
+which name to keep, drop one of each pair.
+
 **Samples.** The EDF file holds WFDB's 16-bit digital values unchanged, but
 for a trailing part second, dropped when no EDF data record of at most
 :data:`RECORD_SECONDS_MAX` seconds, whose duration EDF's 8-character field holds

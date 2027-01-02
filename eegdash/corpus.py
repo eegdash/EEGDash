@@ -67,11 +67,12 @@ from .corpus_store import (
 from .dataset._source_inference import nemar_twin_of
 from .logging import logger
 from .paths import get_default_cache_dir
-from .schemas import NEMAR_ROOT_METADATA_FILES
+from .schemas import NEMAR_ROOT_METADATA_FILES, nemar_root_events_json
 
 _MANIFEST = Path(".eegdash", "manifest.jsonl")
 _COMPLETE = Path(".eegdash", "COMPLETE")
 _OK = ("present", "absent")
+_GONE = "404 on data.nemar.org and GitHub"
 _COUNTED = ("files", "present", "absent", "missing", "corrupt", "incomplete")
 _CORPORA = Path(__file__).parent / "corpora"  # <name>.csv: the named corpora
 _PRIMARY_SUFFIXES = tuple(f"_eeg{ext}" for ext in CORPUS_EEG_EXTENSIONS)
@@ -107,17 +108,22 @@ def _write_manifest(root: Path, header: dict, entries: dict[str, dict]) -> None:
 def _expected_files(doc: dict, dataset: Any) -> dict[str, dict]:
     """The files ``download_all`` fetches for *dataset*, from its records.
 
-    A recording is required; a sidecar or dataset-level file only when the
-    record carries its git-annex key (a keyless one the archive lacks is
-    skipped by ``download_all`` too).
+    A recording is required, and a NEMAR dataset's root events.json; another
+    sidecar or dataset-level file only when the record carries its git-annex
+    key (a keyless one the archive lacks is skipped by ``download_all`` too).
     """
     files: dict[str, tuple[str, str | None]] = {}  # first reference wins
     storage = doc.get("storage") or {}
     keys = storage.get("annex_keys") or {}
+    events = []  # a NEMAR root events.json: required, it may declare units (#638)
     if storage.get("backend") in ("s3", "https"):  # _download_dataset_files
         for rel in filter(
             None, [storage.get("raw_key"), *(storage.get("dep_keys") or [])]
         ):
+            files.setdefault(rel, ("dataset", keys.get(rel)))
+    elif storage.get("backend") == "nemar":
+        events = nemar_root_events_json(storage.get("dep_keys") or [])
+        for rel in events:
             files.setdefault(rel, ("dataset", keys.get(rel)))
     for raw in dataset.datasets:
         if raw._storage_backend == "nemar":  # _fetch_nemar_root_metadata
@@ -135,7 +141,7 @@ def _expected_files(doc: dict, dataset: Any) -> dict[str, dict]:
             "kind": kind,
             "size": downloader.annex_key_info(key)[0] if key else None,
             "key": key,
-            "required": kind == "recording" or bool(key),
+            "required": kind == "recording" or bool(key) or rel in events,
         }
         for rel, (kind, key) in files.items()
     }
@@ -439,6 +445,12 @@ class CorpusReport:
                     for d in self.datasets
                     if d.twins
                 ),
+                *(
+                    f"ABSENT {d.dataset_id}: {e['path']}, {e['gone']}"
+                    for d in self.datasets
+                    for e in d.entries.values()
+                    if e.get("gone")
+                ),
                 f"{self.action}: {len(frame)} datasets, "
                 + ", ".join(f"{total[k]} {k}" for k in _COUNTED)
                 + f"; {len(self.problems)} problem(s); {self.seconds:.0f} s",
@@ -706,6 +718,9 @@ class EEGDashCorpus:
             prev = old.get(path)
             if prev and prev.get("key") == entry["key"] and "state" in prev:
                 entry["state"], entry["bytes"] = prev["state"], prev["bytes"]
+                # the verdict kept; a complete dataset is not fetched again
+                if "gone" in prev:
+                    entry["required"], entry["gone"] = False, prev["gone"]
         if old and not subjects:
             rep.drift = {
                 "added": sorted(set(entries) - set(old)),
@@ -788,6 +803,9 @@ class EEGDashCorpus:
             rep.problems.append(
                 f"{len(failures)} recording(s) failed, first: {failures[0][1]!r}"[:300]
             )
+        for rel in getattr(dataset, "_nemar_gone", ()):  # listed, never deposited
+            if rel in rep.entries:
+                rep.entries[rel].update(required=False, gone=_GONE)
         self._check_all(rep, root, "size", workers)
         logger.info("%s: %s, %.0f s", rep.dataset_id, rep.row(), time.monotonic() - t0)
 

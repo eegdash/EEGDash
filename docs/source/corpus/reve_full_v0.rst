@@ -107,6 +107,9 @@ holds ``training/``, and ``validation/`` and ``test/`` when served). TUEG's tree
 EDF files you hold; I-CARE's is written anew, as EDF from the WFDB records, so it needs its full
 size on disk again (1,693.67 GB). I-CARE's step needs EEGDash's ``icare`` extra
 (``pip install "eegdash[icare] @ git+https://github.com/eegdash/EEGDash.git@62c26f9d"``).
+BDSP's I-CARE 2.0 training release names 346 EEG recordings twice (the same bytes under two
+record names), and both are converted: ``verify`` (3.2) reports them as a ``TWINS`` line and lists
+the pairs under ``twins`` in its ``--json`` report; until BDSP says which name to keep, drop one of each.
 
 .. code-block:: bash
 

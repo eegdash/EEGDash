@@ -54,6 +54,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dataset pages of fNIRS datasets: the per-subject demographics fallback query includes fNIRS records (suffix `fnirs`/`nirs`), and the Sidecars card lists `nirs.json` and `optodes.tsv`.
 - The README year fallback no longer returns "19" or "20": its bare-year pattern captured only the century, so a README mentioning "2019" but no "(YYYY)" gave the year "20". Years inside identifiers (DOIs, URLs, `sub-2019`, version strings) are no longer taken as the dataset year, nor are numbers next to a unit (`2048 Hz`, `2000 ms`, `2000 milliseconds`, `2000 kΩ`, `1998 events`), numbers inside a number range, tolerance or dimension (`2000–4000 Hz`, `2018–2019`, `between 2015 and 2017`, `2000 ± 500 ms`, `1920 x 1080`) and years after the current one: no year is shown rather than a wrong one.
 
+### Documentation
+- The I-CARE adapter's docstring and the reve-full-v0 page note that BDSP's I-CARE 2.0 training release names 346 EEG recordings twice (the same bytes under two record names), so both copies are converted; `python -m eegdash.corpus verify` lists the pairs (its `TWINS` line, `twins` in `--json`), and one of each pair is to be dropped until BDSP says which name to keep.
+
 ## [0.9.1] - 2026-09-10
 
 ### Changed
